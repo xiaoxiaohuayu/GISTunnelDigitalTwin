@@ -1,0 +1,451 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import type { TunnelBoreConfig } from '../../schema/tunnelSchema'
+import type {
+  DeviceRuntimeParams,
+  EscapeSignDirection,
+  LaneIndicatorState,
+  TunnelDeviceItem,
+} from '../../devices/deviceSchema'
+import { DEVICE_CATALOG } from '../../devices/deviceCatalog'
+import { LIGHT_COLOR_PRESETS } from '../../devices/studioLightFixture'
+import { formatChainage, parseChainage } from '../../geometry/alignmentMath'
+
+const props = defineProps<{
+  device: TunnelDeviceItem
+  bores: TunnelBoreConfig[]
+  tunnelLength: number
+}>()
+
+const emit = defineEmits<{
+  update: [patch: Partial<TunnelDeviceItem>]
+  focus: []
+  duplicate: []
+  remove: []
+  batchAdd: [
+    options: {
+      boreId: string
+      startStation: number
+      endStation: number
+      spacing: number
+    },
+  ]
+}>()
+
+const spec = computed(() => DEVICE_CATALOG[props.device.kind])
+const caps = computed(() => spec.value?.capabilities ?? {})
+const isLightDevice = computed(
+  () => props.device.kind === 'basic_light' || props.device.kind === 'enhanced_light',
+)
+
+const activeBore = computed(
+  () => props.bores.find(b => b.id === props.device.boreId) ?? props.bores[0],
+)
+const boreStartChainage = computed(() => activeBore.value?.startChainage ?? 10000)
+const boreRangeHint = computed(
+  () =>
+    `${formatChainage(boreStartChainage.value)} ～ ${formatChainage(boreStartChainage.value + props.tunnelLength)}`,
+)
+
+// 单设备桩号输入（与 station 双向同步，支持 K10+120 / 10+120 / 10120）
+const chainageInput = ref('')
+const chainageError = ref('')
+
+watch(
+  () => [props.device.station, boreStartChainage.value] as const,
+  ([station, start]) => {
+    chainageInput.value = formatChainage(start + station)
+    chainageError.value = ''
+  },
+  { immediate: true },
+)
+
+function commitChainageInput(): void {
+  const parsed = parseChainage(chainageInput.value)
+  if (parsed === null) {
+    chainageError.value = '格式无效，请输入如 K10+120 或米数 10120'
+    return
+  }
+  chainageError.value = ''
+  const nextStation = Math.round((parsed - boreStartChainage.value) * 10) / 10
+  emit('update', { station: nextStation })
+  chainageInput.value = formatChainage(parsed)
+}
+
+// 批量按起止桩号等间距布设
+const batchStartChainage = ref(formatChainage(boreStartChainage.value + 20))
+const batchEndChainage = ref(
+  formatChainage(boreStartChainage.value + Math.max(100, Math.round(props.tunnelLength - 20))),
+)
+const batchSpacing = ref(props.device.kind === 'basic_light' ? 10 : 100)
+const batchError = ref('')
+
+watch(
+  () => [props.device.id, props.device.kind, boreStartChainage.value] as const,
+  ([, kind, start]) => {
+    batchStartChainage.value = formatChainage(start + 20)
+    batchEndChainage.value = formatChainage(start + Math.max(100, Math.round(props.tunnelLength - 20)))
+    batchSpacing.value = kind === 'basic_light' ? 10 : kind === 'enhanced_light' ? 6 : 100
+    batchError.value = ''
+  },
+)
+
+function asNum(value: unknown, cb: (num: number) => void): void {
+  if (value !== null && value !== undefined && Number.isFinite(Number(value))) {
+    cb(Number(value))
+  }
+}
+
+function updateParams(patch: Partial<DeviceRuntimeParams>): void {
+  emit('update', {
+    params: {
+      ...(props.device.params ?? {}),
+      ...patch,
+    },
+  })
+}
+
+function submitBatchAdd(): void {
+  const fromMeters = parseChainage(batchStartChainage.value)
+  const toMeters = parseChainage(batchEndChainage.value)
+  if (fromMeters === null || toMeters === null) {
+    batchError.value = '请输入有效的起止桩号（如 K10+020）'
+    return
+  }
+  batchError.value = ''
+  emit('batchAdd', {
+    boreId: props.device.boreId,
+    startStation: fromMeters - boreStartChainage.value,
+    endStation: toMeters - boreStartChainage.value,
+    spacing: batchSpacing.value,
+  })
+}
+</script>
+
+<template>
+  <div class="space-y-4">
+    <!-- 1. 设备基础信息 -->
+    <section class="twin-card p-3 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <h3 class="twin-section-title">{{ spec?.label }}</h3>
+          <p class="m-0 mt-0.5 text-[11px] text-twin-sub">{{ spec?.description }}</p>
+        </div>
+        <el-switch
+          size="small"
+          :model-value="device.visible"
+          @update:model-value="(v: unknown) => emit('update', { visible: Boolean(v) })"
+        />
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">设备名称</label>
+          <el-input
+            size="small"
+            :model-value="device.name"
+            @update:model-value="(v: unknown) => emit('update', { name: String(v ?? '') })"
+          />
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">台账编号</label>
+          <el-input
+            size="small"
+            :model-value="device.code"
+            @update:model-value="(v: unknown) => emit('update', { code: String(v ?? '') })"
+          />
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 pt-1">
+        <el-button size="small" type="primary" plain class="flex-1" @click="emit('focus')">定位观察</el-button>
+        <el-button size="small" class="flex-1" @click="emit('duplicate')">复制设备</el-button>
+        <el-button size="small" type="danger" plain @click="emit('remove')">删除</el-button>
+      </div>
+    </section>
+
+    <!-- 2. 安装位置与姿态（支持按标准桩号直接定位） -->
+    <section class="twin-card p-3 space-y-2.5">
+      <div class="flex items-center justify-between">
+        <h3 class="twin-section-title">安装位置与桩号</h3>
+        <span class="text-[10.5px] text-twin-sub tabular">{{ boreRangeHint }}</span>
+      </div>
+
+      <div class="space-y-1">
+        <label class="text-[11px] text-twin-muted block">所属洞筒</label>
+        <el-select
+          size="small"
+          class="w-full"
+          :model-value="device.boreId"
+          @update:model-value="(v: unknown) => emit('update', { boreId: String(v) })"
+        >
+          <el-option v-for="b in bores" :key="b.id" :label="b.name" :value="b.id" />
+        </el-select>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">安装桩号（如 K10+120）</label>
+          <el-input
+            size="small"
+            v-model="chainageInput"
+            placeholder="K10+120 或 10120"
+            @blur="commitChainageInput"
+            @keyup.enter="commitChainageInput"
+          />
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">X 距起点距离 (m)</label>
+          <el-input-number
+            size="small"
+            class="w-full"
+            :min="-220"
+            :max="Math.round(tunnelLength + 220)"
+            :step="2"
+            :precision="1"
+            :model-value="device.station"
+            @update:model-value="(v: unknown) => asNum(v, station => emit('update', { station }))"
+          />
+        </div>
+      </div>
+      <div v-if="chainageError" class="text-[11px] text-[#ff8f80]">{{ chainageError }}</div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">Y 横向位置 (m)</label>
+          <el-input-number
+            size="small"
+            class="w-full"
+            :step="0.2"
+            :precision="2"
+            :model-value="device.lateralOffset"
+            @update:model-value="(v: unknown) => asNum(v, lateralOffset => emit('update', { lateralOffset }))"
+          />
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">Z 安装高度 (m)</label>
+          <el-input-number
+            size="small"
+            class="w-full"
+            :step="0.2"
+            :precision="2"
+            :model-value="device.heightOffset"
+            @update:model-value="(v: unknown) => asNum(v, heightOffset => emit('update', { heightOffset }))"
+          />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">水平朝向 (°)</label>
+          <el-input-number
+            size="small"
+            class="w-full"
+            :min="-180"
+            :max="360"
+            :step="15"
+            :model-value="device.heading"
+            @update:model-value="(v: unknown) => asNum(v, heading => emit('update', { heading }))"
+          />
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">模型缩放</label>
+          <el-input-number
+            size="small"
+            class="w-full"
+            :min="0.2"
+            :max="5"
+            :step="0.1"
+            :precision="1"
+            :model-value="device.scale"
+            @update:model-value="(v: unknown) => asNum(v, scale => emit('update', { scale }))"
+          />
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 设备专属交互参数（按设备能力动态展示） -->
+    <section
+      v-if="caps.vmsText || caps.laneState || caps.shutterToggle || caps.escapeDirection || caps.powerToggle"
+      class="twin-card p-3 space-y-2.5"
+    >
+      <h3 class="twin-section-title">设备专属参数</h3>
+
+      <!-- 情报板文字与颜色 -->
+      <template v-if="caps.vmsText">
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">情报板显示文字</label>
+          <el-input
+            size="small"
+            :model-value="device.params?.vmsText ?? ''"
+            placeholder="输入 LED 显示内容"
+            @update:model-value="(v: unknown) => updateParams({ vmsText: String(v ?? '') })"
+          />
+        </div>
+        <div class="flex items-center justify-between px-2 py-1 rounded bg-white/4">
+          <span class="text-[12px] text-twin-muted">LED 字体颜色</span>
+          <el-color-picker
+            size="small"
+            :model-value="device.params?.vmsColor ?? '#ffb703'"
+            @update:model-value="(v: unknown) => v && updateParams({ vmsColor: String(v) })"
+          />
+        </div>
+      </template>
+
+      <!-- 车道指示器状态 -->
+      <div v-if="caps.laneState" class="space-y-1">
+        <label class="text-[11px] text-twin-muted block">通行指示状态</label>
+        <el-radio-group
+          size="small"
+          :model-value="device.params?.laneState ?? 'open'"
+          @update:model-value="(v: unknown) => updateParams({ laneState: v as LaneIndicatorState })"
+        >
+          <el-radio-button value="open">绿箭通行</el-radio-button>
+          <el-radio-button value="closed">红叉禁行</el-radio-button>
+          <el-radio-button value="left">左转引导</el-radio-button>
+        </el-radio-group>
+      </div>
+
+      <!-- 防火门 / 卷帘门开合 -->
+      <div v-if="caps.shutterToggle" class="flex items-center justify-between">
+        <span class="text-[12px] text-twin-muted">门帘状态（开：升起 / 关：降下）</span>
+        <el-switch
+          size="small"
+          :model-value="device.params?.shutterOpen !== false"
+          @update:model-value="(v: unknown) => updateParams({ shutterOpen: Boolean(v) })"
+        />
+      </div>
+
+      <!-- 疏散指示牌方向 -->
+      <div v-if="caps.escapeDirection" class="space-y-1">
+        <label class="text-[11px] text-twin-muted block">疏散箭头方向</label>
+        <el-radio-group
+          size="small"
+          :model-value="device.params?.escapeDirection ?? 'center'"
+          @update:model-value="(v: unknown) => updateParams({ escapeDirection: v as EscapeSignDirection })"
+        >
+          <el-radio-button value="left">向左</el-radio-button>
+          <el-radio-button value="center">双向/默认</el-radio-button>
+          <el-radio-button value="right">向右</el-radio-button>
+        </el-radio-group>
+      </div>
+
+      <!-- 照明灯具 / 射流风机启停 -->
+      <div v-if="caps.powerToggle" class="flex items-center justify-between">
+        <span class="text-[12px] text-twin-muted">
+          {{ isLightDevice ? '照明开关' : '风机运行（叶轮旋转）' }}
+        </span>
+        <el-switch
+          size="small"
+          :model-value="device.params?.enabled !== false"
+          @update:model-value="(v: unknown) => updateParams({ enabled: Boolean(v) })"
+        />
+      </div>
+
+      <!-- 照明光学参数：光照强度/亮度、照射范围、色温预设与光色 -->
+      <template v-if="caps.lightingControl">
+        <div class="space-y-1">
+          <div class="flex justify-between text-[11.5px] text-twin-muted">
+            <span>光照强度（亮度）</span>
+            <span class="tabular">{{ Math.round((device.params?.lightIntensity ?? (device.kind === 'basic_light' ? 1 : 1.35)) * 100) }}%</span>
+          </div>
+          <el-slider
+            size="small"
+            :min="0"
+            :max="2"
+            :step="0.05"
+            :disabled="device.params?.enabled === false"
+            :model-value="device.params?.lightIntensity ?? (device.kind === 'basic_light' ? 1 : 1.35)"
+            @update:model-value="(v: unknown) => asNum(v, lightIntensity => updateParams({ lightIntensity }))"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-[11.5px] text-twin-muted">
+            <span>沿隧道照射范围</span>
+            <span class="tabular">{{ device.params?.lightRange ?? (device.kind === 'basic_light' ? 10 : 14) }} m</span>
+          </div>
+          <el-slider
+            size="small"
+            :min="4"
+            :max="30"
+            :step="1"
+            :disabled="device.params?.enabled === false"
+            :model-value="device.params?.lightRange ?? (device.kind === 'basic_light' ? 10 : 14)"
+            @update:model-value="(v: unknown) => asNum(v, lightRange => updateParams({ lightRange }))"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-[11.5px] text-twin-muted">
+            <span>光束照射角度</span>
+            <span class="tabular">{{ device.params?.lightBeamAngle ?? (device.kind === 'basic_light' ? 110 : 120) }}°</span>
+          </div>
+          <el-slider
+            size="small"
+            :min="45"
+            :max="150"
+            :step="5"
+            :disabled="device.params?.enabled === false"
+            :model-value="device.params?.lightBeamAngle ?? (device.kind === 'basic_light' ? 110 : 120)"
+            @update:model-value="(v: unknown) => asNum(v, lightBeamAngle => updateParams({ lightBeamAngle }))"
+          />
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[11.5px] text-twin-muted">色温 / 光色</span>
+            <el-color-picker
+              size="small"
+              :model-value="device.params?.lightColor ?? (device.kind === 'basic_light' ? '#f3f7ea' : '#ffe6b3')"
+              @update:model-value="(v: unknown) => v && updateParams({ lightColor: String(v) })"
+            />
+          </div>
+          <div class="grid grid-cols-2 gap-1">
+            <button
+              v-for="preset in LIGHT_COLOR_PRESETS"
+              :key="preset.key"
+              type="button"
+              class="px-2 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition flex items-center gap-1.5"
+              :class="
+                (device.params?.lightColor ?? '').toLowerCase() === preset.color.toLowerCase()
+                  ? 'bg-[#4ea8ff]/24 border-[#6cbaff]/60 text-twin-ink'
+                  : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
+              "
+              @click="updateParams({ lightColor: preset.color })"
+            >
+              <span
+                class="w-2.5 h-2.5 rounded-full shrink-0 border border-solid border-black/30"
+                :style="{ backgroundColor: preset.color }"
+              />
+              <span class="truncate">{{ preset.label }}</span>
+            </button>
+          </div>
+        </div>
+      </template>
+    </section>
+
+    <!-- 4. 按起止桩号等间距批量布设 -->
+    <section class="twin-card p-3 space-y-2.5">
+      <h3 class="twin-section-title">按桩号等间距批量布设</h3>
+      <div class="grid grid-cols-3 gap-2">
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">起始桩号</label>
+          <el-input size="small" v-model="batchStartChainage" placeholder="K10+020" />
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">结束桩号</label>
+          <el-input size="small" v-model="batchEndChainage" placeholder="K10+780" />
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">间距 (m)</label>
+          <el-input-number size="small" class="w-full" :min="2" :controls="false" v-model="batchSpacing" />
+        </div>
+      </div>
+      <div v-if="batchError" class="text-[11px] text-[#ff8f80]">{{ batchError }}</div>
+      <el-button size="small" type="primary" plain class="w-full" @click="submitBatchAdd">
+        按当前高度/偏移批量生成「{{ spec?.shortLabel }}」
+      </el-button>
+    </section>
+  </div>
+</template>

@@ -12,6 +12,8 @@ import {
 import { createDefaultSceneDocument, validateSceneDocument, WALL_MATERIAL_PRESETS } from '../schema/defaultScene'
 import { computeAlignmentMetrics, computeEndPointFromVector } from '../geometry/alignmentMath'
 import { createFacilityByType } from '../registry/facilityRegistry'
+import type { DeviceKind, TunnelDeviceItem } from '../devices/deviceSchema'
+import { createBatchDevices, createDefaultDevice } from '../devices/deviceCatalog'
 
 const STORAGE_KEY = 'codex-aigis:tunnel-studio:v1'
 const MAX_HISTORY_SIZE = 50
@@ -21,6 +23,7 @@ export type SelectionTarget =
   | { kind: 'bore'; id: string }
   | { kind: 'wall' }
   | { kind: 'facility'; id: string }
+  | { kind: 'device'; id: string }
 
 function cloneDoc(doc: TunnelSceneDocument): TunnelSceneDocument {
   return JSON.parse(JSON.stringify(doc)) as TunnelSceneDocument
@@ -93,6 +96,12 @@ export function useTunnelStudioStore() {
     const sel = selectionRef.value
     if (sel.kind !== 'facility') return null
     return documentRef.value.facilities.find(f => f.id === sel.id) ?? null
+  })
+
+  const selectedDevice = computed(() => {
+    const sel = selectionRef.value
+    if (sel.kind !== 'device') return null
+    return (documentRef.value.devices ?? []).find(d => d.id === sel.id) ?? null
   })
 
   function select(target: SelectionTarget): void {
@@ -270,6 +279,71 @@ export function useTunnelStudioStore() {
     select({ kind: 'facility', id: copy.id })
   }
 
+  /** 新增单个机电设备 */
+  function addDevice(kind: DeviceKind): TunnelDeviceItem {
+    const existing = documentRef.value.devices ?? []
+    const item = createDefaultDevice(kind, documentRef.value.tunnel, existing)
+    commitMutation(draft => {
+      if (!draft.devices) draft.devices = []
+      draft.devices.push(item)
+    })
+    select({ kind: 'device', id: item.id })
+    return item
+  }
+
+  /** 按起止桩号与间距批量布设同类机电设备 */
+  function addDevicesBatch(
+    sourceDevice: TunnelDeviceItem,
+    options: { boreId: string; startStation: number; endStation: number; spacing: number },
+  ): TunnelDeviceItem[] {
+    const existing = documentRef.value.devices ?? []
+    const created = createBatchDevices(sourceDevice.kind, documentRef.value.tunnel, existing, {
+      ...options,
+      lateralOffset: sourceDevice.lateralOffset,
+      heightOffset: sourceDevice.heightOffset,
+      heading: sourceDevice.heading,
+      scale: sourceDevice.scale,
+      params: sourceDevice.params,
+    })
+    if (created.length === 0) return []
+    commitMutation(draft => {
+      if (!draft.devices) draft.devices = []
+      draft.devices.push(...created)
+    })
+    select({ kind: 'device', id: created[0]!.id })
+    return created
+  }
+
+  function updateDevice(deviceId: string, patch: Partial<TunnelDeviceItem>): void {
+    commitMutation(draft => {
+      const target = (draft.devices ?? []).find(d => d.id === deviceId)
+      if (target) Object.assign(target, patch)
+    })
+  }
+
+  function removeDevice(deviceId: string): void {
+    commitMutation(draft => {
+      draft.devices = (draft.devices ?? []).filter(d => d.id !== deviceId)
+    })
+    if (selectionRef.value.kind === 'device' && selectionRef.value.id === deviceId) {
+      select({ kind: 'tunnel' })
+    }
+  }
+
+  function duplicateDevice(deviceId: string): void {
+    const source = (documentRef.value.devices ?? []).find(d => d.id === deviceId)
+    if (!source) return
+    const copy = JSON.parse(JSON.stringify(source)) as TunnelDeviceItem
+    copy.id = `dev-copy-${Date.now().toString(36)}`
+    copy.name = `${source.name} 副本`
+    copy.station = Math.round((source.station + 25) * 10) / 10
+    commitMutation(draft => {
+      if (!draft.devices) draft.devices = []
+      draft.devices.push(copy)
+    })
+    select({ kind: 'device', id: copy.id })
+  }
+
   function resetToDefault(): void {
     commitMutation(draft => {
       const fresh = createDefaultSceneDocument()
@@ -277,6 +351,7 @@ export function useTunnelStudioStore() {
       draft.tunnel = fresh.tunnel
       draft.wall = fresh.wall
       draft.facilities = fresh.facilities
+      draft.devices = []
       draft.extensions = fresh.extensions
     })
     select({ kind: 'tunnel' })
@@ -297,6 +372,7 @@ export function useTunnelStudioStore() {
         draft.tunnel = parsed.tunnel!
         draft.wall = parsed.wall!
         draft.facilities = parsed.facilities!
+        draft.devices = Array.isArray(parsed.devices) ? parsed.devices : []
         draft.extensions = parsed.extensions ?? {}
       })
       select({ kind: 'tunnel' })
@@ -315,6 +391,7 @@ export function useTunnelStudioStore() {
     canRedo,
     selectedBore,
     selectedFacility,
+    selectedDevice,
     select,
     undo,
     redo,
@@ -332,6 +409,11 @@ export function useTunnelStudioStore() {
     updateFacility,
     removeFacility,
     duplicateFacility,
+    addDevice,
+    addDevicesBatch,
+    updateDevice,
+    removeDevice,
+    duplicateDevice,
     resetToDefault,
     exportJson,
     importJson,

@@ -1,0 +1,407 @@
+// @env browser
+/**
+ * 隧道机电设备 3D 渲染管理器（独立、增量、零耦合）
+ *
+ * 职责边界：
+ * - 按设备列表做增量 diff：新增/移动/改属性/删设备均只操作对应设备实例，绝不触发隧道或洞口重建；
+ * - 统一复用 src/assets/modelAssets/equipment/*.glb 资产；
+ * - 封装特殊设备交互表现：车道指示器双面 LED、情报板文字屏、防火门/卷帘门开合、射流风机叶轮旋转；
+ * - 统一导出设备世界坐标与姿态计算函数，供 3D 拖拽 Gizmo 和相机聚焦直接复用。
+ */
+import {
+  Axis,
+  Cartesian3,
+  CustomShader,
+  DistanceDisplayCondition,
+  Matrix3,
+  Matrix4,
+  Model,
+  Primitive,
+} from 'cesium'
+import type { Viewer } from 'cesium'
+import type { TunnelSurvey } from '../../types/tunnel'
+import { modelAssetUrl } from '../../engines/modelAssets'
+import { surveyFrame } from '../../engines/projectSurvey'
+import { tunnelPoint } from '../../engines/tunnelDetails'
+import { ledPlane } from '../../engines/ledScreen'
+import { equipmentShader, setEquipmentLighting } from '../../engines/tunnelSystems'
+import { illuminationAt, initialSystems } from '../../engines/tunnelSystemsState'
+import { DEVICE_CATALOG } from './deviceCatalog'
+import type { LaneIndicatorState, TunnelDeviceItem } from './deviceSchema'
+import { buildTunnelLightPrimitives } from './studioLightFixture'
+
+/** 设备拾取 ID 前缀（点击 3D 视口中的设备时由引擎识别） */
+export const STUDIO_DEVICE_PICK_PREFIX = 'studio-device:'
+
+interface MountedDeviceEntry {
+  signature: string
+  device: TunnelDeviceItem
+  model: Model | null
+  primitives: Primitive[]
+  shader: CustomShader
+  screens: ReturnType<typeof ledPlane>[]
+  disposed: boolean
+}
+
+const laneScreenCache = new Map<LaneIndicatorState, string>()
+
+function renderLaneIndicatorTexture(state: LaneIndicatorState): string {
+  const cached = laneScreenCache.get(state)
+  if (cached) return cached
+
+  const canvas = document.createElement('canvas')
+  canvas.width = 512
+  canvas.height = 512
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#05090e'
+  ctx.fillRect(0, 0, 512, 512)
+  ctx.fillStyle = state === 'closed' ? '#ff260d' : '#20ff19'
+  ctx.scale(4, 4)
+
+  const drawPolygon = (points: number[][]) => {
+    ctx.beginPath()
+    points.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x!, y!) : ctx.lineTo(x!, y!)))
+    ctx.closePath()
+    ctx.fill()
+  }
+
+  if (state === 'closed') {
+    drawPolygon([
+      [28, 14], [64, 50], [100, 14], [114, 28],
+      [78, 64], [114, 100], [100, 114], [64, 78],
+      [28, 114], [14, 100], [50, 64], [14, 28],
+    ])
+  } else if (state === 'left') {
+    drawPolygon([
+      [13, 64], [57, 20], [57, 46], [111, 46],
+      [111, 82], [57, 82], [57, 108],
+    ])
+  } else {
+    drawPolygon([
+      [46, 15], [82, 15], [82, 65], [109, 65],
+      [64, 111], [19, 65], [46, 65],
+    ])
+  }
+
+  const url = canvas.toDataURL('image/png')
+  laneScreenCache.set(state, url)
+  return url
+}
+
+function renderVmsCanvasTexture(text: string, color: string): string {
+  const canvas = document.createElement('canvas')
+  canvas.width = 1024
+  canvas.height = 160
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#070b10'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+  const content = text.trim() || '隧道畅通 谨慎驾驶'
+  ctx.fillStyle = color || '#ffb703'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  let size = 76
+  while (size > 24) {
+    ctx.font = `700 ${size}px "PingFang SC", "Microsoft YaHei", sans-serif`
+    if (ctx.measureText(content).width <= 960) break
+    size -= 4
+  }
+  ctx.fillText(content, canvas.width / 2, canvas.height / 2)
+  return canvas.toDataURL('image/png')
+}
+
+function resolveTubeIndex(survey: TunnelSurvey, boreId: string): number {
+  const index = survey.project?.bores.findIndex(b => b.id === boreId) ?? -1
+  return index >= 0 ? index : 0
+}
+
+/** 计算设备几何中心的世界坐标（按实测 gizmoOffset + 朝向角 + 缩放比例精确贴合 GLB 模型） */
+export function computeDeviceAnchorPoint(survey: TunnelSurvey, device: TunnelDeviceItem): Cartesian3 {
+  const spec = DEVICE_CATALOG[device.kind]
+  const tube = resolveTubeIndex(survey, device.boreId)
+  const basePoint = tunnelPoint(survey, tube, device.station, device.lateralOffset, device.heightOffset)
+  const [ox, oy, oz] = spec.gizmoOffset ?? [0, 0, 0]
+  if (ox === 0 && oy === 0 && oz === 0) return basePoint
+
+  const scale = device.scale || 1
+  const headingRad = (device.heading * Math.PI) / 180
+  const baseFrame = surveyFrame(survey, basePoint)
+  const localRot = Matrix3.multiply(
+    Matrix4.getMatrix3(baseFrame, new Matrix3()),
+    Matrix3.fromRotationZ(headingRad),
+    new Matrix3(),
+  )
+  const worldOffset = Matrix3.multiplyByVector(
+    localRot,
+    new Cartesian3(ox * scale, oy * scale, oz * scale),
+    new Cartesian3(),
+  )
+  return Cartesian3.add(basePoint, worldOffset, new Cartesian3())
+}
+
+/** 计算设备在当前缩放与朝向下的 Gizmo 包围盒尺寸 */
+export function computeDeviceGizmoSize(device: TunnelDeviceItem): [number, number, number] {
+  const [sx, sy, sz] = DEVICE_CATALOG[device.kind].gizmoSize
+  const scale = device.scale || 1
+  const rad = (device.heading * Math.PI) / 180
+  const c = Math.abs(Math.cos(rad))
+  const s = Math.abs(Math.sin(rad))
+  return [
+    (sx * c + sy * s) * scale,
+    (sx * s + sy * c) * scale,
+    sz * scale,
+  ]
+}
+
+function buildDeviceModelMatrix(survey: TunnelSurvey, device: TunnelDeviceItem): Matrix4 {
+  const spec = DEVICE_CATALOG[device.kind]
+  const tube = resolveTubeIndex(survey, device.boreId)
+  const point = tunnelPoint(survey, tube, device.station, device.lateralOffset, device.heightOffset)
+  const headingRad = (device.heading * Math.PI) / 180
+  const rotation = Matrix3.multiply(
+    Matrix3.fromRotationY(-Math.atan(survey.grade / 100)),
+    Matrix3.fromRotationZ(headingRad),
+    new Matrix3(),
+  )
+  const matrix = Matrix4.multiply(
+    surveyFrame(survey, point),
+    Matrix4.fromRotationTranslation(rotation),
+    new Matrix4(),
+  )
+  // 射流风机模型吊脚默认朝下，绕 X 轴翻转 180° 并补偿轴心高度 0.94 m 使其正确吊装在拱顶
+  if (spec.flipCeiling) {
+    Matrix4.multiply(
+      matrix,
+      Matrix4.fromRotationTranslation(Matrix3.fromRotationX(Math.PI), new Cartesian3(0, 0, 0.94)),
+      matrix,
+    )
+  }
+  return matrix
+}
+
+function resolveModelAssetName(device: TunnelDeviceItem): string | null {
+  if (device.kind === 'escape_sign') {
+    const dir = device.params?.escapeDirection
+    if (dir === 'left') return 'escape-sign-left'
+    if (dir === 'right') return 'escape-sign-right'
+    return 'escape-sign'
+  }
+  return DEVICE_CATALOG[device.kind].modelAsset
+}
+
+
+
+function deviceSignature(device: TunnelDeviceItem): string {
+  return JSON.stringify(device)
+}
+
+export class StudioDeviceRenderer {
+  private readonly viewer: Viewer
+  private readonly entries = new Map<string, MountedDeviceEntry>()
+  private readonly fanAngles = new Map<string, number>()
+  private stopAnimation: (() => void) | null = null
+  private lastTick = performance.now()
+  private disposed = false
+
+  constructor(viewer: Viewer) {
+    this.viewer = viewer
+    this.startAnimationLoop()
+  }
+
+  /**
+   * 增量同步设备列表到 3D 场景（只更新发生变化的设备，毫秒级响应）
+   */
+  sync(survey: TunnelSurvey, devices: readonly TunnelDeviceItem[]): void {
+    if (this.disposed || this.viewer.isDestroyed()) return
+
+    const activeIds = new Set<string>()
+    for (const device of devices) {
+      if (!device.visible) continue
+      activeIds.add(device.id)
+
+      const sig = deviceSignature(device)
+      const existing = this.entries.get(device.id)
+      if (existing && existing.signature === sig) continue
+
+      if (existing) {
+        this.unmountEntry(device.id)
+      }
+      this.mountDevice(survey, device, sig)
+    }
+
+    // 清理已删除或隐藏的设备
+    for (const id of [...this.entries.keys()]) {
+      if (!activeIds.has(id)) {
+        this.unmountEntry(id)
+      }
+    }
+
+    this.viewer.scene.requestRender()
+  }
+
+  /** 隧道整体重建（如经纬度变更）时清空缓存并重新挂接 */
+  clear(): void {
+    for (const id of [...this.entries.keys()]) {
+      this.unmountEntry(id)
+    }
+    this.fanAngles.clear()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.stopAnimation?.()
+    this.stopAnimation = null
+    this.clear()
+  }
+
+  private mountDevice(survey: TunnelSurvey, device: TunnelDeviceItem, signature: string): void {
+    const spec = DEVICE_CATALOG[device.kind]
+    const pickId = `${STUDIO_DEVICE_PICK_PREFIX}${device.id}`
+    const modelMatrix = buildDeviceModelMatrix(survey, device)
+    const shader = equipmentShader()
+    const screens: ReturnType<typeof ledPlane>[] = []
+
+    // 车道指示器：双面 LED 指示灯牌
+    if (device.kind === 'lane_indicator') {
+      const state: LaneIndicatorState = device.params?.laneState ?? 'open'
+      const frontImage = renderLaneIndicatorTexture(state)
+      const backImage = renderLaneIndicatorTexture(state === 'open' ? 'closed' : 'open')
+      screens.push(ledPlane(this.viewer, modelMatrix, -0.17, 5.85, 0.8, 0.84, frontImage, false, pickId))
+      screens.push(ledPlane(this.viewer, modelMatrix, 0.17, 5.85, 0.8, 0.84, backImage, true, pickId))
+    }
+
+    // 情报板：正面动态 LED 文字屏
+    if (device.kind === 'vms') {
+      const text = device.params?.vmsText ?? '隧道畅通 请开灯减速行驶'
+      const color = device.params?.vmsColor ?? '#ffb703'
+      const image = renderVmsCanvasTexture(text, color)
+      screens.push(ledPlane(this.viewer, modelMatrix, -0.201, 5.85, 6.6, 0.88, image, false, pickId, true))
+    }
+
+    const primitives: Primitive[] = []
+    if (device.kind === 'basic_light' || device.kind === 'enhanced_light') {
+      const lightPrims = buildTunnelLightPrimitives(modelMatrix, device, pickId)
+      for (const prim of lightPrims) {
+        this.viewer.scene.primitives.add(prim)
+        primitives.push(prim)
+      }
+    }
+
+    const entry: MountedDeviceEntry = {
+      signature,
+      device,
+      model: null,
+      primitives,
+      shader,
+      screens,
+      disposed: false,
+    }
+    this.entries.set(device.id, entry)
+
+    const assetName = resolveModelAssetName(device)
+    if (!assetName) return
+
+    const url = modelAssetUrl(assetName)
+    const finalScale = spec.baseScale * (device.scale || 1)
+    const tube = resolveTubeIndex(survey, device.boreId)
+
+    void Model.fromGltfAsync({
+      url,
+      modelMatrix,
+      scale: finalScale,
+      upAxis: Axis.Y,
+      forwardAxis: Axis.X,
+      customShader: shader,
+      distanceDisplayCondition: new DistanceDisplayCondition(0, 600),
+    })
+      .then(model => {
+        if (this.disposed || entry.disposed || this.viewer.isDestroyed()) return
+        model.id = pickId
+        const lightLevel = Math.max(0.45, illuminationAt(device.station, survey.length, initialSystems, tube))
+        setEquipmentLighting(model, lightLevel)
+        this.viewer.scene.primitives.add(model)
+        entry.model = model
+        this.applyShutterNodeState(entry)
+        this.viewer.scene.requestRender()
+      })
+      .catch(() => {
+        // 单个设备模型加载失败时不阻塞其他设备
+      })
+  }
+
+  private applyShutterNodeState(entry: MountedDeviceEntry): void {
+    const { device, model } = entry
+    if (!model || !model.ready) return
+    if (device.kind !== 'pedestrian_shutter' && device.kind !== 'vehicle_shutter') return
+    const curtain = model.getNode('Curtain')
+    if (!curtain) return
+    const scaleY = device.params?.shutterOpen === false ? 1 : 0.04
+    curtain.matrix = Matrix4.multiplyByScale(
+      curtain.originalMatrix,
+      new Cartesian3(1, scaleY, 1),
+      new Matrix4(),
+    )
+  }
+
+  private unmountEntry(deviceId: string): void {
+    const entry = this.entries.get(deviceId)
+    if (!entry) return
+    entry.disposed = true
+    this.entries.delete(deviceId)
+    this.fanAngles.delete(deviceId)
+
+    if (!this.viewer.isDestroyed()) {
+      if (entry.model && this.viewer.scene.primitives.contains(entry.model)) {
+        this.viewer.scene.primitives.remove(entry.model)
+      }
+      for (const prim of entry.primitives) {
+        if (this.viewer.scene.primitives.contains(prim)) {
+          this.viewer.scene.primitives.remove(prim)
+        }
+      }
+      for (const screen of entry.screens) {
+        screen.dispose()
+      }
+    }
+  }
+
+  private startAnimationLoop(): void {
+    this.stopAnimation = this.viewer.scene.preUpdate.addEventListener(() => {
+      if (this.disposed || this.viewer.isDestroyed()) return
+      const now = performance.now()
+      const delta = Math.min((now - this.lastTick) / 1000, 0.1)
+      this.lastTick = now
+
+      let needsRender = false
+      for (const [id, entry] of this.entries) {
+        const { device, model } = entry
+        if (!model || !model.ready) continue
+
+        // 射流风机叶轮旋转动画
+        if (device.kind === 'jet_fan' && device.params?.enabled !== false) {
+          const rotor = model.getNode('fan_01_obj_00')
+          if (rotor) {
+            const angle = (this.fanAngles.get(id) ?? 0) + delta * 10
+            this.fanAngles.set(id, angle)
+            rotor.matrix = Matrix4.multiply(
+              rotor.originalMatrix,
+              Matrix4.fromRotationTranslation(Matrix3.fromRotationX(angle)),
+              new Matrix4(),
+            )
+            needsRender = true
+          }
+        }
+
+        // 确保防火门/卷帘门在 ready 后同步到目标开合状态
+        if (device.kind === 'pedestrian_shutter' || device.kind === 'vehicle_shutter') {
+          this.applyShutterNodeState(entry)
+        }
+      }
+
+      if (needsRender) {
+        this.viewer.scene.requestRender()
+      }
+    })
+  }
+}

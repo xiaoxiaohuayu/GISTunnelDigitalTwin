@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
+import type { TunnelDeviceItem } from '../devices/deviceSchema'
 import { StudioCesiumEngine, type StudioCameraPreset } from '../engine/StudioCesiumEngine'
 
 const props = defineProps<{
   doc: TunnelSceneDocument
   selectedFacilityId: string | null
+  selectedDeviceId: string | null
 }>()
 
 const emit = defineEmits<{
   selectFacility: [facilityId: string]
   moveFacility: [facilityId: string, patch: Partial<TunnelFacilityItem>]
+  selectDevice: [deviceId: string]
+  moveDevice: [deviceId: string, patch: Partial<TunnelDeviceItem>]
 }>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
@@ -28,6 +32,7 @@ onMounted(async () => {
     onReady: () => {
       isLoading.value = false
       engine?.setSelectedFacility(props.selectedFacilityId)
+      engine?.setSelectedDevice(props.selectedDeviceId)
     },
     onRebuilding: rebuilding => {
       isRebuilding.value = rebuilding
@@ -42,6 +47,12 @@ onMounted(async () => {
     },
     onMoveFacility: (facilityId, patch) => {
       emit('moveFacility', facilityId, patch)
+    },
+    onSelectDevice: deviceId => {
+      emit('selectDevice', deviceId)
+    },
+    onMoveDevice: (deviceId, patch) => {
+      emit('moveDevice', deviceId, patch)
     },
   })
 })
@@ -66,6 +77,13 @@ watch(
   },
 )
 
+watch(
+  () => props.selectedDeviceId,
+  nextId => {
+    engine?.setSelectedDevice(nextId)
+  },
+)
+
 onBeforeUnmount(() => {
   if (syncTimer !== null) window.clearTimeout(syncTimer)
   engine?.dispose()
@@ -80,9 +98,14 @@ function focusFacility(facility: TunnelFacilityItem): void {
   engine?.focusFacility(facility)
 }
 
+function focusDevice(device: TunnelDeviceItem): void {
+  engine?.focusDevice(device)
+}
+
 defineExpose({
   focusPreset,
   focusFacility,
+  focusDevice,
 })
 </script>
 
@@ -114,7 +137,7 @@ defineExpose({
     </div>
 
     <div class="absolute bottom-3 left-3 px-3 py-1.5 rounded-[8px] bg-[#091326]/78 backdrop-blur-md border border-solid border-[#78b6fc]/25 text-[11px] text-twin-muted pointer-events-none">
-      左键平移 · 右键旋转 · 滚轮缩放 · 选中设施可拖动红/绿/蓝三轴自由移动
+      左键平移 · 右键旋转 · 滚轮缩放 · 选中设施或设备可拖动红/绿/蓝三轴自由移动
     </div>
   </section>
 </template>

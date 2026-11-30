@@ -31,6 +31,7 @@ import { boreIndices } from '../../engines/projectSurvey'
 import { sceneResources } from '../../engines/sceneResources'
 import { tunnelPoint } from '../../engines/tunnelDetails'
 import type { TunnelSceneDocument } from '../schema/tunnelSchema'
+import type { TunnelDeviceItem } from '../devices/deviceSchema'
 import { addStudioCanopies } from './studioCanopy'
 import { addStudioPortalSite } from './studioPortalSite'
 import { addStudioTunnelInterior } from './studioTunnelInterior'
@@ -42,6 +43,7 @@ export interface StudioTunnelModelHandle {
   clippingSupported: boolean
   setWallsVisible: (visible: boolean) => void
   setWallOpacity: (opacity: number) => void
+  setStudioLights: (devices: readonly TunnelDeviceItem[]) => void
   setUnderground: (enabled: boolean) => void
   applyPortalNames: (project: TunnelProject, textColor?: string) => void
   rebuildCanopies: (survey: TunnelSurvey, doc: TunnelSceneDocument) => void
@@ -190,6 +192,9 @@ function createSingleBoreModel(viewer: Viewer, survey: TunnelSurvey, doc: Tunnel
     setWallOpacity(opacity: number) {
       interior.setWallOpacity(opacity)
     },
+    setStudioLights(devices: readonly TunnelDeviceItem[]) {
+      interior.setStudioLights(devices)
+    },
     dispose() {
       interior.dispose()
       details.dispose()
@@ -272,6 +277,10 @@ export async function buildStudioTunnelModel(
       boreHandles.forEach(handle => handle.setWallOpacity(opacity))
       viewer.scene.requestRender()
     },
+    setStudioLights(devices: readonly TunnelDeviceItem[]) {
+      boreHandles.forEach(handle => handle.setStudioLights(devices))
+      viewer.scene.requestRender()
+    },
     setUnderground(enabled: boolean) {
       applyEnvironmentVisibility(!enabled)
     },
@@ -295,6 +304,7 @@ export async function buildStudioTunnelModel(
       boreHandles.forEach(handle => {
         handle.setWallsVisible(wallsVisible)
         handle.setWallOpacity(wallOpacity)
+        handle.setStudioLights(nextDoc.devices ?? [])
       })
       viewer.scene.requestRender()
     },

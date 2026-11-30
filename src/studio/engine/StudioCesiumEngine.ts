@@ -38,6 +38,14 @@ import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import { positionGizmo } from '../../engines/positionGizmo'
 import { addTunnelOrbitController, type TunnelOrbitController } from '../../engines/tunnelOrbitController'
 import type { TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
+import type { TunnelDeviceItem } from '../devices/deviceSchema'
+import {
+  computeDeviceAnchorPoint,
+  computeDeviceGizmoSize,
+  STUDIO_DEVICE_PICK_PREFIX,
+  StudioDeviceRenderer,
+} from '../devices/studioDeviceRenderer'
+import { studioBoreInnerSide, studioLayoutLayBys } from './studioFacilityLayout'
 import { adaptStudioDocToSurvey } from './studioProjectAdapter'
 import { buildStudioTunnelModel, type StudioTunnelModelHandle } from './studioTunnelModel'
 import { addStudioPortalBoards, type StudioPortalBoardsHandle } from './studioPortalBoards'
@@ -54,6 +62,8 @@ export interface StudioEngineCallbacks {
   onError?: (message: string) => void
   onSelectFacility?: (facilityId: string) => void
   onMoveFacility?: (facilityId: string, patch: Partial<TunnelFacilityItem>) => void
+  onSelectDevice?: (deviceId: string) => void
+  onMoveDevice?: (deviceId: string, patch: Partial<TunnelDeviceItem>) => void
 }
 
 async function buildImageryProvider(config: ImageryConfig): Promise<ImageryProvider> {
@@ -117,10 +127,12 @@ export class StudioCesiumEngine {
   private tunnelModel: StudioTunnelModelHandle | null = null
   private portalBoards: StudioPortalBoardsHandle | null = null
   private trafficSigns: StudioPortalTrafficSignsHandle | null = null
-  private activeGizmo: { facilityId: string; gizmo: ReturnType<typeof positionGizmo> } | null = null
+  private deviceRenderer: StudioDeviceRenderer | null = null
+  private activeGizmo: { targetId: string; gizmo: ReturnType<typeof positionGizmo> } | null = null
   private currentSurvey: TunnelSurvey | null = null
   private currentDoc: TunnelSceneDocument | null = null
   private selectedFacilityId: string | null = null
+  private selectedDeviceId: string | null = null
   private lastPortalKey = ''
   private lastInteriorKey = ''
   private isRebuilding = false
@@ -179,6 +191,7 @@ export class StudioCesiumEngine {
       viewer.scene.postProcessStages.fxaa.enabled = true
 
       this.viewer = viewer
+      this.deviceRenderer = new StudioDeviceRenderer(viewer)
       this.bindPicking()
       this.resizeObserver = new ResizeObserver(() => {
         if (this.viewer && !this.viewer.isDestroyed()) {
@@ -241,7 +254,9 @@ export class StudioCesiumEngine {
       this.portalBoards = addStudioPortalBoards(viewer, adapted.survey, doc)
       this.trafficSigns?.dispose()
       this.trafficSigns = addStudioPortalTrafficSigns(viewer, adapted.survey, doc)
-      this.refreshFacilityGizmo()
+      this.deviceRenderer?.sync(adapted.survey, doc.devices ?? [])
+      this.tunnelModel.setStudioLights(doc.devices ?? [])
+      this.refreshActiveGizmo()
       viewer.scene.requestRender()
       return
     }
@@ -277,14 +292,17 @@ export class StudioCesiumEngine {
       builtModel.applyPortalNames(adapted.project, doc.tunnel.portalArch.textColor)
       builtModel.setWallsVisible(doc.wall.visible)
       builtModel.setWallOpacity(doc.wall.opacity)
+      builtModel.setStudioLights(doc.devices ?? [])
       this.tunnelModel = builtModel
       this.portalBoards = addStudioPortalBoards(viewer, adapted.survey, doc)
       this.trafficSigns = addStudioPortalTrafficSigns(viewer, adapted.survey, doc)
+      this.deviceRenderer?.clear()
+      this.deviceRenderer?.sync(adapted.survey, doc.devices ?? [])
       this.currentSurvey = adapted.survey
       this.currentDoc = doc
       this.lastPortalKey = nextPortalKey
       this.lastInteriorKey = nextInteriorKey
-      this.refreshFacilityGizmo()
+      this.refreshActiveGizmo()
 
       if (savedPos && savedDir && savedUp) {
         viewer.camera.setView({
@@ -307,11 +325,21 @@ export class StudioCesiumEngine {
   }
 
   /**
-   * 选中设施并在 3D 视口中挂载沿隧道轴向拖拽的 3D Gizmo（支持直接拖动移动设施）
+   * 选中设施并在 3D 视口中挂载三轴拖拽 Gizmo
    */
   setSelectedFacility(facilityId: string | null): void {
     this.selectedFacilityId = facilityId
-    this.refreshFacilityGizmo()
+    if (facilityId) this.selectedDeviceId = null
+    this.refreshActiveGizmo()
+  }
+
+  /**
+   * 选中机电设备并在 3D 视口中挂载三轴拖拽 Gizmo
+   */
+  setSelectedDevice(deviceId: string | null): void {
+    this.selectedDeviceId = deviceId
+    if (deviceId) this.selectedFacilityId = null
+    this.refreshActiveGizmo()
   }
 
   private detachGizmo(): void {
@@ -359,8 +387,8 @@ export class StudioCesiumEngine {
           ? -PORTAL_EXTENSION - facility.offsetFromPortal
           : survey.length + PORTAL_EXTENSION + facility.offsetFromPortal
         return {
-          point: tunnelPoint(survey, tube, station, (isStart ? -4.8 : 4.8) + lateralOffset, 5.5 + heightOffset),
-          boxSize: [1.5, 4.5, 9.0],
+          point: tunnelPoint(survey, tube, station, (isStart ? -4.8 : 4.8) + lateralOffset, 4.65 + heightOffset),
+          boxSize: [1.2, 4.6, 9.3],
           outwardSign: outward,
           mode: 'offsetFromPortal',
         }
@@ -371,35 +399,39 @@ export class StudioCesiumEngine {
         const station = isStart
           ? -PORTAL_EXTENSION - facility.offsetFromPortal
           : survey.length + PORTAL_EXTENSION + facility.offsetFromPortal
+        const beamSpan = Math.max(8.9, facility.signs.length * 1.85 + 2.4)
         return {
-          point: tunnelPoint(survey, tube, station, lateralOffset, 5.2 + heightOffset),
-          boxSize: [1.5, 9.5, 7.6],
+          point: tunnelPoint(survey, tube, station, lateralOffset, 3.8 + heightOffset),
+          boxSize: [1.2, beamSpan + 1.4, 7.6],
           outwardSign: outward,
           mode: 'offsetFromPortal',
         }
       }
       case 'parking_bay': {
-        const outer = tube === 0 ? -1 : 1
+        const doc = this.currentDoc
+        const outer: -1 | 1 = studioBoreInnerSide(survey, tube) === 1 ? -1 : 1
+        const matchedBay = doc ? studioLayoutLayBys(doc, survey, tube).find(b => b.id === facility.id) : undefined
+        const baySide: -1 | 1 = matchedBay ? (matchedBay.sideSign === 1 ? outer : (outer === 1 ? -1 : 1)) : outer
+        const bayCenter = matchedBay?.center ?? facility.station
+        const bayWidth = matchedBay?.width ?? facility.extraWidth
         return {
-          point: tunnelPoint(survey, tube, facility.station, outer * 5.8 + lateralOffset, 2.6 + heightOffset),
-          boxSize: [facility.length + facility.taperLength, facility.extraWidth + 1.5, 4.8],
+          point: tunnelPoint(survey, tube, bayCenter, baySide * (4.5 + bayWidth * 0.5) + lateralOffset, 2.2 + heightOffset),
+          boxSize: [facility.length + facility.taperLength, bayWidth + 1.2, 4.4],
           outwardSign: 1,
           mode: 'station',
         }
       }
       case 'pedestrian_passage':
       case 'vehicle_passage': {
-        const mid =
-          survey.tubes.length >= 2
-            ? Cartesian3.midpoint(
-                tunnelPoint(survey, 0, facility.station, lateralOffset, facility.height / 2 + heightOffset),
-                tunnelPoint(survey, 1, facility.station, lateralOffset, facility.height / 2 + heightOffset),
-                new Cartesian3(),
-              )
-            : tunnelPoint(survey, 0, facility.station, 12 + lateralOffset, facility.height / 2 + heightOffset)
+        const c0 = tunnelPoint(survey, 0, facility.station, lateralOffset, 0.2 + facility.height / 2 + heightOffset)
+        const c1 = survey.tubes.length >= 2
+          ? tunnelPoint(survey, 1, facility.station, lateralOffset, 0.2 + facility.height / 2 + heightOffset)
+          : null
+        const actualLength = facility.length ?? (c1 ? Math.max(2, Cartesian3.distance(c0, c1) - 11.2) : 13)
+        const mid = c1 ? Cartesian3.midpoint(c0, c1, new Cartesian3()) : tunnelPoint(survey, 0, facility.station, 12 + lateralOffset, 0.2 + facility.height / 2 + heightOffset)
         return {
           point: mid,
-          boxSize: [facility.width + 0.8, facility.length ?? 13, facility.height + 0.8],
+          boxSize: [facility.width + 0.6, actualLength, facility.height + 0.4],
           outwardSign: 1,
           mode: 'station',
         }
@@ -413,7 +445,7 @@ export class StudioCesiumEngine {
             ? -PORTAL_EXTENSION - facility.station
             : survey.length + PORTAL_EXTENSION + facility.station
           : facility.station
-        const h = isOutside ? 1.2 : facility.height / 2
+        const h = isOutside ? 0.45 : 0.2 + facility.height / 2
         const mid =
           survey.tubes.length >= 2
             ? Cartesian3.midpoint(
@@ -424,7 +456,7 @@ export class StudioCesiumEngine {
             : tunnelPoint(survey, 0, station, 12 + lateralOffset, h + heightOffset)
         return {
           point: mid,
-          boxSize: [facility.length, facility.width, isOutside ? 2.4 : facility.height],
+          boxSize: [facility.length, facility.width, isOutside ? 0.5 : facility.height + 0.4],
           outwardSign: outward,
           mode: 'station',
         }
@@ -432,13 +464,59 @@ export class StudioCesiumEngine {
     }
   }
 
-  private refreshFacilityGizmo(): void {
+  private refreshActiveGizmo(): void {
     this.detachGizmo()
     const viewer = this.viewer
     const survey = this.currentSurvey
     const doc = this.currentDoc
-    if (!viewer || viewer.isDestroyed() || !survey || !doc || !this.selectedFacilityId) return
+    if (!viewer || viewer.isDestroyed() || !survey || !doc) return
 
+    // 1. 优先处理已选中的机电设备 Gizmo
+    if (this.selectedDeviceId) {
+      const device = (doc.devices ?? []).find(d => d.id === this.selectedDeviceId && d.visible)
+      if (!device) return
+      const anchorPoint = computeDeviceAnchorPoint(survey, device)
+      const gizmoSize = computeDeviceGizmoSize(device)
+      let latestOffset = new Cartesian3()
+
+      const gizmo = positionGizmo(
+        viewer,
+        surveyFrame(survey, anchorPoint),
+        false,
+        offset => {
+          latestOffset = Cartesian3.clone(offset, latestOffset)
+        },
+        () => {
+          latestOffset = new Cartesian3()
+          gizmo.setOffset(new Cartesian3())
+        },
+        gizmoSize,
+        [0, 0, 0],
+        {
+          mode: 'translate',
+          onCommit: () => {
+            if (
+              Math.abs(latestOffset.x) < 0.03 &&
+              Math.abs(latestOffset.y) < 0.03 &&
+              Math.abs(latestOffset.z) < 0.03
+            ) {
+              return
+            }
+            const round2 = (v: number) => Math.round(v * 100) / 100
+            this.callbacks.onMoveDevice?.(device.id, {
+              station: round2(device.station + latestOffset.x),
+              lateralOffset: round2(device.lateralOffset - latestOffset.y),
+              heightOffset: round2(device.heightOffset + latestOffset.z),
+            })
+          },
+        },
+      )
+      this.activeGizmo = { targetId: device.id, gizmo }
+      return
+    }
+
+    // 2. 其次处理已选中的土建设施 Gizmo
+    if (!this.selectedFacilityId) return
     const facility = doc.facilities.find(f => f.id === this.selectedFacilityId && f.visible)
     if (!facility) return
 
@@ -495,7 +573,7 @@ export class StudioCesiumEngine {
       },
     )
 
-    this.activeGizmo = { facilityId: facility.id, gizmo }
+    this.activeGizmo = { targetId: facility.id, gizmo }
   }
 
   /** 切换常用相机视角预设 */
@@ -578,6 +656,26 @@ export class StudioCesiumEngine {
     viewer.scene.requestRender()
   }
 
+  /** 平滑定位相机到指定机电设备 */
+  focusDevice(device: TunnelDeviceItem): void {
+    const viewer = this.viewer
+    const survey = this.currentSurvey
+    if (!viewer || viewer.isDestroyed() || !survey) return
+
+    const point = computeDeviceAnchorPoint(survey, device)
+    const heading = survey.heading ?? 90
+    viewer.camera.flyToBoundingSphere(new BoundingSphere(point, 1), {
+      duration: 0.8,
+      offset: new HeadingPitchRange(
+        CesiumMath.toRadians(heading - 18),
+        CesiumMath.toRadians(-14),
+        18,
+      ),
+    })
+    this.orbit?.setTarget(point)
+    viewer.scene.requestRender()
+  }
+
   private bindPicking(): void {
     const viewer = this.viewer
     if (!viewer) return
@@ -585,8 +683,24 @@ export class StudioCesiumEngine {
     this.clickHandler = new ScreenSpaceEventHandler(viewer.scene.canvas)
     this.clickHandler.setInputAction((movement: { position: import('cesium').Cartesian2 }) => {
       const picked = viewer.scene.pick(movement.position)
-      const rawId: unknown = typeof picked?.id === 'string' ? picked.id : picked?.id?.id
-      if (typeof rawId === 'string' && rawId.startsWith('studio-facility:')) {
+      const rawId: unknown =
+        typeof picked?.id === 'string'
+          ? picked.id
+          : typeof picked?.id?.id === 'string'
+            ? picked.id.id
+            : typeof picked?.primitive?.id === 'string'
+              ? picked.primitive.id
+              : undefined
+      if (typeof rawId !== 'string') return
+
+      if (rawId.startsWith(STUDIO_DEVICE_PICK_PREFIX)) {
+        const deviceId = rawId.slice(STUDIO_DEVICE_PICK_PREFIX.length)
+        if (deviceId) {
+          this.callbacks.onSelectDevice?.(deviceId)
+        }
+        return
+      }
+      if (rawId.startsWith('studio-facility:')) {
         const facilityId = rawId.split(':')[1]
         if (facilityId) {
           this.callbacks.onSelectFacility?.(facilityId)
@@ -608,6 +722,8 @@ export class StudioCesiumEngine {
     this.disposed = true
     this.pendingDoc = null
     this.detachGizmo()
+    this.deviceRenderer?.dispose()
+    this.deviceRenderer = null
     this.orbit?.dispose()
     this.orbit = null
     this.clickHandler?.destroy()

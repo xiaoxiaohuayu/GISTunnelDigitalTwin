@@ -89,13 +89,38 @@ export function getBoreClearWidth(bore: TunnelBoreConfig, sidewalkWidth: number)
   return Number((getBoreRoadWidth(bore) + sidewalkWidth * 2).toFixed(2))
 }
 
-/** 将米制桩号格式化为标准公路桩号（例如 10320 -> K10+320） */
+/** 将米制桩号格式化为标准公路桩号（例如 10320 -> K10+320，支持小数米） */
 export function formatChainage(meters: number): string {
-  const safe = Number.isFinite(meters) ? Math.round(meters) : 0
+  const safe = Number.isFinite(meters) ? Math.round(meters * 10) / 10 : 0
   if (safe < 0) return `K0${safe}`
   const km = Math.floor(safe / 1000)
-  const remainder = safe - km * 1000
-  return `K${km}+${String(remainder).padStart(3, '0')}`
+  const remainder = Math.round((safe - km * 1000) * 10) / 10
+  const intPart = Math.floor(remainder)
+  const fracPart = Math.round((remainder - intPart) * 10)
+  const base = `K${km}+${String(intPart).padStart(3, '0')}`
+  return fracPart > 0 ? `${base}.${fracPart}` : base
+}
+
+/**
+ * 解析公路桩号字符串为米制数值：
+ * - 支持 `K10+120`、`k10+120.5`、`ZK10+050`、`YK10+050`、`10+120`
+ * - 也支持直接输入纯米数（如 `10120`）
+ */
+export function parseChainage(input: string): number | null {
+  const trimmed = input.trim().toUpperCase()
+  if (!trimmed) return null
+
+  const kmMatch = trimmed.match(/^(?:[A-Z]{0,2})?(\d+)\s*\+\s*(\d+(?:\.\d+)?)$/)
+  if (kmMatch) {
+    const km = Number(kmMatch[1])
+    const m = Number(kmMatch[2])
+    if (Number.isFinite(km) && Number.isFinite(m)) {
+      return km * 1000 + m
+    }
+  }
+
+  const numeric = Number(trimmed.replace(/^[A-Z]+/, ''))
+  return Number.isFinite(numeric) ? numeric : null
 }
 
 /** 获取洞筒行车方向的中文标签 */

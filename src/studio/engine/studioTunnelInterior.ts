@@ -36,6 +36,8 @@ import {
 } from '../../engines/tunnelLightSample'
 import { illuminationAt, initialSystems, type SceneDevice, type SystemsState } from '../../engines/tunnelSystemsState'
 import type { TunnelSceneDocument } from '../schema/tunnelSchema'
+import type { TunnelDeviceItem } from '../devices/deviceSchema'
+import { resolveLightOpticalParams } from '../devices/studioLightFixture'
 import {
   studioBoreInnerSide,
   studioLayByWidthAt,
@@ -471,8 +473,59 @@ export function addStudioTunnelInterior(viewer: Viewer, survey: TunnelSurvey, do
 
   update(initialSystems)
 
+  /** 根据场景中布设的基本照明 / 加强应急照明设备，实时计算沿洞壁与路面的局部照度增益 */
+  function setStudioLights(studioDevices: readonly TunnelDeviceItem[]): void {
+    const activeLamps = studioDevices.filter(
+      d => d.visible && (d.kind === 'basic_light' || d.kind === 'enhanced_light'),
+    )
+    const width = Math.max(16, Math.ceil((survey.length + 480) / 2))
+    const boreTextures = new Map<number, string>()
+
+    for (const tube of boreIndices(survey)) {
+      const boreId = survey.project?.bores[tube]?.id
+      const tubeLamps = activeLamps
+        .filter(d => !boreId || d.boreId === boreId)
+        .map(d => ({ station: d.station, ...resolveLightOpticalParams(d) }))
+        .filter(l => l.intensity > 0.01)
+
+      if (tubeLamps.length === 0) {
+        boreTextures.set(tube, neutralLightImage())
+        continue
+      }
+
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = 1
+      const ctx = canvas.getContext('2d')!
+      const pixels = ctx.createImageData(width, 1)
+      for (let x = 0; x < width; x++) {
+        const s = (x / width) * (survey.length + 480) - 240
+        let boost = 0
+        for (const lamp of tubeLamps) {
+          const sigma = Math.max(2.5, lamp.range * 0.55)
+          const dist = s - lamp.station
+          if (Math.abs(dist) > sigma * 3.5) continue
+          boost += lamp.intensity * 0.42 * Math.exp(-(dist * dist) / (2 * sigma * sigma))
+        }
+        const delta = Math.min(0.95, boost)
+        const value = Math.round(128 + 127 * delta)
+        pixels.data.set([value, value, value, 255], x * 4)
+      }
+      ctx.putImageData(pixels, 0, 0)
+      boreTextures.set(tube, canvas.toDataURL())
+    }
+
+    for (const { material, tube } of materials) {
+      material.uniforms.u_deviceLight = boreTextures.get(tube) ?? neutralLightImage()
+    }
+    viewer.scene.requestRender()
+  }
+
+  setStudioLights(doc.devices ?? [])
+
   return {
     setLighting: update,
+    setStudioLights,
     dispose() {
       removeSampleFrame()
       if (occlusion && !viewer.isDestroyed()) {

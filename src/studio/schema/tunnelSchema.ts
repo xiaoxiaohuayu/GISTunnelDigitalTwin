@@ -9,6 +9,9 @@
  *    - 顶层及设施节点均预留 `extensions` 扩展槽，用于后续挂接物联网遥测、照明控制、应急预案等模块。
  */
 
+import type { TunnelDeviceItem } from '../devices/deviceSchema'
+
+export type { TunnelDeviceItem }
 export const STUDIO_SCHEMA_VERSION = '1.0' as const
 
 /** 地理经纬度高程点（WGS84） */
@@ -309,6 +312,8 @@ export interface TunnelSceneDocument {
   tunnel: TunnelBodyConfig
   wall: TunnelWallConfig
   facilities: TunnelFacilityItem[]
-  /** 顶层扩展字段：预留给后续机电设备、传感器点位、视角书签、环境光影等模块 */
+  /** 隧道机电设备列表（按插件目录独立建模，向后兼容旧存档） */
+  devices?: TunnelDeviceItem[]
+  /** 顶层扩展字段：预留给传感器遥测绑定、视角书签、环境光影等模块 */
   extensions: Record<string, unknown>
 }

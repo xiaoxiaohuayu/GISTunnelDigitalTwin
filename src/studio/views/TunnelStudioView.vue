@@ -10,6 +10,7 @@ import TunnelBodyInspector from '../components/inspectors/TunnelBodyInspector.vu
 import BoreInspector from '../components/inspectors/BoreInspector.vue'
 import TunnelWallInspector from '../components/inspectors/TunnelWallInspector.vue'
 import FacilityInspector from '../components/inspectors/FacilityInspector.vue'
+import DeviceInspector from '../components/inspectors/DeviceInspector.vue'
 
 const { navigateTo } = useAppRouter()
 const store = useTunnelStudioStore()
@@ -36,6 +37,13 @@ function handleFocusFacility(facilityId: string): void {
   if (!target) return
   store.select({ kind: 'facility', id: facilityId })
   viewportRef.value?.focusFacility(target)
+}
+
+function handleFocusDevice(deviceId: string): void {
+  const target = (store.doc.value.devices ?? []).find(d => d.id === deviceId)
+  if (!target) return
+  store.select({ kind: 'device', id: deviceId })
+  viewportRef.value?.focusDevice(target)
 }
 
 function handleExportJson(): void {
@@ -88,7 +96,7 @@ function handleResetDefault(): void {
 
     <!-- 三栏场景编辑器主体 -->
     <main class="flex-1 min-h-0 flex gap-2.5">
-      <!-- 左侧：场景大纲与设施库 -->
+      <!-- 左侧：场景大纲、设施库与机电设备库 -->
       <StudioOutlinePanel
         :doc="store.doc.value"
         :selection="store.selection.value"
@@ -103,6 +111,13 @@ function handleResetDefault(): void {
         @focus-facility="handleFocusFacility"
         @duplicate-facility="store.duplicateFacility"
         @remove-facility="store.removeFacility"
+        @add-device="kind => {
+          const created = store.addDevice(kind)
+          viewportRef?.focusDevice(created)
+        }"
+        @toggle-device-visible="(id, visible) => store.updateDevice(id, { visible })"
+        @focus-device="handleFocusDevice"
+        @remove-device="store.removeDevice"
       />
 
       <!-- 中间：3D Cesium 实时编辑视口 -->
@@ -110,8 +125,11 @@ function handleResetDefault(): void {
         ref="viewportRef"
         :doc="store.doc.value"
         :selected-facility-id="store.selection.value.kind === 'facility' ? store.selection.value.id : null"
+        :selected-device-id="store.selection.value.kind === 'device' ? store.selection.value.id : null"
         @select-facility="id => store.select({ kind: 'facility', id })"
         @move-facility="(id, patch) => store.updateFacility(id, patch)"
+        @select-device="id => store.select({ kind: 'device', id })"
+        @move-device="(id, patch) => store.updateDevice(id, patch)"
       />
 
       <!-- 右侧：属性检查器 -->
@@ -167,6 +185,23 @@ function handleResetDefault(): void {
             @focus="handleFocusFacility(store.selectedFacility.value!.id)"
             @duplicate="store.duplicateFacility(store.selectedFacility.value!.id)"
             @remove="store.removeFacility(store.selectedFacility.value!.id)"
+          />
+
+          <DeviceInspector
+            v-else-if="store.selection.value.kind === 'device' && store.selectedDevice.value"
+            :device="store.selectedDevice.value"
+            :bores="store.doc.value.tunnel.bores"
+            :tunnel-length="store.alignment.value.horizontalLength"
+            @update="patch => store.updateDevice(store.selectedDevice.value!.id, patch)"
+            @focus="handleFocusDevice(store.selectedDevice.value!.id)"
+            @duplicate="store.duplicateDevice(store.selectedDevice.value!.id)"
+            @remove="store.removeDevice(store.selectedDevice.value!.id)"
+            @batch-add="options => {
+              const created = store.addDevicesBatch(store.selectedDevice.value!, options)
+              if (created.length > 0) {
+                showNotice(`已批量生成 ${created.length} 台设备`)
+              }
+            }"
           />
         </div>
       </aside>
