@@ -6,6 +6,7 @@ import type { DeviceCategory, DeviceKind } from '../devices/deviceSchema'
 import { DEVICE_CATALOG, DEVICE_CATALOG_LIST, DEVICE_CATEGORIES } from '../devices/deviceCatalog'
 import { FACILITY_CATEGORIES, FACILITY_LIST, FACILITY_REGISTRY } from '../registry/facilityRegistry'
 import { formatChainage, getBoreDirectionLabel } from '../geometry/alignmentMath'
+import StudioIcon from './StudioIcon.vue'
 
 const props = defineProps<{
   doc: TunnelSceneDocument
@@ -29,8 +30,9 @@ const emit = defineEmits<{
 
 const activeTab = ref<'structure' | 'devices'>('structure')
 const activeDeviceCategory = ref<DeviceCategory>('fire_safety')
+const searchQuery = ref('')
+const paletteExpanded = ref(true)
 
-// 在 3D 视口中点击设备时自动切到“机电设备”页签，便于立即查看大纲定位
 watch(
   () => props.selection.kind,
   kind => {
@@ -41,20 +43,57 @@ watch(
   },
 )
 
+const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase())
 const devices = computed(() => props.doc.devices ?? [])
 
-const groupedFacilities = computed(() =>
-  FACILITY_CATEGORIES.map(category => ({
+const filteredBores = computed(() => {
+  const q = normalizedQuery.value
+  if (!q) return props.doc.tunnel.bores
+  return props.doc.tunnel.bores.filter(
+    bore =>
+      bore.name.toLowerCase().includes(q) ||
+      getBoreDirectionLabel(bore.direction).toLowerCase().includes(q),
+  )
+})
+
+const groupedFacilities = computed(() => {
+  const q = normalizedQuery.value
+  return FACILITY_CATEGORIES.map(category => ({
     ...category,
-    items: props.doc.facilities.filter(item => FACILITY_REGISTRY[item.type]?.category === category.key),
-  })),
+    items: props.doc.facilities.filter(item => {
+      if (FACILITY_REGISTRY[item.type]?.category !== category.key) return false
+      if (!q) return true
+      const label = FACILITY_REGISTRY[item.type]?.shortLabel ?? ''
+      return item.name.toLowerCase().includes(q) || label.toLowerCase().includes(q)
+    }),
+  }))
+})
+
+const matchedFacilityCount = computed(() =>
+  groupedFacilities.value.reduce((sum, group) => sum + group.items.length, 0),
 )
 
-const groupedDevices = computed(() =>
-  DEVICE_CATEGORIES.map(category => ({
+const groupedDevices = computed(() => {
+  const q = normalizedQuery.value
+  return DEVICE_CATEGORIES.map(category => ({
     ...category,
-    items: devices.value.filter(item => DEVICE_CATALOG[item.kind]?.category === category.key),
-  })),
+    items: devices.value.filter(item => {
+      if (DEVICE_CATALOG[item.kind]?.category !== category.key) return false
+      if (!q) return true
+      const spec = DEVICE_CATALOG[item.kind]
+      const chainage = deviceChainageLabel(item.boreId, item.station).toLowerCase()
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.code.toLowerCase().includes(q) ||
+        (spec?.shortLabel.toLowerCase().includes(q) ?? false) ||
+        chainage.includes(q)
+      )
+    }),
+  }))
+})
+
+const matchedDeviceCount = computed(() =>
+  groupedDevices.value.reduce((sum, group) => sum + group.items.length, 0),
 )
 
 const catalogForActiveCategory = computed(() =>
@@ -71,211 +110,335 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
   if (kind === 'tunnel' || kind === 'wall') return true
   return 'id' in props.selection && props.selection.id === id
 }
+
+function clearSearch(): void {
+  searchQuery.value = ''
+}
 </script>
 
 <template>
-  <aside class="twin-dock w-[308px] shrink-0 flex flex-col min-h-0">
+  <aside
+    aria-label="场景层级大纲与资源库"
+    class="studio-panel rounded-[14px] w-[304px] max-w-[calc(100vw-24px)] shrink-0 flex flex-col min-h-0 overflow-hidden"
+  >
     <!-- 顶栏与双页签切换 -->
-    <div class="px-3.5 pt-2.5 pb-2 twin-divider-b space-y-2">
-      <div class="flex items-center justify-between">
-        <h2 class="twin-section-title">场景层级大纲</h2>
-        <span class="text-[11px] text-twin-muted tabular">
+    <div class="studio-panel-header px-3.5 pt-3 pb-2.5 space-y-2.5 shrink-0">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="studio-panel-title">场景层级大纲</h2>
+        <span class="text-[11px] text-twin-muted tabular shrink-0">
           {{ doc.tunnel.bores.length }} 洞 · {{ doc.facilities.length }} 设施 · {{ devices.length }} 设备
         </span>
       </div>
 
-      <div class="grid grid-cols-2 gap-1 p-0.5 rounded-[8px] bg-white/5">
+      <!-- 双页签 -->
+      <div
+        role="tablist"
+        aria-label="大纲分类"
+        class="grid grid-cols-2 gap-1 p-1 rounded-[9px] bg-[#070d20]/70 border border-solid border-[#78b6fc]/18"
+      >
         <button
           type="button"
-          class="py-1 text-[12px] rounded-[6px] border-0 cursor-pointer transition"
+          role="tab"
+          :aria-selected="activeTab === 'structure'"
+          class="py-1.5 px-2 text-[12px] rounded-[7px] border-0 cursor-pointer flex items-center justify-center gap-1.5 transition-colors"
           :class="
             activeTab === 'structure'
-              ? 'bg-[#4ea8ff]/28 text-twin-ink font-600'
-              : 'bg-transparent text-twin-muted hover:text-twin-text'
+              ? 'bg-gradient-to-r from-[#2e7ed6]/85 to-[#5f7be8]/75 text-white font-600 shadow-[0_2px_10px_rgba(76,166,255,0.28)]'
+              : 'bg-transparent text-twin-muted hover:text-twin-ink'
           "
           @click="activeTab = 'structure'"
         >
-          结构与设施
+          <StudioIcon name="layers" :size="13" />
+          <span>结构与设施</span>
         </button>
         <button
           type="button"
-          class="py-1 text-[12px] rounded-[6px] border-0 cursor-pointer transition"
+          role="tab"
+          :aria-selected="activeTab === 'devices'"
+          class="py-1.5 px-2 text-[12px] rounded-[7px] border-0 cursor-pointer flex items-center justify-center gap-1.5 transition-colors"
           :class="
             activeTab === 'devices'
-              ? 'bg-[#4ea8ff]/28 text-twin-ink font-600'
-              : 'bg-transparent text-twin-muted hover:text-twin-text'
+              ? 'bg-gradient-to-r from-[#2e7ed6]/85 to-[#5f7be8]/75 text-white font-600 shadow-[0_2px_10px_rgba(76,166,255,0.28)]'
+              : 'bg-transparent text-twin-muted hover:text-twin-ink'
           "
           @click="activeTab = 'devices'"
         >
-          机电设备 ({{ devices.length }})
+          <StudioIcon name="cpu" :size="13" />
+          <span>机电设备</span>
+          <span
+            class="px-1.5 py-0.2 rounded-full text-[10.5px] tabular"
+            :class="activeTab === 'devices' ? 'bg-white/20 text-white' : 'bg-white/8 text-twin-muted'"
+          >
+            {{ devices.length }}
+          </span>
+        </button>
+      </div>
+
+      <!-- 搜索框 -->
+      <div class="relative flex items-center">
+        <StudioIcon
+          name="search"
+          :size="13"
+          class="absolute left-2.5 text-twin-muted pointer-events-none"
+        />
+        <input
+          v-model="searchQuery"
+          type="search"
+          :placeholder="activeTab === 'structure' ? '筛选洞筒或土建设施…' : '搜索设备名称、编号或桩号…'"
+          :aria-label="activeTab === 'structure' ? '筛选洞筒或土建设施' : '搜索机电设备'"
+          class="w-full h-[30px] pl-8 pr-7 rounded-[8px] bg-[#081229]/85 border border-solid border-[#78b6fc]/22 text-[12px] text-twin-ink placeholder:text-[#738bad] box-border"
+        />
+        <button
+          v-if="searchQuery"
+          type="button"
+          class="absolute right-1.5 w-5 h-5 rounded flex items-center justify-center bg-transparent border-0 text-twin-muted hover:text-twin-ink cursor-pointer"
+          aria-label="清空筛选条件"
+          @click="clearSearch"
+        >
+          <StudioIcon name="x" :size="12" />
         </button>
       </div>
     </div>
 
     <!-- ═══ 页签 1：隧道本体、洞筒与土建设施 ═══ -->
     <template v-if="activeTab === 'structure'">
-      <div class="flex-1 overflow-y-auto p-2.5 space-y-3">
+      <div class="flex-1 overflow-y-auto studio-scroll p-2.5 space-y-4 min-h-0">
         <!-- 1. 隧道本体 -->
-        <section class="space-y-1">
-          <div class="px-1.5 text-[11px] font-600 text-twin-sub uppercase tracking-wider">
+        <section v-if="!normalizedQuery" class="space-y-2">
+          <h3 class="studio-section-header">
+            <StudioIcon name="cube" :size="11" />
             隧道本体结构
-          </div>
-          <button
-            type="button"
-            class="w-full text-left px-2.5 py-2 rounded-[8px] border border-solid transition cursor-pointer flex items-center justify-between"
-            :class="
-              isSelected('tunnel')
-                ? 'bg-[#4ea8ff]/22 border-[#6cbaff]/60 text-twin-ink'
-                : 'bg-white/4 border-transparent text-twin-text hover:bg-white/8'
-            "
-            @click="emit('select', { kind: 'tunnel' })"
-          >
-            <span class="text-[13px] font-500 truncate">{{ doc.tunnel.name || '未命名隧道' }}</span>
-            <span class="text-[11px] text-twin-muted">洞口 · 经纬度</span>
-          </button>
-
-          <button
-            type="button"
-            class="w-full text-left px-2.5 py-2 rounded-[8px] border border-solid transition cursor-pointer flex items-center justify-between"
-            :class="
-              isSelected('wall')
-                ? 'bg-[#4ea8ff]/22 border-[#6cbaff]/60 text-twin-ink'
-                : 'bg-white/4 border-transparent text-twin-text hover:bg-white/8'
-            "
-            @click="emit('select', { kind: 'wall' })"
-          >
-            <span class="text-[13px] font-500">隧道墙体与衬砌</span>
-            <span class="text-[11px] text-twin-muted">
-              {{ doc.wall.visible ? `${Math.round(doc.wall.opacity * 100)}%` : '已隐藏' }}
-            </span>
-          </button>
+          </h3>
+          <ul class="m-0 p-0 list-none space-y-1">
+            <li>
+              <button
+                type="button"
+                class="w-full text-left px-2.5 py-2 rounded-[9px] border border-solid transition-colors cursor-pointer flex items-center justify-between gap-2"
+                :class="
+                  isSelected('tunnel')
+                    ? 'bg-[#4ea8ff]/20 border-[#6cbaff]/60 text-twin-ink shadow-[inset_3px_0_0_#6cbaff]'
+                    : 'bg-[#101f42]/55 border-transparent text-twin-text hover:bg-[#172c5c]/70 hover:border-[#78b6fc]/24'
+                "
+                @click="emit('select', { kind: 'tunnel' })"
+              >
+                <span class="flex items-center gap-2 min-w-0">
+                  <StudioIcon name="tunnel" :size="14" class="text-[#6cbaff]" />
+                  <span class="text-[12.5px] font-500 truncate" :title="doc.tunnel.name || '未命名隧道'">
+                    {{ doc.tunnel.name || '未命名隧道' }}
+                  </span>
+                </span>
+                <span class="text-[10.5px] text-twin-muted shrink-0">洞口 · 轴线</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="w-full text-left px-2.5 py-2 rounded-[9px] border border-solid transition-colors cursor-pointer flex items-center justify-between gap-2"
+                :class="
+                  isSelected('wall')
+                    ? 'bg-[#4ea8ff]/20 border-[#6cbaff]/60 text-twin-ink shadow-[inset_3px_0_0_#6cbaff]'
+                    : 'bg-[#101f42]/55 border-transparent text-twin-text hover:bg-[#172c5c]/70 hover:border-[#78b6fc]/24'
+                "
+                @click="emit('select', { kind: 'wall' })"
+              >
+                <span class="flex items-center gap-2 min-w-0">
+                  <StudioIcon name="wall" :size="14" class="text-[#aa96ff]" />
+                  <span class="text-[12.5px] font-500 truncate">隧道墙体与衬砌</span>
+                </span>
+                <span
+                  class="text-[10.5px] px-1.5 py-0.5 rounded tabular shrink-0"
+                  :class="doc.wall.visible ? 'bg-white/6 text-twin-muted' : 'bg-[#f0b15b]/16 text-[#ffd89c]'"
+                >
+                  {{ doc.wall.visible ? `${Math.round(doc.wall.opacity * 100)}%` : '透视中' }}
+                </span>
+              </button>
+            </li>
+          </ul>
         </section>
 
         <!-- 2. 洞筒与车道 -->
-        <section class="space-y-1.5">
-          <div class="px-1.5 flex items-center justify-between">
-            <span class="text-[11px] font-600 text-twin-sub uppercase tracking-wider">洞筒与上下行</span>
-            <div class="flex items-center gap-1">
+        <section class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="studio-section-header">
+              <StudioIcon name="bore" :size="11" />
+              洞筒与上下行
+            </h3>
+            <div class="flex items-center gap-1.5">
               <button
                 v-if="doc.tunnel.bores.length >= 2"
                 type="button"
-                class="px-1.5 py-0.5 text-[11px] rounded bg-white/8 hover:bg-white/15 text-twin-accent border-0 cursor-pointer"
+                class="studio-icon-btn studio-icon-btn--ghost px-2 py-1 h-auto min-h-0"
                 title="一键互换上行/下行方向"
                 @click="emit('swapDirections')"
               >
-                互换上下行
+                <StudioIcon name="swap" :size="11" />
+                <span class="text-[11px]">互换</span>
               </button>
               <button
                 type="button"
-                class="px-1.5 py-0.5 text-[11px] rounded bg-[#4ea8ff]/20 hover:bg-[#4ea8ff]/35 text-twin-ink border-0 cursor-pointer"
+                class="studio-icon-btn px-2 py-1 h-auto min-h-0 bg-[#4ea8ff]/18 hover:bg-[#4ea8ff]/32 border-[#6cbaff]/35"
                 @click="emit('addBore')"
               >
-                + 洞筒
+                <StudioIcon name="plus" :size="11" />
+                <span class="text-[11px]">洞筒</span>
               </button>
             </div>
           </div>
 
-          <div class="space-y-1">
-            <button
-              v-for="bore in doc.tunnel.bores"
-              :key="bore.id"
-              type="button"
-              class="w-full text-left px-2.5 py-2 rounded-[8px] border border-solid transition cursor-pointer flex items-center justify-between gap-2"
-              :class="
-                isSelected('bore', bore.id)
-                  ? 'bg-[#4ea8ff]/22 border-[#6cbaff]/60 text-twin-ink'
-                  : 'bg-white/4 border-transparent text-twin-text hover:bg-white/8'
-              "
-              @click="emit('select', { kind: 'bore', id: bore.id })"
-            >
-              <span class="text-[13px] truncate">{{ bore.name }}</span>
-              <span class="text-[11px] text-twin-muted shrink-0 tabular">
-                {{ getBoreDirectionLabel(bore.direction) }} · {{ bore.laneCount }}车道
-              </span>
-            </button>
-          </div>
+          <ul class="m-0 p-0 list-none space-y-1">
+            <li v-for="bore in filteredBores" :key="bore.id">
+              <button
+                type="button"
+                class="w-full text-left px-2.5 py-2 rounded-[9px] border border-solid transition-colors cursor-pointer flex items-center justify-between gap-2"
+                :class="
+                  isSelected('bore', bore.id)
+                    ? 'bg-[#4ea8ff]/20 border-[#6cbaff]/60 text-twin-ink shadow-[inset_3px_0_0_#6cbaff]'
+                    : 'bg-[#101f42]/55 border-transparent text-twin-text hover:bg-[#172c5c]/70 hover:border-[#78b6fc]/24'
+                "
+                @click="emit('select', { kind: 'bore', id: bore.id })"
+              >
+                <span class="flex items-center gap-2 min-w-0">
+                  <StudioIcon name="bore" :size="14" class="text-[#45d19e]" />
+                  <span class="text-[12.5px] font-500 truncate" :title="bore.name">{{ bore.name }}</span>
+                </span>
+                <span class="text-[11px] text-twin-muted shrink-0 tabular">
+                  {{ getBoreDirectionLabel(bore.direction) }} · {{ bore.laneCount }}车道
+                </span>
+              </button>
+            </li>
+          </ul>
         </section>
 
         <!-- 3. 隧道设施列表（按分类分组） -->
         <section class="space-y-2">
-          <div class="px-1.5 text-[11px] font-600 text-twin-sub uppercase tracking-wider">
-            已配置隧道设施
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="studio-section-header flex-1">
+              <StudioIcon name="layers" :size="11" />
+              已配置隧道设施
+            </h3>
+            <span class="text-[10.5px] text-twin-muted tabular px-2 py-1 rounded-md bg-white/5">
+              {{ matchedFacilityCount }} 项
+            </span>
           </div>
 
-          <div v-for="group in groupedFacilities" :key="group.key" class="space-y-1">
-            <div class="px-1.5 flex items-center justify-between text-[11px] text-twin-muted">
-              <span>{{ group.label }}</span>
-              <span class="tabular">{{ group.items.length }}</span>
-            </div>
+          <!-- 搜索无结果空态 -->
+          <div
+            v-if="normalizedQuery && matchedFacilityCount === 0 && filteredBores.length === 0"
+            class="px-3 py-5 rounded-[10px] bg-white/3 border border-dashed border-[#78b6fc]/22 text-center space-y-2"
+          >
+            <p class="m-0 text-[12px] text-twin-muted">
+              未找到匹配「{{ searchQuery }}」的洞筒或设施
+            </p>
+            <button type="button" class="studio-icon-btn mx-auto" @click="clearSearch">
+              清空筛选
+            </button>
+          </div>
 
-            <div v-if="group.items.length === 0" class="px-2.5 py-1.5 text-[11px] text-twin-sub/70">
-              暂无此类设施
-            </div>
-
-            <div
-              v-for="item in group.items"
-              :key="item.id"
-              class="group px-2 py-1.5 rounded-[8px] border border-solid transition flex items-center justify-between gap-1.5 cursor-pointer"
-              :class="
-                isSelected('facility', item.id)
-                  ? 'bg-[#4ea8ff]/22 border-[#6cbaff]/60 text-twin-ink'
-                  : 'bg-white/4 border-transparent text-twin-text hover:bg-white/8'
-              "
-              @click="emit('select', { kind: 'facility', id: item.id })"
-            >
-              <div class="min-w-0 flex-1">
-                <div class="text-[12.5px] truncate" :class="{ 'opacity-45 line-through': !item.visible }">
-                  {{ item.name }}
-                </div>
-                <div class="text-[11px] text-twin-muted">
-                  {{ FACILITY_REGISTRY[item.type]?.shortLabel }}
-                </div>
+          <div v-for="group in groupedFacilities" :key="group.key" class="studio-category-group space-y-1.5">
+            <template v-if="!normalizedQuery || group.items.length > 0">
+              <div class="flex items-center justify-between text-[11px] text-twin-muted px-1">
+                <span class="font-500">{{ group.label }}</span>
+                <span class="tabular px-1.5 py-0.5 rounded-md bg-white/8 text-[10px]">{{ group.items.length }}</span>
               </div>
 
-              <div class="flex items-center gap-1 shrink-0 opacity-85 group-hover:opacity-100">
-                <button
-                  type="button"
-                  class="px-1.5 py-0.5 text-[11px] rounded bg-white/8 hover:bg-white/18 text-twin-text border-0 cursor-pointer"
-                  title="定位视角"
-                  @click.stop="emit('focusFacility', item.id)"
-                >
-                  定位
-                </button>
-                <button
-                  type="button"
-                  class="px-1.5 py-0.5 text-[11px] rounded bg-white/8 hover:bg-white/18 text-twin-text border-0 cursor-pointer"
-                  :title="item.visible ? '隐藏' : '显示'"
-                  @click.stop="emit('toggleFacilityVisible', item.id, !item.visible)"
-                >
-                  {{ item.visible ? '显' : '隐' }}
-                </button>
-                <button
-                  type="button"
-                  class="px-1.5 py-0.5 text-[11px] rounded bg-[#ff6b57]/18 hover:bg-[#ff6b57]/35 text-[#ffb4a9] border-0 cursor-pointer"
-                  title="删除设施"
-                  @click.stop="emit('removeFacility', item.id)"
-                >
-                  删
-                </button>
+              <div
+                v-if="group.items.length === 0"
+                class="px-2.5 py-2 text-[11px] text-twin-sub/70 rounded-[8px] bg-white/3 border border-dashed border-white/8 text-center"
+              >
+                暂无此类设施
               </div>
-            </div>
+
+              <ul v-else class="m-0 p-0 list-none space-y-1.5">
+                <li
+                  v-for="item in group.items"
+                  :key="item.id"
+                  class="studio-facility-item"
+                  :class="{
+                    'studio-facility-item--selected': isSelected('facility', item.id),
+                    'studio-facility-item--hidden': !item.visible
+                  }"
+                >
+                  <!-- Facility info (clickable area) -->
+                  <button
+                    type="button"
+                    class="studio-facility-info bg-transparent border-0 cursor-pointer text-left"
+                    @click="emit('select', { kind: 'facility', id: item.id })"
+                  >
+                    <div class="studio-facility-name">
+                      <span class="truncate" :title="item.name">{{ item.name }}</span>
+                    </div>
+                    <div class="studio-facility-type truncate">
+                      {{ FACILITY_REGISTRY[item.type]?.shortLabel }}
+                    </div>
+                  </button>
+
+                  <!-- Action buttons -->
+                  <div class="flex items-center shrink-0">
+                    <div class="studio-action-group">
+                      <button
+                        type="button"
+                        class="studio-row-action"
+                        :aria-label="`定位到 ${item.name}`"
+                        title="定位视角"
+                        @click="emit('focusFacility', item.id)"
+                      >
+                        <StudioIcon name="camera" :size="13" />
+                      </button>
+                      <button
+                        type="button"
+                        class="studio-row-action"
+                        :aria-label="`${item.visible ? '隐藏' : '显示'} ${item.name}`"
+                        :title="item.visible ? '隐藏' : '显示'"
+                        @click="emit('toggleFacilityVisible', item.id, !item.visible)"
+                      >
+                        <StudioIcon :name="item.visible ? 'eye' : 'eye-off'" :size="13" />
+                      </button>
+                    </div>
+                    <div class="studio-action-group studio-action-group--danger">
+                      <button
+                        type="button"
+                        class="studio-row-action studio-row-action--danger"
+                        :aria-label="`删除 ${item.name}`"
+                        title="删除设施"
+                        @click="emit('removeFacility', item.id)"
+                      >
+                        <StudioIcon name="trash" :size="13" />
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              </ul>
+            </template>
           </div>
         </section>
       </div>
 
-      <!-- 底部：土建设施快速添加 -->
-      <div class="p-2.5 border-0 border-t border-solid border-[#7cb6f8]/15 bg-[#091326]/65">
-        <div class="text-[11px] font-600 text-twin-sub mb-2">添加隧道设施</div>
-        <div class="grid grid-cols-2 gap-1.5">
+      <!-- 底部：可折叠土建设施库 -->
+      <div class="studio-palette-section shrink-0">
+        <button
+          type="button"
+          class="studio-palette-toggle"
+          :aria-expanded="paletteExpanded"
+          @click="paletteExpanded = !paletteExpanded"
+        >
+          <span class="studio-palette-badge">
+            <StudioIcon name="plus" :size="11" />
+            <span>快速添加隧道设施</span>
+          </span>
+          <StudioIcon :name="paletteExpanded ? 'chevron-down' : 'chevron-right'" :size="13" />
+        </button>
+
+        <div v-if="paletteExpanded" class="px-2.5 pb-2.5 grid grid-cols-2 gap-1.5">
           <button
             v-for="descriptor in FACILITY_LIST"
             :key="descriptor.type"
             type="button"
-            class="px-2 py-1.5 text-[12px] text-left rounded-[7px] bg-[#15284c]/75 hover:bg-[#214075]/85 text-twin-text border border-solid border-[#78b6fc]/25 cursor-pointer transition truncate"
+            class="px-2.5 py-1.5 text-[11.5px] text-left rounded-[8px] bg-[#13264c]/80 hover:bg-[#1e3c72]/90 text-twin-text hover:text-white border border-solid border-[#78b6fc]/22 hover:border-[#6cbaff]/50 cursor-pointer transition-colors truncate flex items-center gap-1.5"
             :title="descriptor.description"
             @click="emit('addFacility', descriptor.type)"
           >
-            + {{ descriptor.shortLabel }}
+            <StudioIcon name="plus" :size="11" class="text-[#6cbaff]" />
+            <span class="truncate">{{ descriptor.shortLabel }}</span>
           </button>
         </div>
       </div>
@@ -283,99 +446,174 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
 
     <!-- ═══ 页签 2：机电设备层级与插件设备库 ═══ -->
     <template v-else>
-      <div class="flex-1 overflow-y-auto p-2.5 space-y-2.5">
-        <div v-if="devices.length === 0" class="px-3 py-6 text-center text-[12px] text-twin-sub/80">
-          尚未添加机电设备，可从下方设备库点击快速布设。
+      <div class="flex-1 overflow-y-auto studio-scroll p-2.5 space-y-4 min-h-0">
+        <!-- 空态：无设备 -->
+        <div
+          v-if="devices.length === 0"
+          class="px-3.5 py-7 rounded-[10px] bg-white/3 border border-dashed border-[#78b6fc]/22 text-center space-y-1.5"
+        >
+          <StudioIcon name="cpu" :size="20" class="mx-auto text-twin-muted opacity-75" />
+          <p class="m-0 text-[12.5px] text-twin-text font-500">尚未布设机电设备</p>
+          <p class="m-0 text-[11.5px] text-twin-muted">从下方按专业分类的设备库中点击即可快速添加到隧道。</p>
         </div>
 
-        <div v-for="group in groupedDevices" :key="group.key" class="space-y-1">
+        <!-- 空态：搜索无匹配 -->
+        <div
+          v-else-if="normalizedQuery && matchedDeviceCount === 0"
+          class="px-3 py-5 rounded-[10px] bg-white/3 border border-dashed border-[#78b6fc]/22 text-center space-y-2"
+        >
+          <p class="m-0 text-[12px] text-twin-muted">
+            未找到匹配「{{ searchQuery }}」的机电设备
+          </p>
+          <button type="button" class="studio-icon-btn mx-auto" @click="clearSearch">
+            清空搜索
+          </button>
+        </div>
+
+        <div v-for="group in groupedDevices" :key="group.key" class="studio-category-group space-y-1.5">
           <template v-if="group.items.length > 0">
-            <div class="px-1.5 flex items-center justify-between text-[11px] text-twin-muted">
-              <span>{{ group.label }}</span>
-              <span class="tabular">{{ group.items.length }}</span>
+            <div class="flex items-center justify-between text-[11px] text-twin-muted px-1">
+              <span class="font-500">{{ group.label }}</span>
+              <span class="tabular px-1.5 py-0.5 rounded-md bg-white/8 text-[10px]">{{ group.items.length }}</span>
             </div>
 
-            <div
-              v-for="item in group.items"
-              :key="item.id"
-              class="group px-2 py-1.5 rounded-[8px] border border-solid transition flex items-center justify-between gap-1.5 cursor-pointer"
-              :class="
-                isSelected('device', item.id)
-                  ? 'bg-[#4ea8ff]/22 border-[#6cbaff]/60 text-twin-ink'
-                  : 'bg-white/4 border-transparent text-twin-text hover:bg-white/8'
-              "
-              @click="emit('select', { kind: 'device', id: item.id })"
-            >
-              <div class="min-w-0 flex-1">
-                <div class="text-[12.5px] truncate" :class="{ 'opacity-45 line-through': !item.visible }">
-                  {{ item.name }}
-                </div>
-                <div class="text-[11px] text-twin-muted tabular">
-                  {{ item.code }} · {{ deviceChainageLabel(item.boreId, item.station) }}
-                </div>
-              </div>
+            <ul class="m-0 p-0 list-none space-y-1.5">
+              <li
+                v-for="item in group.items"
+                :key="item.id"
+                class="studio-device-item"
+                :class="{
+                  'studio-device-item--selected': isSelected('device', item.id),
+                  'studio-device-item--hidden': !item.visible
+                }"
+              >
+                <!-- Category color indicator -->
+                <div
+                  class="studio-device-indicator"
+                  :class="`studio-device-indicator--${DEVICE_CATALOG[item.kind]?.category}`"
+                />
 
-              <div class="flex items-center gap-1 shrink-0 opacity-85 group-hover:opacity-100">
+                <!-- Device info (clickable area) -->
                 <button
                   type="button"
-                  class="px-1.5 py-0.5 text-[11px] rounded bg-white/8 hover:bg-white/18 text-twin-text border-0 cursor-pointer"
-                  title="定位设备"
-                  @click.stop="emit('focusDevice', item.id)"
+                  class="studio-device-info bg-transparent border-0 cursor-pointer text-left"
+                  @click="emit('select', { kind: 'device', id: item.id })"
                 >
-                  定位
+                  <div class="studio-device-name">
+                    <span class="truncate" :title="item.name">{{ item.name }}</span>
+                    <span
+                      class="studio-device-type-badge"
+                      :class="`studio-device-type-badge--${DEVICE_CATALOG[item.kind]?.category}`"
+                    >
+                      {{ DEVICE_CATALOG[item.kind]?.shortLabel }}
+                    </span>
+                  </div>
+                  <div class="studio-device-meta">
+                    <span class="studio-device-meta-item">
+                      <span class="opacity-60">#</span>
+                      <span>{{ item.code }}</span>
+                    </span>
+                    <span class="studio-device-meta-separator" />
+                    <span class="studio-device-meta-item">
+                      <StudioIcon name="crosshair" :size="9" class="opacity-60" />
+                      <span>{{ deviceChainageLabel(item.boreId, item.station) }}</span>
+                    </span>
+                    <span class="studio-device-meta-separator" />
+                    <span
+                      class="studio-device-status-dot"
+                      :class="item.visible ? 'studio-device-status-dot--visible' : 'studio-device-status-dot--hidden'"
+                      :title="item.visible ? '显示中' : '已隐藏'"
+                    />
+                  </div>
                 </button>
-                <button
-                  type="button"
-                  class="px-1.5 py-0.5 text-[11px] rounded bg-white/8 hover:bg-white/18 text-twin-text border-0 cursor-pointer"
-                  :title="item.visible ? '隐藏' : '显示'"
-                  @click.stop="emit('toggleDeviceVisible', item.id, !item.visible)"
-                >
-                  {{ item.visible ? '显' : '隐' }}
-                </button>
-                <button
-                  type="button"
-                  class="px-1.5 py-0.5 text-[11px] rounded bg-[#ff6b57]/18 hover:bg-[#ff6b57]/35 text-[#ffb4a9] border-0 cursor-pointer"
-                  title="删除设备"
-                  @click.stop="emit('removeDevice', item.id)"
-                >
-                  删
-                </button>
-              </div>
-            </div>
+
+                <!-- Action buttons -->
+                <div class="flex items-center shrink-0">
+                  <div class="studio-action-group">
+                    <button
+                      type="button"
+                      class="studio-row-action"
+                      :aria-label="`定位到设备 ${item.name}`"
+                      title="定位设备"
+                      @click="emit('focusDevice', item.id)"
+                    >
+                      <StudioIcon name="camera" :size="13" />
+                    </button>
+                    <button
+                      type="button"
+                      class="studio-row-action"
+                      :aria-label="`${item.visible ? '隐藏' : '显示'}设备 ${item.name}`"
+                      :title="item.visible ? '隐藏' : '显示'"
+                      @click="emit('toggleDeviceVisible', item.id, !item.visible)"
+                    >
+                      <StudioIcon :name="item.visible ? 'eye' : 'eye-off'" :size="13" />
+                    </button>
+                  </div>
+                  <div class="studio-action-group studio-action-group--danger">
+                    <button
+                      type="button"
+                      class="studio-row-action studio-row-action--danger"
+                      :aria-label="`删除设备 ${item.name}`"
+                      title="删除设备"
+                      @click="emit('removeDevice', item.id)"
+                    >
+                      <StudioIcon name="trash" :size="13" />
+                    </button>
+                  </div>
+                </div>
+              </li>
+            </ul>
           </template>
         </div>
       </div>
 
-      <!-- 底部：按专业分类的机电设备库 -->
-      <div class="p-2.5 border-0 border-t border-solid border-[#7cb6f8]/15 bg-[#091326]/65 space-y-2">
-        <div class="text-[11px] font-600 text-twin-sub">添加机电设备</div>
-        <div class="flex flex-wrap gap-1">
-          <button
-            v-for="cat in DEVICE_CATEGORIES"
-            :key="cat.key"
-            type="button"
-            class="px-2 py-0.5 text-[11px] rounded-[6px] border-0 cursor-pointer transition"
-            :class="
-              activeDeviceCategory === cat.key
-                ? 'bg-[#4ea8ff]/30 text-twin-ink font-600'
-                : 'bg-white/6 text-twin-muted hover:bg-white/12'
-            "
-            @click="activeDeviceCategory = cat.key"
-          >
-            {{ cat.label }}
-          </button>
-        </div>
-        <div class="grid grid-cols-2 gap-1.5 max-h-[168px] overflow-y-auto pr-0.5">
-          <button
-            v-for="entry in catalogForActiveCategory"
-            :key="entry.kind"
-            type="button"
-            class="px-2 py-1.5 text-[12px] text-left rounded-[7px] bg-[#15284c]/75 hover:bg-[#214075]/85 text-twin-text border border-solid border-[#78b6fc]/25 cursor-pointer transition truncate"
-            :title="entry.description"
-            @click="emit('addDevice', entry.kind)"
-          >
-            + {{ entry.shortLabel }}
-          </button>
+      <!-- 底部：可折叠机电设备库 -->
+      <div class="studio-palette-section shrink-0">
+        <button
+          type="button"
+          class="studio-palette-toggle"
+          :aria-expanded="paletteExpanded"
+          @click="paletteExpanded = !paletteExpanded"
+        >
+          <span class="studio-palette-badge">
+            <StudioIcon name="plus" :size="11" />
+            <span>添加机电设备</span>
+          </span>
+          <StudioIcon :name="paletteExpanded ? 'chevron-down' : 'chevron-right'" :size="13" />
+        </button>
+
+        <div v-if="paletteExpanded" class="px-2.5 pb-2.5 space-y-2">
+          <div class="flex flex-wrap gap-1" role="tablist" aria-label="设备专业分类">
+            <button
+              v-for="cat in DEVICE_CATEGORIES"
+              :key="cat.key"
+              type="button"
+              role="tab"
+              :aria-selected="activeDeviceCategory === cat.key"
+              class="px-2 py-0.5 text-[11px] rounded-md border border-solid cursor-pointer transition-colors"
+              :class="
+                activeDeviceCategory === cat.key
+                  ? 'bg-[#4ea8ff]/26 border-[#6cbaff]/55 text-twin-ink font-600'
+                  : 'bg-white/4 border-transparent text-twin-muted hover:bg-white/10 hover:text-twin-text'
+              "
+              @click="activeDeviceCategory = cat.key"
+            >
+              {{ cat.label }}
+            </button>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 max-h-[152px] overflow-y-auto studio-scroll pr-0.5">
+            <button
+              v-for="entry in catalogForActiveCategory"
+              :key="entry.kind"
+              type="button"
+              class="px-2.5 py-1.5 text-[11.5px] text-left rounded-[8px] bg-[#13264c]/80 hover:bg-[#1e3c72]/90 text-twin-text hover:text-white border border-solid border-[#78b6fc]/22 hover:border-[#6cbaff]/50 cursor-pointer transition-colors truncate flex items-center gap-1.5"
+              :title="entry.description"
+              @click="emit('addDevice', entry.kind)"
+            >
+              <StudioIcon name="plus" :size="11" class="text-[#6cbaff]" />
+              <span class="truncate">{{ entry.shortLabel }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </template>

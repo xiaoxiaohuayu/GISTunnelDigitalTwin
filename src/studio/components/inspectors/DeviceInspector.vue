@@ -125,15 +125,24 @@ function submitBatchAdd(): void {
 <template>
   <div class="space-y-4">
     <!-- 1. 设备基础信息 -->
-    <section class="twin-card p-3 space-y-2.5">
+    <section class="twin-card p-3 space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <div class="min-w-0">
-          <h3 class="twin-section-title">{{ spec?.label }}</h3>
-          <p class="m-0 mt-0.5 text-[11px] text-twin-sub">{{ spec?.description }}</p>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 mb-1">
+            <h3 class="twin-section-title m-0">{{ spec?.label }}</h3>
+            <span
+              class="studio-device-type-badge"
+              :class="`studio-device-type-badge--${spec?.category}`"
+            >
+              {{ spec?.category === 'fire_safety' ? '消防' : spec?.category === 'traffic' ? '交通' : spec?.category === 'ventilation' ? '通风' : '监测' }}
+            </span>
+          </div>
+          <p class="m-0 text-[11px] text-twin-sub">{{ spec?.description }}</p>
         </div>
         <el-switch
           size="small"
           :model-value="device.visible"
+          active-text="显示"
           @update:model-value="(v: unknown) => emit('update', { visible: Boolean(v) })"
         />
       </div>
@@ -144,6 +153,7 @@ function submitBatchAdd(): void {
           <el-input
             size="small"
             :model-value="device.name"
+            placeholder="如：射流风机 #1"
             @update:model-value="(v: unknown) => emit('update', { name: String(v ?? '') })"
           />
         </div>
@@ -152,15 +162,23 @@ function submitBatchAdd(): void {
           <el-input
             size="small"
             :model-value="device.code"
+            placeholder="如：JF-001"
             @update:model-value="(v: unknown) => emit('update', { code: String(v ?? '') })"
           />
         </div>
       </div>
 
-      <div class="flex items-center gap-1.5 pt-1">
-        <el-button size="small" type="primary" plain class="flex-1" @click="emit('focus')">定位观察</el-button>
-        <el-button size="small" class="flex-1" @click="emit('duplicate')">复制设备</el-button>
-        <el-button size="small" type="danger" plain @click="emit('remove')">删除</el-button>
+      <div class="flex items-center gap-2 pt-1">
+        <el-button size="small" type="primary" plain class="flex-1" @click="emit('focus')">
+          <span class="flex items-center justify-center gap-1">
+            📍 定位观察
+          </span>
+        </el-button>
+        <el-button size="small" class="flex-1" @click="emit('duplicate')">
+          <span class="flex items-center justify-center gap-1">
+            📋 复制设备
+          </span>
+        </el-button>
       </div>
     </section>
 
@@ -426,8 +444,16 @@ function submitBatchAdd(): void {
     </section>
 
     <!-- 4. 按起止桩号等间距批量布设 -->
-    <section class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">按桩号等间距批量布设</h3>
+    <section class="twin-card p-3 space-y-2.5 border-2 border-solid border-[#4ea8ff]/30">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-[#4ea8ff]/30 to-[#5f7be8]/25 flex items-center justify-center shrink-0">
+          <span class="text-[16px]">⚡</span>
+        </div>
+        <div class="flex-1 min-w-0">
+          <h3 class="twin-section-title m-0">按桩号等间距批量布设</h3>
+          <p class="m-0 text-[10.5px] text-twin-sub mt-0.5">根据当前设备的高度和偏移批量生成</p>
+        </div>
+      </div>
       <div class="grid grid-cols-3 gap-2">
         <div class="space-y-1">
           <label class="text-[11px] text-twin-muted block">起始桩号</label>
@@ -444,8 +470,25 @@ function submitBatchAdd(): void {
       </div>
       <div v-if="batchError" class="text-[11px] text-[#ff8f80]">{{ batchError }}</div>
       <el-button size="small" type="primary" plain class="w-full" @click="submitBatchAdd">
-        按当前高度/偏移批量生成「{{ spec?.shortLabel }}」
+        <span class="flex items-center justify-center gap-1.5">
+          <span>🔄</span>
+          <span>批量生成「{{ spec?.shortLabel }}」</span>
+        </span>
       </el-button>
     </section>
+
+    <!-- 危险操作区域 -->
+    <div class="pt-2 mt-2 border-t border-solid border-[#f07b6b]/25">
+      <div class="px-2.5 py-2 mb-2 rounded-lg bg-[#3b151a]/50 border border-solid border-[#f07b6b]/30 text-[11px] text-[#ffc4ba] flex items-start gap-2">
+        <span class="text-[#ff8f80] mt-0.5 shrink-0">⚠️</span>
+        <span>删除设备后无法恢复，请确认操作</span>
+      </div>
+      <el-button size="small" type="danger" plain class="w-full" @click="emit('remove')">
+        <span class="flex items-center justify-center gap-1.5">
+          <span>🗑️</span>
+          <span>删除当前设备</span>
+        </span>
+      </el-button>
+    </div>
   </div>
 </template>

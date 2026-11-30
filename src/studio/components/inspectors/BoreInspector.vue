@@ -82,9 +82,9 @@ function asNum(value: unknown, cb: (num: number) => void): void {
           :model-value="bore.direction"
           @update:model-value="(value: unknown) => emit('update', { direction: value as BoreDirection })"
         >
-          <el-radio-button value="upbound">上行（起点→终点）</el-radio-button>
-          <el-radio-button value="downbound">下行（终点→起点）</el-radio-button>
-          <el-radio-button value="bidirectional">双向</el-radio-button>
+          <el-radio-button value="upbound" title="上行（起点→终点）">上行 →</el-radio-button>
+          <el-radio-button value="downbound" title="下行（终点→起点）">← 下行</el-radio-button>
+          <el-radio-button value="bidirectional" title="双向通行">双向 ↔</el-radio-button>
         </el-radio-group>
       </div>
     </section>
@@ -153,9 +153,16 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       </div>
     </section>
 
-    <div v-if="canDelete" class="pt-1">
+    <div v-if="canDelete" class="pt-3 mt-3 border-t border-solid border-[#f07b6b]/25">
+      <div class="px-2.5 py-2 mb-2 rounded-lg bg-[#3b151a]/50 border border-solid border-[#f07b6b]/30 text-[11px] text-[#ffc4ba] flex items-start gap-2">
+        <span class="text-[#ff8f80] mt-0.5 shrink-0">⚠️</span>
+        <span>删除洞筒后，该洞筒下的所有设备和设施也会被移除</span>
+      </div>
       <el-button size="small" type="danger" plain class="w-full" @click="emit('remove')">
-        删除当前洞筒
+        <span class="flex items-center justify-center gap-1.5">
+          <span>🗑️</span>
+          <span>删除当前洞筒</span>
+        </span>
       </el-button>
     </div>
   </div>

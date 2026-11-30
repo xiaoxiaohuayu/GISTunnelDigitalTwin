@@ -1,26 +1,32 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import type { TunnelAlignmentMetrics } from '../geometry/alignmentMath'
-import type { StudioCameraPreset } from '../engine/StudioCesiumEngine'
+import StudioIcon from './StudioIcon.vue'
 
 defineProps<{
   tunnelName: string
   alignment: TunnelAlignmentMetrics
   canUndo: boolean
   canRedo: boolean
-  wallVisible: boolean
   validationCount: number
+  rightOpen: boolean
 }>()
 
 const emit = defineEmits<{
   undo: []
   redo: []
-  focusPreset: [preset: StudioCameraPreset]
-  toggleWallVisible: []
   exportJson: []
   importJson: [raw: string]
   resetDefault: []
   backLegacy: []
+  toggleRight: []
 }>()
+
+const fileInputRef = ref<HTMLInputElement | null>(null)
+
+function triggerImport(): void {
+  fileInputRef.value?.click()
+}
 
 function onFileChange(event: Event): void {
   const input = event.target as HTMLInputElement
@@ -38,65 +44,139 @@ function onFileChange(event: Event): void {
 </script>
 
 <template>
-  <header class="twin-topbar px-4 py-2.5 flex items-center justify-between gap-3">
-    <div class="flex items-center gap-3 min-w-0">
-      <div class="flex items-center gap-2">
-        <span class="inline-block w-2.5 h-2.5 rounded-full bg-[#4ea8ff] shadow-[0_0_10px_#4ea8ff]" />
-        <h1 class="m-0 text-[15px] font-600 text-twin-ink tracking-[0.02em] whitespace-nowrap">
-          隧道场景编辑器
-        </h1>
-        <span class="px-2 py-0.5 text-[11px] rounded bg-[#4ea8ff]/18 text-[#8ecaff] border border-solid border-[#4ea8ff]/35">
-          v1.0
+  <header
+    class="h-[44px] px-3 bg-[var(--ide-bar)] border-0 border-b border-solid border-[var(--ide-border)] flex items-center justify-between gap-2 shrink-0 min-w-0 z-30"
+  >
+    <!-- 左侧：品牌标识 + 文件操作（对标乐吾乐/Realibox 顶栏） -->
+    <div class="flex items-center gap-2 min-w-0">
+      <div class="flex items-center gap-2 shrink-0">
+        <span
+          class="w-6 h-6 rounded-[6px] bg-[#2b74ff] text-white flex items-center justify-center shrink-0"
+          aria-hidden="true"
+        >
+          <StudioIcon name="cube" :size="14" />
         </span>
+        <h1 class="m-0 text-[13.5px] font-600 text-[var(--ide-text)] tracking-[0.02em] whitespace-nowrap">
+          隧道 3D 编辑器
+        </h1>
       </div>
 
-      <div class="hidden xl:flex items-center gap-2 text-[12px] text-twin-muted tabular">
-        <span class="px-2 py-0.5 rounded bg-white/5 text-twin-ink font-500 truncate max-w-[180px]">
-          {{ tunnelName || '未命名隧道' }}
-        </span>
-        <span>全长 {{ Math.round(alignment.horizontalLength) }} m</span>
-        <span>·</span>
-        <span>方位 {{ alignment.headingDeg.toFixed(1) }}°</span>
-        <span>·</span>
-        <span>纵坡 {{ alignment.gradePercent.toFixed(2) }}%</span>
-        <span
-          v-if="validationCount > 0"
-          class="px-2 py-0.5 rounded bg-[#ff6b57]/20 text-[#ffb4a9] border border-solid border-[#ff6b57]/40"
+      <span class="hidden sm:inline-block w-[1px] h-4 bg-[var(--ide-border)] mx-0.5 shrink-0" aria-hidden="true" />
+
+      <div class="hidden sm:flex items-center gap-0.5 shrink-0" role="group" aria-label="文件与历史">
+        <input
+          ref="fileInputRef"
+          type="file"
+          accept=".json,application/json"
+          class="hidden"
+          aria-label="导入场景 JSON 文件"
+          @change="onFileChange"
+        />
+        <button
+          type="button"
+          class="studio-tool-btn"
+          aria-label="导入场景 JSON 配置"
+          title="导入 JSON 配置"
+          @click="triggerImport"
         >
-          {{ validationCount }} 项校验提示
-        </span>
+          <StudioIcon name="upload" :size="13" />
+          <span class="hidden md:inline">导入</span>
+        </button>
+        <button
+          type="button"
+          class="studio-tool-btn studio-tool-btn--danger"
+          aria-label="重置为默认隧道场景"
+          title="重置默认场景"
+          @click="emit('resetDefault')"
+        >
+          <StudioIcon name="reset" :size="13" />
+          <span class="hidden lg:inline">重置</span>
+        </button>
       </div>
     </div>
 
-    <div class="flex items-center gap-2 flex-wrap">
-      <div class="flex items-center gap-1 pr-2 border-0 border-r border-solid border-white/10">
-        <el-button size="small" :disabled="!canUndo" @click="emit('undo')">撤销</el-button>
-        <el-button size="small" :disabled="!canRedo" @click="emit('redo')">重做</el-button>
-      </div>
+    <!-- 中间：当前工程名与实时轴线指标 -->
+    <div class="hidden lg:flex items-center gap-2 text-[12px] text-[var(--ide-text-secondary)] tabular min-w-0">
+      <span
+        class="font-600 text-[var(--ide-text)] truncate max-w-[180px]"
+        :title="tunnelName || '未命名隧道'"
+      >
+        {{ tunnelName || '未命名隧道' }}
+      </span>
+      <span class="text-[var(--ide-border)]" aria-hidden="true">|</span>
+      <span class="whitespace-nowrap">全长 {{ Math.round(alignment.horizontalLength) }} m</span>
+      <span class="text-[var(--ide-text-muted)]" aria-hidden="true">·</span>
+      <span class="whitespace-nowrap">方位 {{ alignment.headingDeg.toFixed(1) }}°</span>
+      <span class="text-[var(--ide-text-muted)]" aria-hidden="true">·</span>
+      <span class="whitespace-nowrap">纵坡 {{ alignment.gradePercent.toFixed(2) }}%</span>
+      <span
+        v-if="validationCount > 0"
+        role="status"
+        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#f06e64]/16 text-[#ffb8b2] border border-solid border-[#f06e64]/38 text-[11px] font-500 shrink-0"
+      >
+        <StudioIcon name="alert" :size="11" />
+        {{ validationCount }} 项提醒
+      </span>
+    </div>
 
-      <div class="flex items-center gap-1 pr-2 border-0 border-r border-solid border-white/10">
-        <el-button size="small" @click="emit('focusPreset', 'overview')">全景</el-button>
-        <el-button size="small" @click="emit('focusPreset', 'start_portal')">起点洞口</el-button>
-        <el-button size="small" @click="emit('focusPreset', 'end_portal')">终点洞口</el-button>
-        <el-button size="small" @click="emit('focusPreset', 'interior')">洞内视角</el-button>
-        <el-button
-          size="small"
-          :type="wallVisible ? 'default' : 'primary'"
-          @click="emit('toggleWallVisible')"
+    <!-- 右侧：撤销重做 + 旧版视图 + 主按钮导出 + 右栏折叠 -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <div class="flex items-center gap-0.5 pr-1.5 border-0 border-r border-solid border-[var(--ide-border)]">
+        <button
+          type="button"
+          class="studio-tool-btn px-1.5"
+          :disabled="!canUndo"
+          aria-label="撤销上一步操作"
+          title="撤销 (Ctrl/⌘+Z)"
+          @click="emit('undo')"
         >
-          {{ wallVisible ? '透视墙体' : '显示墙体' }}
-        </el-button>
+          <StudioIcon name="undo" :size="14" />
+        </button>
+        <button
+          type="button"
+          class="studio-tool-btn px-1.5"
+          :disabled="!canRedo"
+          aria-label="重做上一步操作"
+          title="重做 (Ctrl/⌘+Shift+Z)"
+          @click="emit('redo')"
+        >
+          <StudioIcon name="redo" :size="14" />
+        </button>
       </div>
 
-      <div class="flex items-center gap-1.5">
-        <label class="el-button el-button--small cursor-pointer m-0">
-          导入 JSON
-          <input type="file" accept=".json,application/json" class="hidden" @change="onFileChange" />
-        </label>
-        <el-button size="small" @click="emit('exportJson')">导出 JSON</el-button>
-        <el-button size="small" @click="emit('resetDefault')">重置默认</el-button>
-        <el-button size="small" type="primary" plain @click="emit('backLegacy')">返回旧版视图</el-button>
-      </div>
+      <button
+        type="button"
+        class="studio-tool-btn studio-tool-btn--outlined"
+        aria-label="返回旧版数字孪生视图"
+        title="返回旧版视图"
+        @click="emit('backLegacy')"
+      >
+        <StudioIcon name="back" :size="13" />
+        <span class="hidden sm:inline">旧版视图</span>
+      </button>
+
+      <button
+        type="button"
+        class="studio-tool-btn studio-tool-btn--primary"
+        aria-label="导出场景 JSON 配置"
+        title="导出场景 JSON 配置"
+        @click="emit('exportJson')"
+      >
+        <StudioIcon name="download" :size="13" />
+        <span class="hidden sm:inline">导出配置</span>
+      </button>
+
+      <button
+        type="button"
+        class="studio-tool-btn px-1.5"
+        :class="{ 'studio-tool-btn--active': rightOpen }"
+        :aria-pressed="rightOpen"
+        aria-label="切换右侧大纲与属性面板"
+        title="切换右侧面板 (])"
+        @click="emit('toggleRight')"
+      >
+        <StudioIcon name="panel-right" :size="15" />
+      </button>
     </div>
   </header>
 </template>
