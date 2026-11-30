@@ -2,10 +2,12 @@
 import { computed, ref } from 'vue'
 import type { FacilityType, TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { SelectionTarget } from '../store/useTunnelStudioStore'
-import type { DeviceCategory, DeviceKind } from '../devices/deviceSchema'
+import type { DeviceKind } from '../devices/deviceSchema'
 import { DEVICE_CATALOG_LIST, DEVICE_CATEGORIES } from '../devices/deviceCatalog'
 import { FACILITY_CATEGORIES, FACILITY_LIST } from '../registry/facilityRegistry'
 import StudioIcon, { type StudioIconName } from './StudioIcon.vue'
+import { deviceCategoryIconName, deviceIconName, facilityCategoryIconName, facilityIconName } from './studioIcons'
+import { deviceCategoryColor, facilityAccentColor, facilityCategoryColor } from './studioTone'
 
 type RailTab = 'facilities' | 'devices' | 'structure'
 
@@ -55,6 +57,7 @@ const facilityGroups = computed(() => {
   const q = normalizedQuery.value
   return FACILITY_CATEGORIES.map(cat => ({
     key: `fac-${cat.key}`,
+    category: cat.key,
     label: cat.label,
     items: FACILITY_LIST.filter(item => {
       if (item.category !== cat.key) return false
@@ -72,6 +75,7 @@ const deviceGroups = computed(() => {
   const q = normalizedQuery.value
   return DEVICE_CATEGORIES.map(cat => ({
     key: `dev-${cat.key}`,
+    category: cat.key,
     label: cat.label,
     items: DEVICE_CATALOG_LIST.filter(item => {
       if (item.category !== cat.key) return false
@@ -85,38 +89,6 @@ const deviceGroups = computed(() => {
   })).filter(group => group.items.length > 0)
 })
 
-function facilityAccentColor(type: FacilityType): string {
-  switch (type) {
-    case 'rain_canopy':
-      return '#6cbaff'
-    case 'pedestrian_passage':
-    case 'vehicle_passage':
-    case 'connecting_passage':
-      return '#45d19e'
-    case 'parking_bay':
-      return '#f0b15b'
-    case 'portal_sign':
-    case 'portal_traffic_sign':
-      return '#aa96ff'
-    default:
-      return '#6cbaff'
-  }
-}
-
-function deviceCategoryColor(category: DeviceCategory): string {
-  switch (category) {
-    case 'fire_safety':
-      return '#f06e64'
-    case 'traffic':
-      return '#f0b15b'
-    case 'ventilation':
-      return '#52b8ff'
-    case 'monitoring':
-      return '#45d19e'
-    default:
-      return '#6cbaff'
-  }
-}
 </script>
 
 <template>
@@ -127,7 +99,7 @@ function deviceCategoryColor(category: DeviceCategory): string {
     <!-- 极左侧 56px 竖向图标导航条（对标乐吾乐 & Realibox） -->
     <nav
       aria-label="资源分类导航"
-      class="w-[56px] shrink-0 bg-[var(--ide-rail)] border-0 border-r border-solid border-[var(--ide-border-subtle)] py-2.5 flex flex-col items-center gap-1.5"
+      class="studio-rail w-[60px] shrink-0 bg-[var(--ide-rail)] border-0 border-r border-solid border-[var(--ide-border-subtle)] py-2 flex flex-col items-stretch gap-1"
     >
       <button
         v-for="item in RAIL_ITEMS"
@@ -139,20 +111,20 @@ function deviceCategoryColor(category: DeviceCategory): string {
         :title="`${item.label}库（再次点击可折叠）`"
         @click="onRailClick(item.key)"
       >
-        <StudioIcon :name="item.icon" :size="17" />
-        <span>{{ item.label }}</span>
+        <StudioIcon :name="item.icon" :size="18" />
+        <span class="studio-rail-btn__label">{{ item.label }}</span>
       </button>
     </nav>
 
     <!-- 二级资源面板（244px，可折叠） -->
     <div
       v-if="drawerOpen"
-      class="w-[244px] max-w-[calc(100vw-60px)] flex flex-col min-h-0 overflow-hidden"
+      class="w-[252px] max-w-[calc(100vw-64px)] flex flex-col min-h-0 overflow-hidden"
     >
       <!-- 面板标题与搜索 -->
       <div class="px-3 pt-2.5 pb-2.5 border-0 border-b border-solid border-[var(--ide-border-subtle)] space-y-2 shrink-0">
         <div class="flex items-center justify-between gap-2">
-          <h2 class="m-0 text-[12.5px] font-600 text-[var(--ide-text)]">
+          <h2 class="m-0 flex items-center gap-1.5 text-[12.5px] font-600 text-[var(--ide-text)]">
             {{
               activeRail === 'facilities'
                 ? '土建设施库'
@@ -183,12 +155,12 @@ function deviceCategoryColor(category: DeviceCategory): string {
             type="search"
             :placeholder="activeRail === 'facilities' ? '搜索土建设施…' : '搜索机电设备…'"
             :aria-label="activeRail === 'facilities' ? '搜索土建设施' : '搜索机电设备'"
-            class="w-full h-[30px] pl-8 pr-7 rounded-[6px] bg-[#10151f] border border-solid border-[#273144] text-[12px] text-[var(--ide-text)] placeholder:text-[var(--ide-text-muted)] box-border"
+            class="studio-search w-full h-[30px] pl-8 pr-7 rounded-[6px] bg-[#10151f] border border-solid border-[#273144] text-[12px] text-[var(--ide-text)] placeholder:text-[var(--ide-text-muted)] box-border"
           />
           <button
             v-if="searchQuery"
             type="button"
-            class="absolute right-1.5 w-5 h-5 rounded flex items-center justify-center bg-transparent border-0 text-[var(--ide-text-muted)] hover:text-white cursor-pointer"
+            class="studio-icon-btn absolute right-1.5 w-5 h-5"
             aria-label="清空搜索"
             @click="searchQuery = ''"
           >
@@ -220,20 +192,24 @@ function deviceCategoryColor(category: DeviceCategory): string {
           <section v-for="group in facilityGroups" :key="group.key" class="space-y-2">
             <button
               type="button"
-              class="w-full px-1 py-0.5 bg-transparent border-0 cursor-pointer flex items-center justify-between text-[11.5px] font-600 text-[var(--ide-text-secondary)] hover:text-white"
+              class="studio-group-btn"
               :aria-expanded="!collapsedGroups[group.key]"
               @click="toggleGroup(group.key)"
             >
-              <span class="flex items-center gap-1">
+              <span class="flex items-center gap-1.5 min-w-0">
                 <StudioIcon
                   :name="collapsedGroups[group.key] ? 'chevron-right' : 'chevron-down'"
-                  :size="12"
+                  :size="11"
+                  class="text-[var(--ide-text-muted)]"
                 />
-                <span>{{ group.label }}</span>
+                <StudioIcon
+                  :name="facilityCategoryIconName(group.category)"
+                  :size="13"
+                  :style="{ color: facilityCategoryColor(group.category) }"
+                />
+                <span class="truncate">{{ group.label }}</span>
               </span>
-              <span class="text-[10.5px] text-[var(--ide-text-muted)] tabular">
-                {{ group.items.length }}
-              </span>
+              <span class="studio-count">{{ group.items.length }}</span>
             </button>
 
             <div v-if="!collapsedGroups[group.key]" class="grid grid-cols-2 gap-1.5">
@@ -246,13 +222,14 @@ function deviceCategoryColor(category: DeviceCategory): string {
                 @click="emit('addFacility', item.type)"
               >
                 <span
-                  class="w-9 h-9 rounded-[8px] bg-[#131926] border border-solid border-white/6 flex items-center justify-center"
-                  :style="{ color: facilityAccentColor(item.type) }"
+                  class="studio-asset-tile__icon"
+                  :style="{ '--tile-accent': facilityAccentColor(item.type) }"
                 >
-                  <StudioIcon name="layers" :size="17" />
+                  <StudioIcon :name="facilityIconName(item.type)" :size="19" />
                 </span>
-                <span class="text-[11.5px] leading-tight text-center truncate w-full">
-                  {{ item.shortLabel }}
+                <span class="studio-asset-tile__label">{{ item.shortLabel }}</span>
+                <span class="studio-asset-tile__add" aria-hidden="true">
+                  <StudioIcon name="plus" :size="10" />
                 </span>
               </button>
             </div>
@@ -280,20 +257,24 @@ function deviceCategoryColor(category: DeviceCategory): string {
           <section v-for="group in deviceGroups" :key="group.key" class="space-y-2">
             <button
               type="button"
-              class="w-full px-1 py-0.5 bg-transparent border-0 cursor-pointer flex items-center justify-between text-[11.5px] font-600 text-[var(--ide-text-secondary)] hover:text-white"
+              class="studio-group-btn"
               :aria-expanded="!collapsedGroups[group.key]"
               @click="toggleGroup(group.key)"
             >
-              <span class="flex items-center gap-1">
+              <span class="flex items-center gap-1.5 min-w-0">
                 <StudioIcon
                   :name="collapsedGroups[group.key] ? 'chevron-right' : 'chevron-down'"
-                  :size="12"
+                  :size="11"
+                  class="text-[var(--ide-text-muted)]"
                 />
-                <span>{{ group.label }}</span>
+                <StudioIcon
+                  :name="deviceCategoryIconName(group.category)"
+                  :size="13"
+                  :style="{ color: deviceCategoryColor(group.category) }"
+                />
+                <span class="truncate">{{ group.label }}</span>
               </span>
-              <span class="text-[10.5px] text-[var(--ide-text-muted)] tabular">
-                {{ group.items.length }}
-              </span>
+              <span class="studio-count">{{ group.items.length }}</span>
             </button>
 
             <div v-if="!collapsedGroups[group.key]" class="grid grid-cols-2 gap-1.5">
@@ -306,13 +287,14 @@ function deviceCategoryColor(category: DeviceCategory): string {
                 @click="emit('addDevice', entry.kind)"
               >
                 <span
-                  class="w-9 h-9 rounded-[8px] bg-[#131926] border border-solid border-white/6 flex items-center justify-center"
-                  :style="{ color: deviceCategoryColor(entry.category) }"
+                  class="studio-asset-tile__icon"
+                  :style="{ '--tile-accent': deviceCategoryColor(entry.category) }"
                 >
-                  <StudioIcon name="cpu" :size="16" />
+                  <StudioIcon :name="deviceIconName(entry.kind)" :size="18" />
                 </span>
-                <span class="text-[11.5px] leading-tight text-center truncate w-full">
-                  {{ entry.shortLabel }}
+                <span class="studio-asset-tile__label">{{ entry.shortLabel }}</span>
+                <span class="studio-asset-tile__add" aria-hidden="true">
+                  <StudioIcon name="plus" :size="10" />
                 </span>
               </button>
             </div>
@@ -331,10 +313,10 @@ function deviceCategoryColor(category: DeviceCategory): string {
                 class="studio-asset-tile"
                 @click="emit('select', { kind: 'tunnel' })"
               >
-                <span class="w-9 h-9 rounded-[8px] bg-[#131926] border border-solid border-white/6 flex items-center justify-center text-[#52b8ff]">
-                  <StudioIcon name="tunnel" :size="17" />
+                <span class="studio-asset-tile__icon" style="--tile-accent: #52b8ff">
+                  <StudioIcon name="tunnel" :size="19" />
                 </span>
-                <span class="text-[11.5px]">隧道本体</span>
+                <span class="studio-asset-tile__label">隧道本体</span>
               </button>
 
               <button
@@ -342,10 +324,10 @@ function deviceCategoryColor(category: DeviceCategory): string {
                 class="studio-asset-tile"
                 @click="emit('select', { kind: 'wall' })"
               >
-                <span class="w-9 h-9 rounded-[8px] bg-[#131926] border border-solid border-white/6 flex items-center justify-center text-[#aa96ff]">
-                  <StudioIcon name="wall" :size="17" />
+                <span class="studio-asset-tile__icon" style="--tile-accent: #aa96ff">
+                  <StudioIcon name="wall" :size="19" />
                 </span>
-                <span class="text-[11.5px]">墙体衬砌</span>
+                <span class="studio-asset-tile__label">墙体衬砌</span>
               </button>
 
               <button
@@ -353,10 +335,10 @@ function deviceCategoryColor(category: DeviceCategory): string {
                 class="studio-asset-tile"
                 @click="emit('addBore')"
               >
-                <span class="w-9 h-9 rounded-[8px] bg-[#131926] border border-solid border-white/6 flex items-center justify-center text-[#45d19e]">
-                  <StudioIcon name="plus" :size="17" />
+                <span class="studio-asset-tile__icon" style="--tile-accent: #45d19e">
+                  <StudioIcon name="plus" :size="19" />
                 </span>
-                <span class="text-[11.5px]">新增洞筒</span>
+                <span class="studio-asset-tile__label">新增洞筒</span>
               </button>
 
               <button
@@ -365,10 +347,10 @@ function deviceCategoryColor(category: DeviceCategory): string {
                 class="studio-asset-tile"
                 @click="emit('swapDirections')"
               >
-                <span class="w-9 h-9 rounded-[8px] bg-[#131926] border border-solid border-white/6 flex items-center justify-center text-[#f0b15b]">
-                  <StudioIcon name="swap" :size="17" />
+                <span class="studio-asset-tile__icon" style="--tile-accent: #f0b15b">
+                  <StudioIcon name="swap" :size="19" />
                 </span>
-                <span class="text-[11.5px]">互换上下行</span>
+                <span class="studio-asset-tile__label">互换上下行</span>
               </button>
             </div>
           </section>

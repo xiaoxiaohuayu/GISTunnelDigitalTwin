@@ -49,6 +49,9 @@ export type LaneIndicatorState = 'open' | 'closed' | 'left'
 /** 疏散指示牌指向方向 */
 export type EscapeSignDirection = 'center' | 'left' | 'right'
 
+/** 交通信号灯显示状态 */
+export type TrafficSignalState = 'red' | 'yellow' | 'green' | 'all_on' | 'all_off'
+
 /** 设备专属交互参数（按设备能力按需使用） */
 export interface DeviceRuntimeParams {
   /** 情报板显示文字 */
@@ -57,10 +60,14 @@ export interface DeviceRuntimeParams {
   vmsColor?: string
   /** 车道指示器状态：绿箭通行 / 红叉禁行 / 左转 */
   laneState?: LaneIndicatorState
-  /** 防火门 / 防火卷帘门是否开启（true=升起开启，false=降下关闭） */
+  /** 防火门 / 防火卷帘门是否开启（兼容旧字段，优先使用 shutterOpenRatio） */
   shutterOpen?: boolean
+  /** 防火门 / 防火卷帘门开合度百分比（0 = 全关，100 = 全开，支持 30%、40% 等任意开度） */
+  shutterOpenRatio?: number
   /** 疏散指示牌箭头方向 */
   escapeDirection?: EscapeSignDirection
+  /** 交通信号灯状态（红灯 / 黄灯 / 绿灯 / 全开 / 全灭） */
+  signalState?: TrafficSignalState
   /** 射流风机 / 照明等设备启停状态 */
   enabled?: boolean
   /** 照明灯具光照强度/亮度倍率（0.0 ~ 2.0，默认 1.0） */
@@ -92,8 +99,12 @@ export interface TunnelDeviceItem {
   lateralOffset: number
   /** 相对路面基准的安装高度（Z 轴，米） */
   heightOffset: number
-  /** 水平朝向角（度，0 表示沿隧道正向） */
+  /** 水平朝向角 Yaw（度，0 表示沿隧道正向） */
   heading: number
+  /** 俯仰角 Pitch（度，默认 0） */
+  pitch?: number
+  /** 横滚角 Roll（度，默认 0） */
+  roll?: number
   /** 整体模型缩放比例（默认 1） */
   scale: number
   /** 设备专属交互参数 */

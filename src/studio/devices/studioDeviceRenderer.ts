@@ -10,13 +10,24 @@
  */
 import {
   Axis,
+  BoundingSphere,
   Cartesian3,
+  Color,
+  ComponentDatatype,
   CustomShader,
   DistanceDisplayCondition,
+  Geometry,
+  GeometryAttribute,
+  GeometryAttributes,
+  GeometryInstance,
+  GeometryPipeline,
+  Material,
+  MaterialAppearance,
   Matrix3,
   Matrix4,
   Model,
   Primitive,
+  PrimitiveType,
 } from 'cesium'
 import type { Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
@@ -27,17 +38,29 @@ import { ledPlane } from '../../engines/ledScreen'
 import { equipmentShader, setEquipmentLighting } from '../../engines/tunnelSystems'
 import { illuminationAt, initialSystems } from '../../engines/tunnelSystemsState'
 import { DEVICE_CATALOG } from './deviceCatalog'
-import type { LaneIndicatorState, TunnelDeviceItem } from './deviceSchema'
+import type { LaneIndicatorState, TrafficSignalState, TunnelDeviceItem } from './deviceSchema'
 import { buildTunnelLightPrimitives } from './studioLightFixture'
+import {
+  createFireShutterHandle,
+  resolveShutterOpenRatio,
+  type FireShutterHandle,
+} from './studioFireShutter'
 
 /** 设备拾取 ID 前缀（点击 3D 视口中的设备时由引擎识别） */
 export const STUDIO_DEVICE_PICK_PREFIX = 'studio-device:'
+
+interface TrafficSignalLensHandle {
+  primitives: Primitive[]
+  setState: (state: TrafficSignalState) => void
+}
 
 interface MountedDeviceEntry {
   signature: string
   device: TunnelDeviceItem
   model: Model | null
   primitives: Primitive[]
+  shutterHandle: FireShutterHandle | null
+  signalHandle: TrafficSignalLensHandle | null
   shader: CustomShader
   screens: ReturnType<typeof ledPlane>[]
   disposed: boolean
@@ -158,12 +181,21 @@ function buildDeviceModelMatrix(survey: TunnelSurvey, device: TunnelDeviceItem):
   const spec = DEVICE_CATALOG[device.kind]
   const tube = resolveTubeIndex(survey, device.boreId)
   const point = tunnelPoint(survey, tube, device.station, device.lateralOffset, device.heightOffset)
-  const headingRad = (device.heading * Math.PI) / 180
-  const rotation = Matrix3.multiply(
+  const headingRad = ((device.heading ?? 0) * Math.PI) / 180
+  const pitchRad = ((device.pitch ?? 0) * Math.PI) / 180
+  const rollRad = ((device.roll ?? 0) * Math.PI) / 180
+
+  let rotation = Matrix3.multiply(
     Matrix3.fromRotationY(-Math.atan(survey.grade / 100)),
     Matrix3.fromRotationZ(headingRad),
     new Matrix3(),
   )
+  if (pitchRad !== 0) {
+    rotation = Matrix3.multiply(rotation, Matrix3.fromRotationY(pitchRad), new Matrix3())
+  }
+  if (rollRad !== 0) {
+    rotation = Matrix3.multiply(rotation, Matrix3.fromRotationX(rollRad), new Matrix3())
+  }
   const matrix = Matrix4.multiply(
     surveyFrame(survey, point),
     Matrix4.fromRotationTranslation(rotation),
@@ -192,7 +224,117 @@ function resolveModelAssetName(device: TunnelDeviceItem): string | null {
 
 
 
+/** 为交通信号灯构建红/黄/绿三色 LED 发光灯芯并支持实时切换状态 */
+function createTrafficSignalLensHandle(
+  modelMatrix: Matrix4,
+  device: TunnelDeviceItem,
+  pickId: string,
+): TrafficSignalLensHandle {
+  const scale = device.scale || 1
+  const radius = 0.152 * scale
+  // 信号灯箱体灯孔底板实测位于 y = -0.345 m，灯芯置于 -0.358 m 确保贴合外露且位于遮阳罩内
+  const faceY = -0.358 * scale
+  const lensOffsetsZ = [0.5, 0, -0.5] // 上红、中黄、下绿
+  const lensColors = ['#ff2b2b', '#ffb800', '#1ce64c'] as const
+
+  const materials: Material[] = []
+  const primitives: Primitive[] = []
+
+  lensOffsetsZ.forEach((dz, idx) => {
+    const cz = (4.65 + dz) * scale
+    const pts = [
+      new Cartesian3(-radius, faceY, cz - radius),
+      new Cartesian3(radius, faceY, cz - radius),
+      new Cartesian3(radius, faceY, cz + radius),
+      new Cartesian3(-radius, faceY, cz + radius),
+    ].map(p => Matrix4.multiplyByPoint(modelMatrix, p, new Cartesian3()))
+    const posArr = pts.flatMap(p => [p.x, p.y, p.z])
+
+    const attrs = new GeometryAttributes()
+    attrs.position = new GeometryAttribute({
+      componentDatatype: ComponentDatatype.DOUBLE,
+      componentsPerAttribute: 3,
+      values: new Float64Array(posArr),
+    })
+    attrs.st = new GeometryAttribute({
+      componentDatatype: ComponentDatatype.FLOAT,
+      componentsPerAttribute: 2,
+      values: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+    })
+    const geometry = GeometryPipeline.computeNormal(
+      new Geometry({
+        attributes: attrs,
+        indices: new Uint16Array([0, 1, 2, 0, 2, 3]),
+        primitiveType: PrimitiveType.TRIANGLES,
+        boundingSphere: BoundingSphere.fromVertices(posArr),
+      }),
+    )
+
+    const material = new Material({
+      fabric: {
+        type: 'StudioTrafficSignalLens',
+        uniforms: {
+          u_color: Color.fromCssColorString(lensColors[idx]!),
+          u_lit: 0.0,
+        },
+        source: `czm_material czm_getMaterial(czm_materialInput materialInput) {
+          float d = distance(materialInput.st, vec2(0.5)) * 2.0;
+          if (d > 1.0) discard;
+          czm_material m = czm_getDefaultMaterial(materialInput);
+          float core = 1.0 - smoothstep(0.25, 0.98, d);
+          vec3 offCol = vec3(0.06, 0.08, 0.10);
+          vec3 onCol = u_color.rgb * (0.78 + 0.72 * core);
+          m.diffuse = mix(offCol, onCol * 0.4, u_lit);
+          m.emission = onCol * u_lit * 2.2;
+          m.alpha = 1.0;
+          return m;
+        }`,
+      },
+      translucent: false,
+    })
+
+    const prim = new Primitive({
+      asynchronous: false,
+      compressVertices: false,
+      geometryInstances: new GeometryInstance({ id: pickId, geometry }),
+      appearance: new MaterialAppearance({
+        material,
+        materialSupport: MaterialAppearance.MaterialSupport.TEXTURED,
+        faceForward: true,
+        closed: false,
+      }),
+    })
+    materials.push(material)
+    primitives.push(prim)
+  })
+
+  const setState = (state: TrafficSignalState) => {
+    const litFlags = [
+      state === 'red' || state === 'all_on' ? 1 : 0,
+      state === 'yellow' || state === 'all_on' ? 1 : 0,
+      state === 'green' || state === 'all_on' ? 1 : 0,
+    ]
+    materials.forEach((mat, i) => {
+      mat.uniforms.u_lit = litFlags[i]!
+    })
+  }
+
+  setState(device.params?.signalState ?? 'green')
+  return { primitives, setState }
+}
+
+/** 结构指纹：卷帘门开合度与信号灯亮灯状态均走轻量热更新，不销毁重建实例 */
 function deviceSignature(device: TunnelDeviceItem): string {
+  if (device.kind === 'pedestrian_shutter' || device.kind === 'vehicle_shutter') {
+    const { params, ...rest } = device
+    const { shutterOpen: _o, shutterOpenRatio: _r, ...otherParams } = params ?? {}
+    return JSON.stringify({ ...rest, params: otherParams })
+  }
+  if (device.kind === 'traffic_signal') {
+    const { params, ...rest } = device
+    const { signalState: _s, ...otherParams } = params ?? {}
+    return JSON.stringify({ ...rest, params: otherParams })
+  }
   return JSON.stringify(device)
 }
 
@@ -210,7 +352,7 @@ export class StudioDeviceRenderer {
   }
 
   /**
-   * 增量同步设备列表到 3D 场景（只更新发生变化的设备，毫秒级响应）
+   * 增量同步设备列表到 3D 场景（只更新发生变化的设备，卷帘门开合度走平滑动画）
    */
   sync(survey: TunnelSurvey, devices: readonly TunnelDeviceItem[]): void {
     if (this.disposed || this.viewer.isDestroyed()) return
@@ -222,7 +364,19 @@ export class StudioDeviceRenderer {
 
       const sig = deviceSignature(device)
       const existing = this.entries.get(device.id)
-      if (existing && existing.signature === sig) continue
+      if (existing && existing.signature === sig) {
+        // 仅更新卷帘门目标开合度，驱动平滑电动升降动画
+        if (existing.shutterHandle) {
+          existing.device = device
+          existing.shutterHandle.setTargetRatio(resolveShutterOpenRatio(device))
+        }
+        // 仅更新交通信号灯亮灯状态，无需重载 GLB
+        if (existing.signalHandle) {
+          existing.device = device
+          existing.signalHandle.setState(device.params?.signalState ?? 'green')
+        }
+        continue
+      }
 
       if (existing) {
         this.unmountEntry(device.id)
@@ -280,9 +434,23 @@ export class StudioDeviceRenderer {
     }
 
     const primitives: Primitive[] = []
+    let shutterHandle: FireShutterHandle | null = null
+    let signalHandle: TrafficSignalLensHandle | null = null
     if (device.kind === 'basic_light' || device.kind === 'enhanced_light') {
       const lightPrims = buildTunnelLightPrimitives(modelMatrix, device, pickId)
       for (const prim of lightPrims) {
+        this.viewer.scene.primitives.add(prim)
+        primitives.push(prim)
+      }
+    } else if (device.kind === 'pedestrian_shutter' || device.kind === 'vehicle_shutter') {
+      shutterHandle = createFireShutterHandle(modelMatrix, device, pickId)
+      for (const prim of shutterHandle.primitives) {
+        this.viewer.scene.primitives.add(prim)
+        primitives.push(prim)
+      }
+    } else if (device.kind === 'traffic_signal') {
+      signalHandle = createTrafficSignalLensHandle(modelMatrix, device, pickId)
+      for (const prim of signalHandle.primitives) {
         this.viewer.scene.primitives.add(prim)
         primitives.push(prim)
       }
@@ -293,6 +461,8 @@ export class StudioDeviceRenderer {
       device,
       model: null,
       primitives,
+      shutterHandle,
+      signalHandle,
       shader,
       screens,
       disposed: false,
@@ -375,6 +545,11 @@ export class StudioDeviceRenderer {
 
       let needsRender = false
       for (const [id, entry] of this.entries) {
+        // 防火卷帘门平滑电动升降动画
+        if (entry.shutterHandle && entry.shutterHandle.step(delta)) {
+          needsRender = true
+        }
+
         const { device, model } = entry
         if (!model || !model.ready) continue
 
@@ -391,11 +566,6 @@ export class StudioDeviceRenderer {
             )
             needsRender = true
           }
-        }
-
-        // 确保防火门/卷帘门在 ready 后同步到目标开合状态
-        if (device.kind === 'pedestrian_shutter' || device.kind === 'vehicle_shutter') {
-          this.applyShutterNodeState(entry)
         }
       }
 

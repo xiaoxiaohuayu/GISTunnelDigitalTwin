@@ -6,6 +6,8 @@ import { FACILITY_REGISTRY } from '../registry/facilityRegistry'
 import { DEVICE_CATALOG } from '../devices/deviceCatalog'
 import { formatChainage, getBoreDirectionLabel } from '../geometry/alignmentMath'
 import StudioIcon from './StudioIcon.vue'
+import { deviceIconName, facilityIconName } from './studioIcons'
+import { deviceCategoryColor, facilityAccentColor } from './studioTone'
 
 const props = defineProps<{
   doc: TunnelSceneDocument
@@ -161,17 +163,13 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
             <li>
               <button
                 type="button"
-                class="w-full h-[28px] px-2 rounded-[6px] border-0 cursor-pointer flex items-center justify-between gap-2 text-left transition-colors"
-                :class="
-                  isSelected('tunnel')
-                    ? 'bg-[var(--ide-surface-active)] text-white font-500'
-                    : 'bg-transparent text-[var(--ide-text-secondary)] hover:bg-[var(--ide-surface)] hover:text-white'
-                "
+                class="studio-tree-root"
+                :class="{ 'is-selected': isSelected('tunnel') }"
                 @click="emit('select', { kind: 'tunnel' })"
               >
                 <span class="flex items-center gap-1.5 min-w-0">
                   <StudioIcon name="tunnel" :size="13" class="text-[#52b8ff]" />
-                  <span class="text-[12px] truncate" :title="doc.tunnel.name || '未命名隧道'">
+                  <span class="studio-tree-root__title text-[12px] truncate" :title="doc.tunnel.name || '未命名隧道'">
                     {{ doc.tunnel.name || '未命名隧道' }}
                   </span>
                 </span>
@@ -182,17 +180,13 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
             <li>
               <button
                 type="button"
-                class="w-full h-[28px] px-2 rounded-[6px] border-0 cursor-pointer flex items-center justify-between gap-2 text-left transition-colors"
-                :class="
-                  isSelected('wall')
-                    ? 'bg-[var(--ide-surface-active)] text-white font-500'
-                    : 'bg-transparent text-[var(--ide-text-secondary)] hover:bg-[var(--ide-surface)] hover:text-white'
-                "
+                class="studio-tree-root"
+                :class="{ 'is-selected': isSelected('wall') }"
                 @click="emit('select', { kind: 'wall' })"
               >
                 <span class="flex items-center gap-1.5 min-w-0">
                   <StudioIcon name="wall" :size="13" class="text-[#aa96ff]" />
-                  <span class="text-[12px] truncate">隧道墙体与衬砌</span>
+                  <span class="studio-tree-root__title text-[12px] truncate">隧道墙体与衬砌</span>
                 </span>
                 <span class="text-[10.5px] text-[var(--ide-text-muted)] tabular shrink-0">
                   {{ doc.wall.visible ? `${Math.round(doc.wall.opacity * 100)}%` : '透视' }}
@@ -205,7 +199,7 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
           <li v-if="filteredBores.length > 0" class="pt-0.5">
             <button
               type="button"
-              class="w-full h-[24px] px-1.5 rounded-[5px] bg-transparent border-0 cursor-pointer flex items-center justify-between text-[11px] font-600 text-[var(--ide-text-muted)] hover:text-[var(--ide-text-secondary)]"
+              class="studio-tree-group"
               :aria-expanded="openBranches.bores"
               @click="openBranches.bores = !openBranches.bores"
             >
@@ -220,12 +214,8 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
               <li v-for="bore in filteredBores" :key="bore.id">
                 <button
                   type="button"
-                  class="w-full h-[27px] px-2 rounded-[6px] border-0 cursor-pointer flex items-center justify-between gap-2 text-left transition-colors"
-                  :class="
-                    isSelected('bore', bore.id)
-                      ? 'bg-[var(--ide-surface-active)] text-white font-500'
-                      : 'bg-transparent text-[var(--ide-text-secondary)] hover:bg-[var(--ide-surface)] hover:text-white'
-                  "
+                  class="studio-tree-root studio-tree-root--slim"
+                  :class="{ 'is-selected': isSelected('bore', bore.id) }"
                   @click="emit('select', { kind: 'bore', id: bore.id })"
                 >
                   <span class="flex items-center gap-1.5 min-w-0">
@@ -244,7 +234,7 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
           <li v-if="filteredFacilities.length > 0" class="pt-0.5">
             <button
               type="button"
-              class="w-full h-[24px] px-1.5 rounded-[5px] bg-transparent border-0 cursor-pointer flex items-center justify-between text-[11px] font-600 text-[var(--ide-text-muted)] hover:text-[var(--ide-text-secondary)]"
+              class="studio-tree-group"
               :aria-expanded="openBranches.facilities"
               @click="openBranches.facilities = !openBranches.facilities"
             >
@@ -259,19 +249,20 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
               <li
                 v-for="item in filteredFacilities"
                 :key="item.id"
-                class="group rounded-[6px] flex items-center gap-0.5 pr-1 transition-colors"
-                :class="
-                  isSelected('facility', item.id)
-                    ? 'bg-[var(--ide-surface-active)] text-white'
-                    : 'text-[var(--ide-text-secondary)] hover:bg-[var(--ide-surface)] hover:text-white'
-                "
+                class="studio-tree-item"
+                :class="{ 'is-selected': isSelected('facility', item.id) }"
               >
                 <button
                   type="button"
                   class="flex-1 min-w-0 h-[27px] px-2 bg-transparent border-0 cursor-pointer flex items-center gap-1.5 text-left text-inherit"
                   @click="emit('select', { kind: 'facility', id: item.id })"
                 >
-                  <StudioIcon name="layers" :size="12" class="text-[#6cbaff] shrink-0" />
+                  <StudioIcon
+                    :name="facilityIconName(item.type)"
+                    :size="13"
+                    class="shrink-0"
+                    :style="{ color: facilityAccentColor(item.type) }"
+                  />
                   <span
                     class="text-[12px] truncate"
                     :class="{ 'opacity-45 line-through': !item.visible }"
@@ -281,7 +272,7 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
                   </span>
                 </button>
 
-                <div class="flex items-center shrink-0 opacity-70 group-hover:opacity-100 focus-within:opacity-100">
+                <div class="studio-tree-actions">
                   <button
                     type="button"
                     class="studio-tree-action"
@@ -318,7 +309,7 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
           <li v-if="filteredDevices.length > 0" class="pt-0.5">
             <button
               type="button"
-              class="w-full h-[24px] px-1.5 rounded-[5px] bg-transparent border-0 cursor-pointer flex items-center justify-between text-[11px] font-600 text-[var(--ide-text-muted)] hover:text-[var(--ide-text-secondary)]"
+              class="studio-tree-group"
               :aria-expanded="openBranches.devices"
               @click="openBranches.devices = !openBranches.devices"
             >
@@ -333,12 +324,8 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
               <li
                 v-for="item in filteredDevices"
                 :key="item.id"
-                class="group rounded-[6px] flex items-center gap-0.5 pr-1 transition-colors"
-                :class="
-                  isSelected('device', item.id)
-                    ? 'bg-[var(--ide-surface-active)] text-white'
-                    : 'text-[var(--ide-text-secondary)] hover:bg-[var(--ide-surface)] hover:text-white'
-                "
+                class="studio-tree-item"
+                :class="{ 'is-selected': isSelected('device', item.id) }"
               >
                 <button
                   type="button"
@@ -346,7 +333,12 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
                   @click="emit('select', { kind: 'device', id: item.id })"
                 >
                   <span class="flex items-center gap-1.5 min-w-0">
-                    <StudioIcon name="cpu" :size="12" class="text-[#f0b15b] shrink-0" />
+                    <StudioIcon
+                      :name="deviceIconName(item.kind)"
+                      :size="13"
+                      class="shrink-0"
+                      :style="{ color: deviceCategoryColor(DEVICE_CATALOG[item.kind]?.category ?? 'monitoring') }"
+                    />
                     <span
                       class="text-[12px] truncate"
                       :class="{ 'opacity-45 line-through': !item.visible }"
@@ -360,7 +352,7 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
                   </span>
                 </button>
 
-                <div class="flex items-center shrink-0 opacity-70 group-hover:opacity-100 focus-within:opacity-100">
+                <div class="studio-tree-actions">
                   <button
                     type="button"
                     class="studio-tree-action"

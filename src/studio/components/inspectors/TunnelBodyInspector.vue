@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { TunnelBodyConfig, TunnelBoreConfig } from '../../schema/tunnelSchema'
+import StudioIcon from '../StudioIcon.vue'
 import type { TunnelAlignmentMetrics } from '../../geometry/alignmentMath'
 
 defineProps<{
@@ -26,7 +27,10 @@ function asNum(value: unknown, cb: (num: number) => void): void {
   <div class="space-y-4">
     <!-- 隧道名称与编号 -->
     <section class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">隧道基础信息</h3>
+      <div class="studio-section-head">
+        <StudioIcon name="info" :size="13" />
+        <h3 class="twin-section-title">隧道基础信息</h3>
+      </div>
       <div class="space-y-1">
         <label class="text-[12px] text-twin-muted block">隧道主名称（各洞口默认题字）</label>
         <el-input
@@ -50,7 +54,10 @@ function asNum(value: unknown, cb: (num: number) => void): void {
     <!-- 各洞口门头独立题字 -->
     <section class="twin-card p-3 space-y-3">
       <div class="flex items-center justify-between">
-        <h3 class="twin-section-title">各洞口门头题字</h3>
+        <div class="studio-section-head studio-section-head--inline">
+          <StudioIcon name="portal-sign" :size="13" />
+          <h3 class="twin-section-title">各洞口门头题字</h3>
+        </div>
         <div class="flex items-center gap-1.5">
           <span class="text-[11px] text-twin-muted">字色</span>
           <el-color-picker
@@ -90,7 +97,10 @@ function asNum(value: unknown, cb: (num: number) => void): void {
 
     <!-- 起止经纬度与高程 -->
     <section class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">隧道起止经纬度</h3>
+      <div class="studio-section-head">
+        <StudioIcon name="globe" :size="13" />
+        <h3 class="twin-section-title">隧道起止经纬度</h3>
+      </div>
 
       <div class="text-[11px] font-600 text-twin-accent">开始坐标（起点洞口）</div>
       <div class="grid grid-cols-2 gap-2">
@@ -185,7 +195,10 @@ function asNum(value: unknown, cb: (num: number) => void): void {
 
     <!-- 快捷轴线反算 -->
     <section class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">轴线几何解算（双向联动）</h3>
+      <div class="studio-section-head">
+        <StudioIcon name="ruler" :size="13" />
+        <h3 class="twin-section-title">轴线几何解算（双向联动）</h3>
+      </div>
       <div class="grid grid-cols-3 gap-2">
         <div class="space-y-1">
           <label class="text-[11px] text-twin-muted block">水平全长 (m)</label>

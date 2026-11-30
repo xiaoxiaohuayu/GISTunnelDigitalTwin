@@ -1,6 +1,7 @@
 // @env node
 import vue from '@vitejs/plugin-vue'
 import UnoCSS from 'unocss/vite'
+import Icons from 'unplugin-icons/vite'
 import { defineConfig } from 'vite'
 import { viteStaticCopy } from 'vite-plugin-static-copy'
 
@@ -27,6 +28,8 @@ export default defineConfig({
   plugins: [
     vue(),
     UnoCSS(),
+    // Iconify 图标按需编译为 Vue 组件（构建期解析，无运行时网络请求）
+    Icons({ compiler: 'vue3', autoInstall: false }),
     viteStaticCopy({
       targets: ['Workers', 'Assets', 'Widgets', 'ThirdParty'].map(directory => ({
         src: `${cesiumRoot}/${directory}`,

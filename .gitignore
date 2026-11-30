@@ -6,6 +6,7 @@ dist/
 *.local
 
 # Local authoring sources and review artifacts
+.tmp/
 blendFile/
 modelSources/
 src/assets/modelAssets/legacy/

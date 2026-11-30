@@ -45,15 +45,12 @@ function onFileChange(event: Event): void {
 
 <template>
   <header
-    class="h-[44px] px-3 bg-[var(--ide-bar)] border-0 border-b border-solid border-[var(--ide-border)] flex items-center justify-between gap-2 shrink-0 min-w-0 z-30"
+    class="studio-topbar h-[44px] px-3 border-0 border-b border-solid border-[var(--ide-border)] flex items-center justify-between gap-2 shrink-0 min-w-0 z-30"
   >
     <!-- 左侧：品牌标识 + 文件操作（对标乐吾乐/Realibox 顶栏） -->
     <div class="flex items-center gap-2 min-w-0">
       <div class="flex items-center gap-2 shrink-0">
-        <span
-          class="w-6 h-6 rounded-[6px] bg-[#2b74ff] text-white flex items-center justify-center shrink-0"
-          aria-hidden="true"
-        >
+        <span class="studio-brand-mark" aria-hidden="true">
           <StudioIcon name="cube" :size="14" />
         </span>
         <h1 class="m-0 text-[13.5px] font-600 text-[var(--ide-text)] tracking-[0.02em] whitespace-nowrap">

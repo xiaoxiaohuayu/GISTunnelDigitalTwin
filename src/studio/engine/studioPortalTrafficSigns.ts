@@ -78,28 +78,45 @@ export function addStudioPortalTrafficSigns(
 
     const lateralOffset = facility.lateralOffset ?? 0
     const heightOffset = facility.heightOffset ?? 0
+    const headingRad = ((facility.heading ?? 0) * Math.PI) / 180
+    const stationX = -facility.offsetFromPortal
+    const centerY = baseSourceY
+
+    // 围绕门架自身中心 (stationX, centerY) 应用水平朝向旋转
+    const pivotWorld = Matrix4.multiplyByPoint(
+      frame,
+      new Cartesian3(
+        stationX + alongShift,
+        centerY + lateralShift + (end === 0 ? lateralOffset : -lateralOffset),
+        heightOffset,
+      ),
+      new Cartesian3(),
+    )
+    const localRot =
+      headingRad !== 0
+        ? Matrix3.multiply(
+            Matrix4.getMatrix3(frame, new Matrix3()),
+            Matrix3.fromRotationZ(headingRad),
+            new Matrix3(),
+          )
+        : Matrix4.getMatrix3(frame, new Matrix3())
+    const rotatedFrame = Matrix4.fromRotationTranslation(localRot, pivotWorld)
+
     const world = (x: number, y: number, z: number) =>
       Matrix4.multiplyByPoint(
-        frame,
-        new Cartesian3(
-          x + alongShift,
-          y + lateralShift + (end === 0 ? lateralOffset : -lateralOffset),
-          z + heightOffset,
-        ),
+        rotatedFrame,
+        new Cartesian3(x - stationX, y - centerY, z),
         new Cartesian3(),
       )
 
     const orientation = (axis: Cartesian3, angle: number) =>
       Quaternion.fromRotationMatrix(
         Matrix3.multiply(
-          Matrix4.getMatrix3(frame, new Matrix3()),
+          localRot,
           Matrix3.fromQuaternion(Quaternion.fromAxisAngle(axis, angle)),
           new Matrix3(),
         ),
       )
-
-    const stationX = -facility.offsetFromPortal
-    const centerY = baseSourceY
     const beamSpan = Math.max(8.9, facility.signs.length * 1.85 + 2.4)
     const leftPoleY = centerY - beamSpan / 2 - 0.6
     const rightPoleY = centerY + beamSpan / 2 + 0.6

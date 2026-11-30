@@ -19,6 +19,7 @@ import type {
 export interface DeviceCapabilityFlags {
   vmsText?: boolean
   laneState?: boolean
+  signalState?: boolean
   shutterToggle?: boolean
   escapeDirection?: boolean
   powerToggle?: boolean
@@ -69,16 +70,16 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     shortLabel: '人行防火门',
     codePrefix: 'PSH',
     category: 'fire_safety',
-    description: '安装于人行横洞洞口侧壁的常闭/电动防火门，支持开合控制。',
-    modelAsset: 'pedestrian-shutter',
+    description: '安装于人行横洞洞口的钢制防火卷帘门，支持 0%～100% 连续开合度调节。',
+    modelAsset: null,
     defaultLateral: 5.2,
     defaultHeight: 0,
     defaultHeading: 0,
     baseScale: 1,
-    gizmoSize: [2.4, 0.78, 2.8],
-    gizmoOffset: [0, 0, 1.4],
+    gizmoSize: [2.6, 0.5, 3.1],
+    gizmoOffset: [0, 0, 1.65],
     capabilities: { shutterToggle: true },
-    defaultParams: { shutterOpen: true },
+    defaultParams: { shutterOpenRatio: 50 },
   },
   vehicle_shutter: {
     kind: 'vehicle_shutter',
@@ -86,16 +87,16 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     shortLabel: '防火卷帘门',
     codePrefix: 'VSH',
     category: 'fire_safety',
-    description: '安装于车行横洞洞口的电动防火卷帘门，支持升降控制。',
-    modelAsset: 'vehicle-shutter',
+    description: '安装于车行横洞洞口的工业电动钢制防火卷帘门，支持 0%～100% 连续开合度调节。',
+    modelAsset: null,
     defaultLateral: 5.2,
     defaultHeight: 0,
     defaultHeading: 0,
     baseScale: 1,
-    gizmoSize: [4.6, 0.78, 3.8],
-    gizmoOffset: [0, 0, 1.9],
+    gizmoSize: [5.2, 0.65, 5.4],
+    gizmoOffset: [0, 0, 2.85],
     capabilities: { shutterToggle: true },
-    defaultParams: { shutterOpen: true },
+    defaultParams: { shutterOpenRatio: 50 },
   },
   fire_cabinet: {
     kind: 'fire_cabinet',
@@ -257,13 +258,16 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     shortLabel: '交通信号灯',
     codePrefix: 'TS',
     category: 'traffic',
-    description: '洞口或车道控制红黄绿三色交通信号灯。',
+    description: '洞口或车道控制红黄绿三色交通信号灯，支持红灯、黄灯、绿灯、全开与全灭切换。',
     modelAsset: 'traffic-signal',
     defaultLateral: -4.6,
-    defaultHeight: 4.5,
+    defaultHeight: 0.2,
     defaultHeading: 0,
     baseScale: 1,
-    gizmoSize: [0.65, 2.35, 1.0],
+    gizmoSize: [0.8, 0.9, 5.4],
+    gizmoOffset: [0, 0, 2.7],
+    capabilities: { signalState: true },
+    defaultParams: { signalState: 'green' },
   },
   camera: {
     kind: 'camera',

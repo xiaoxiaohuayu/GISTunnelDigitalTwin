@@ -3,13 +3,12 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
 import { StudioCesiumEngine, type StudioCameraPreset } from '../engine/StudioCesiumEngine'
-import StudioIcon from './StudioIcon.vue'
+import type { StudioGizmoMode } from '../engine/studioTransformGizmo'
 
 const props = defineProps<{
   doc: TunnelSceneDocument
   selectedFacilityId: string | null
   selectedDeviceId: string | null
-  wallVisible: boolean
 }>()
 
 const emit = defineEmits<{
@@ -17,37 +16,50 @@ const emit = defineEmits<{
   moveFacility: [facilityId: string, patch: Partial<TunnelFacilityItem>]
   selectDevice: [deviceId: string]
   moveDevice: [deviceId: string, patch: Partial<TunnelDeviceItem>]
-  toggleWallVisible: []
 }>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
 const isLoading = ref(true)
 const isRebuilding = ref(false)
 const errorMessage = ref('')
-const activePreset = ref<StudioCameraPreset>('start_portal')
+const gizmoMode = ref<StudioGizmoMode>('all')
+
+const gizmoModeOptions: readonly { value: StudioGizmoMode; label: string; key: string }[] = [
+  { value: 'all', label: '平移+旋转', key: 'Q' },
+  { value: 'translate', label: '仅平移', key: 'W' },
+  { value: 'rotate', label: '仅旋转', key: 'E' },
+  { value: 'scale', label: '缩放', key: 'R' },
+]
 
 let engine: StudioCesiumEngine | null = null
 let syncTimer: number | null = null
 
-const CAMERA_PRESETS: Array<{ id: StudioCameraPreset; label: string }> = [
-  { id: 'overview', label: '全景' },
-  { id: 'start_portal', label: '起点洞口' },
-  { id: 'end_portal', label: '终点洞口' },
-  { id: 'interior', label: '洞内视角' },
-]
+function setGizmoMode(next: StudioGizmoMode): void {
+  gizmoMode.value = next
+  engine?.setGizmoMode(next)
+}
 
-async function mountEngine(): Promise<void> {
-  if (!containerRef.value) return
-  if (engine) {
-    engine.dispose()
-    engine = null
+function handleShortcutKey(event: KeyboardEvent): void {
+  if (!props.selectedDeviceId) return
+  const target = event.target as HTMLElement | null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+    return
   }
-  isLoading.value = true
-  errorMessage.value = ''
+  const key = event.key.toLowerCase()
+  if (key === 'q') setGizmoMode('all')
+  else if (key === 'w') setGizmoMode('translate')
+  else if (key === 'e') setGizmoMode('rotate')
+  else if (key === 'r') setGizmoMode('scale')
+}
+
+onMounted(async () => {
+  window.addEventListener('keydown', handleShortcutKey)
+  if (!containerRef.value) return
   engine = new StudioCesiumEngine()
   await engine.mount(containerRef.value, props.doc, {
     onReady: () => {
       isLoading.value = false
+      engine?.setGizmoMode(gizmoMode.value)
       engine?.setSelectedFacility(props.selectedFacilityId)
       engine?.setSelectedDevice(props.selectedDeviceId)
     },
@@ -72,10 +84,6 @@ async function mountEngine(): Promise<void> {
       emit('moveDevice', deviceId, patch)
     },
   })
-}
-
-onMounted(() => {
-  void mountEngine()
 })
 
 watch(
@@ -106,13 +114,13 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleShortcutKey)
   if (syncTimer !== null) window.clearTimeout(syncTimer)
   engine?.dispose()
   engine = null
 })
 
 function focusPreset(preset: StudioCameraPreset): void {
-  activePreset.value = preset
   engine?.focusPreset(preset, true)
 }
 
@@ -132,109 +140,57 @@ defineExpose({
 </script>
 
 <template>
-  <section
-    aria-label="3D 隧道实时编辑视口"
-    class="flex-1 min-w-0 min-h-0 flex flex-col bg-[#0a0d14] overflow-hidden"
-  >
-    <!-- 顶部 36px 画布副工具栏（对标乐吾乐次级工具条：视角切换 + 墙体透视 + 同步状态） -->
-    <nav
-      aria-label="3D 视角与显示工具栏"
-      class="h-[36px] px-2.5 bg-[var(--ide-subbar)] border-0 border-b border-solid border-[var(--ide-border)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto studio-scroll"
+  <section class="relative flex-1 min-w-0 min-h-0 rounded-[14px] overflow-hidden border border-solid border-[var(--twin-border)] bg-[#0b1322]">
+    <div ref="containerRef" class="w-full h-full" />
+
+    <!-- 选中机电设备或设施时的浮动变换模式工具条 -->
+    <div
+      v-if="(selectedDeviceId || selectedFacilityId) && !isLoading"
+      class="absolute top-3 left-3 z-20 flex items-center gap-1 p-1 rounded-[10px] bg-[#091326]/86 backdrop-blur-md border border-solid border-[#78b6fc]/30 shadow-twin"
     >
-      <div class="flex items-center gap-1 shrink-0" role="group" aria-label="预设视角">
-        <span class="hidden sm:inline-flex items-center gap-1 pr-1.5 text-[11px] text-[var(--ide-text-muted)]">
-          <StudioIcon name="camera" :size="12" />
-          <span>视角</span>
-        </span>
-        <button
-          v-for="preset in CAMERA_PRESETS"
-          :key="preset.id"
-          type="button"
-          class="studio-tool-btn !h-[24px] !px-2 !text-[11.5px] whitespace-nowrap"
-          :class="{ 'studio-tool-btn--active': activePreset === preset.id }"
-          :aria-pressed="activePreset === preset.id"
-          @click="focusPreset(preset.id)"
-        >
-          {{ preset.label }}
-        </button>
-
-        <span class="w-[1px] h-3.5 bg-[var(--ide-border)] mx-1 shrink-0" aria-hidden="true" />
-
-        <button
-          type="button"
-          class="studio-tool-btn !h-[24px] !px-2 !text-[11.5px] whitespace-nowrap"
-          :class="{ 'studio-tool-btn--active': !wallVisible }"
-          :aria-pressed="!wallVisible"
-          :aria-label="wallVisible ? '切换为透视墙体模式' : '恢复显示完整墙体'"
-          @click="emit('toggleWallVisible')"
-        >
-          <StudioIcon :name="wallVisible ? 'eye-off' : 'eye'" :size="12" />
-          <span>{{ wallVisible ? '透视墙体' : '显示墙体' }}</span>
-        </button>
-      </div>
-
-      <!-- 右侧：实时重建状态或操作提示 -->
-      <div class="flex items-center gap-2 shrink-0">
-        <span
-          v-if="isRebuilding && !isLoading"
-          role="status"
-          aria-live="polite"
-          class="inline-flex items-center gap-1.5 text-[11px] text-[#7eb0ff]"
-        >
-          <span class="studio-spinner !w-3 !h-3" aria-hidden="true" />
-          <span>同步 3D 结构…</span>
-        </span>
-        <span
-          v-else
-          class="hidden xl:inline text-[11px] text-[var(--ide-text-muted)] whitespace-nowrap"
-        >
-          左键平移 · 右键旋转 · 滚轮缩放 · 选中对象可拖动三轴移动
-        </span>
-      </div>
-    </nav>
-
-    <!-- 全出血 3D Cesium 画布区 -->
-    <div class="relative flex-1 min-h-0 w-full">
-      <div ref="containerRef" class="w-full h-full" />
-
-      <!-- 加载态 -->
-      <div
-        v-if="isLoading"
-        role="status"
-        aria-live="polite"
-        aria-busy="true"
-        class="absolute inset-0 flex items-center justify-center bg-[#0e1219]/88 backdrop-blur-sm z-20"
+      <button
+        v-for="opt in gizmoModeOptions"
+        :key="opt.value"
+        v-show="selectedDeviceId || opt.value !== 'scale'"
+        type="button"
+        class="px-2.5 py-1 text-[11.5px] rounded-[7px] border-0 cursor-pointer transition flex items-center gap-1"
+        :class="
+          gizmoMode === opt.value
+            ? 'bg-[#4ea8ff]/32 text-twin-ink font-600'
+            : 'bg-transparent text-twin-muted hover:bg-white/8 hover:text-twin-text'
+        "
+        @click="setGizmoMode(opt.value)"
       >
-        <div
-          class="px-5 py-3.5 rounded-[10px] bg-[#161c27] border border-solid border-[var(--ide-border)] flex items-center gap-3 text-[13px] text-[var(--ide-text)] shadow-xl"
-        >
-          <span class="studio-spinner" aria-hidden="true" />
-          <div class="space-y-0.5">
-            <div class="font-500">正在加载 3D 隧道场景</div>
-            <div class="text-[11px] text-[var(--ide-text-muted)]">初始化洞口地形、衬砌结构与机电模型…</div>
-          </div>
-        </div>
-      </div>
+        <span>{{ opt.label }}</span>
+        <span class="text-[10px] opacity-65">{{ opt.key }}</span>
+      </button>
+    </div>
 
-      <!-- 错误态与重试 -->
-      <div
-        v-if="errorMessage"
-        role="alert"
-        class="absolute top-3 left-3 right-3 px-3.5 py-2.5 rounded-[8px] bg-[#2d1419]/95 border border-solid border-[#f06e64]/55 text-[12px] text-[#ffc4be] z-20 flex items-center justify-between gap-3 flex-wrap shadow-lg"
-      >
-        <div class="flex items-center gap-2 min-w-0">
-          <StudioIcon name="alert" :size="15" class="text-[#f06e64]" />
-          <span class="break-words">3D 视口渲染异常：{{ errorMessage }}</span>
-        </div>
-        <button
-          type="button"
-          class="studio-tool-btn studio-tool-btn--danger shrink-0"
-          @click="mountEngine"
-        >
-          <StudioIcon name="reset" :size="12" />
-          <span>重新加载</span>
-        </button>
+    <div
+      v-if="isLoading"
+      class="absolute inset-0 flex items-center justify-center bg-[#0b1322]/85 backdrop-blur-sm z-10"
+    >
+      <div class="px-5 py-3 rounded-[10px] twin-card text-[13px] text-twin-ink">
+        正在加载原版高保真洞口与隧道 3D 场景…
       </div>
+    </div>
+
+    <div
+      v-if="isRebuilding && !isLoading"
+      class="absolute top-3 right-3 px-3 py-1.5 rounded-[8px] bg-[#0d1c38]/88 border border-solid border-[#6cbaff]/45 text-[12px] text-twin-ink z-20"
+    >
+      正在同步更新 3D 隧道结构…
+    </div>
+
+    <div
+      v-if="errorMessage"
+      class="absolute top-3 left-3 right-3 px-3.5 py-2.5 rounded-[10px] bg-[#3b151a]/90 border border-solid border-[#ff6b57]/45 text-[12px] text-[#ffb4a9] z-20"
+    >
+      视口渲染提示：{{ errorMessage }}
+    </div>
+
+    <div class="absolute bottom-3 left-3 px-3 py-1.5 rounded-[8px] bg-[#091326]/78 backdrop-blur-md border border-solid border-[#78b6fc]/25 text-[11px] text-twin-muted pointer-events-none">
+      左键平移 · 右键旋转 · 滚轮缩放 · 选中设备后可直接拖箭头移动、拖圆环三轴旋转（按住 Shift 15° 吸附）
     </div>
   </section>
 </template>

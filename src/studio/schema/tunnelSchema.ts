@@ -144,6 +144,8 @@ export interface BaseFacilityItem {
   lateralOffset?: number
   /** 相对默认基准的高度偏移（Z 轴，米，支持 3D 视口自由拖拽） */
   heightOffset?: number
+  /** 水平朝向角（度，仅支持独立旋转的设施使用） */
+  heading?: number
   /** 预留扩展字段（例如台账编码、遥测绑定、施工批次） */
   extensions?: Record<string, unknown>
 }

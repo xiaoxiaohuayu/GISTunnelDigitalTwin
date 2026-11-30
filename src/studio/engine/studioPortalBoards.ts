@@ -61,8 +61,17 @@ export function addStudioPortalBoards(
 
     const lateralOffset = facility.lateralOffset ?? 0
     const heightOffset = facility.heightOffset ?? 0
+    const headingRad = ((facility.heading ?? 0) * Math.PI) / 180
     const center = tunnelPoint(survey, tube, station, (direction === 1 ? -4.8 : 4.8) + lateralOffset, heightOffset)
-    const frame = surveyFrame(survey, center)
+    const baseFrame = surveyFrame(survey, center)
+    const frame =
+      headingRad !== 0
+        ? Matrix4.multiply(
+            baseFrame,
+            Matrix4.fromRotationTranslation(Matrix3.fromRotationZ(headingRad)),
+            new Matrix4(),
+          )
+        : baseFrame
     const world = (x: number, y: number, z: number) =>
       Matrix4.multiplyByPoint(frame, new Cartesian3(x, y, z), new Cartesian3())
 

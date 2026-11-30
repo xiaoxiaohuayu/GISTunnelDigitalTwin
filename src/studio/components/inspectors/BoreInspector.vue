@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { BoreDirection, TunnelBoreConfig } from '../../schema/tunnelSchema'
 import { formatChainage, getBoreRoadWidth } from '../../geometry/alignmentMath'
+import StudioIcon from '../StudioIcon.vue'
 
 const props = defineProps<{
   bore: TunnelBoreConfig
@@ -30,7 +31,10 @@ function asNum(value: unknown, cb: (num: number) => void): void {
   <div class="space-y-4">
     <section class="twin-card p-3 space-y-3">
       <div class="flex items-center justify-between">
-        <h3 class="twin-section-title">洞筒与上下行配置</h3>
+        <div class="studio-section-head studio-section-head--inline">
+          <StudioIcon name="bore" :size="13" />
+          <h3 class="twin-section-title">洞筒与上下行配置</h3>
+        </div>
         <el-switch
           size="small"
           :model-value="bore.visible"
@@ -90,7 +94,10 @@ function asNum(value: unknown, cb: (num: number) => void): void {
     </section>
 
     <section class="twin-card p-3 space-y-3">
-      <h3 class="twin-section-title">隧道车道与断面定位</h3>
+      <div class="studio-section-head">
+        <StudioIcon name="ruler" :size="13" />
+        <h3 class="twin-section-title">隧道车道与断面定位</h3>
+      </div>
 
       <div class="grid grid-cols-2 gap-2">
         <div class="space-y-1">

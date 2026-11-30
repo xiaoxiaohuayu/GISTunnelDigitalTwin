@@ -5,11 +5,15 @@ import type {
   DeviceRuntimeParams,
   EscapeSignDirection,
   LaneIndicatorState,
+  TrafficSignalState,
   TunnelDeviceItem,
 } from '../../devices/deviceSchema'
 import { DEVICE_CATALOG } from '../../devices/deviceCatalog'
 import { LIGHT_COLOR_PRESETS } from '../../devices/studioLightFixture'
+import { resolveShutterOpenRatio, SHUTTER_OPEN_PRESETS } from '../../devices/studioFireShutter'
 import { formatChainage, parseChainage } from '../../geometry/alignmentMath'
+import StudioIcon from '../StudioIcon.vue'
+import { deviceIconName } from '../studioIcons'
 
 const props = defineProps<{
   device: TunnelDeviceItem
@@ -31,6 +35,14 @@ const emit = defineEmits<{
     },
   ]
 }>()
+
+const trafficSignalOptions: readonly { value: TrafficSignalState; label: string; dot: string }[] = [
+  { value: 'red', label: '红灯', dot: '#ff3b30' },
+  { value: 'yellow', label: '黄灯', dot: '#ffb800' },
+  { value: 'green', label: '绿灯', dot: '#22c55e' },
+  { value: 'all_on', label: '全开', dot: '#e2e8f0' },
+  { value: 'all_off', label: '全灭', dot: '#475569' },
+]
 
 const spec = computed(() => DEVICE_CATALOG[props.device.kind])
 const caps = computed(() => spec.value?.capabilities ?? {})
@@ -129,6 +141,7 @@ function submitBatchAdd(): void {
       <div class="flex items-center justify-between gap-2">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 mb-1">
+            <StudioIcon :name="deviceIconName(device.kind)" :size="14" class="text-[#6ca4ff]" />
             <h3 class="twin-section-title m-0">{{ spec?.label }}</h3>
             <span
               class="studio-device-type-badge"
@@ -171,12 +184,14 @@ function submitBatchAdd(): void {
       <div class="flex items-center gap-2 pt-1">
         <el-button size="small" type="primary" plain class="flex-1" @click="emit('focus')">
           <span class="flex items-center justify-center gap-1">
-            📍 定位观察
+            <StudioIcon name="crosshair" :size="13" />
+            定位观察
           </span>
         </el-button>
         <el-button size="small" class="flex-1" @click="emit('duplicate')">
           <span class="flex items-center justify-center gap-1">
-            📋 复制设备
+            <StudioIcon name="copy" :size="13" />
+            复制设备
           </span>
         </el-button>
       </div>
@@ -185,7 +200,10 @@ function submitBatchAdd(): void {
     <!-- 2. 安装位置与姿态（支持按标准桩号直接定位） -->
     <section class="twin-card p-3 space-y-2.5">
       <div class="flex items-center justify-between">
-        <h3 class="twin-section-title">安装位置与桩号</h3>
+        <div class="studio-section-head studio-section-head--inline">
+          <StudioIcon name="map-pin" :size="13" />
+          <h3 class="twin-section-title">安装位置与桩号</h3>
+        </div>
         <span class="text-[10.5px] text-twin-sub tabular">{{ boreRangeHint }}</span>
       </div>
 
@@ -253,12 +271,13 @@ function submitBatchAdd(): void {
         </div>
       </div>
 
-      <div class="grid grid-cols-2 gap-2">
+      <div class="grid grid-cols-3 gap-2">
         <div class="space-y-1">
           <label class="text-[11px] text-twin-muted block">水平朝向 (°)</label>
           <el-input-number
             size="small"
             class="w-full"
+            :controls="false"
             :min="-180"
             :max="360"
             :step="15"
@@ -266,6 +285,35 @@ function submitBatchAdd(): void {
             @update:model-value="(v: unknown) => asNum(v, heading => emit('update', { heading }))"
           />
         </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">俯仰 Pitch (°)</label>
+          <el-input-number
+            size="small"
+            class="w-full"
+            :controls="false"
+            :min="-180"
+            :max="180"
+            :step="5"
+            :model-value="device.pitch ?? 0"
+            @update:model-value="(v: unknown) => asNum(v, pitch => emit('update', { pitch }))"
+          />
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">横滚 Roll (°)</label>
+          <el-input-number
+            size="small"
+            class="w-full"
+            :controls="false"
+            :min="-180"
+            :max="180"
+            :step="5"
+            :model-value="device.roll ?? 0"
+            @update:model-value="(v: unknown) => asNum(v, roll => emit('update', { roll }))"
+          />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 items-end">
         <div class="space-y-1">
           <label class="text-[11px] text-twin-muted block">模型缩放</label>
           <el-input-number
@@ -279,15 +327,26 @@ function submitBatchAdd(): void {
             @update:model-value="(v: unknown) => asNum(v, scale => emit('update', { scale }))"
           />
         </div>
+        <el-button
+          size="small"
+          plain
+          class="w-full"
+          @click="emit('update', { heading: spec?.defaultHeading ?? 0, pitch: 0, roll: 0 })"
+        >
+          复位三轴角度
+        </el-button>
       </div>
     </section>
 
     <!-- 3. 设备专属交互参数（按设备能力动态展示） -->
     <section
-      v-if="caps.vmsText || caps.laneState || caps.shutterToggle || caps.escapeDirection || caps.powerToggle"
+      v-if="caps.vmsText || caps.laneState || caps.signalState || caps.shutterToggle || caps.escapeDirection || caps.powerToggle"
       class="twin-card p-3 space-y-2.5"
     >
-      <h3 class="twin-section-title">设备专属参数</h3>
+      <div class="studio-section-head">
+        <StudioIcon name="settings" :size="13" />
+        <h3 class="twin-section-title">设备专属参数</h3>
+      </div>
 
       <!-- 情报板文字与颜色 -->
       <template v-if="caps.vmsText">
@@ -324,14 +383,63 @@ function submitBatchAdd(): void {
         </el-radio-group>
       </div>
 
-      <!-- 防火门 / 卷帘门开合 -->
-      <div v-if="caps.shutterToggle" class="flex items-center justify-between">
-        <span class="text-[12px] text-twin-muted">门帘状态（开：升起 / 关：降下）</span>
-        <el-switch
+      <!-- 交通信号灯状态：红灯 / 黄灯 / 绿灯 / 全开 / 全灭 -->
+      <div v-if="caps.signalState" class="space-y-1.5">
+        <label class="text-[11px] text-twin-muted block">信号灯显示状态</label>
+        <div class="grid grid-cols-5 gap-1">
+          <button
+            v-for="opt in trafficSignalOptions"
+            :key="opt.value"
+            type="button"
+            class="px-1.5 py-1.5 text-[11px] rounded-[6px] border border-solid cursor-pointer transition flex items-center justify-center gap-1"
+            :class="
+              (device.params?.signalState ?? 'green') === opt.value
+                ? 'bg-[#4ea8ff]/26 border-[#6cbaff]/65 text-twin-ink font-600'
+                : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
+            "
+            @click="updateParams({ signalState: opt.value })"
+          >
+            <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: opt.dot }" />
+            <span>{{ opt.label }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 防火门 / 卷帘门连续开合度控制（0% 全关 ~ 100% 全开） -->
+      <div v-if="caps.shutterToggle" class="space-y-2">
+        <div class="flex justify-between text-[11.5px] text-twin-muted">
+          <span>卷帘门开合度</span>
+          <span class="tabular text-twin-ink font-600">
+            {{ resolveShutterOpenRatio(device) }}%
+            <span class="text-[10.5px] text-twin-sub font-400">
+              ({{ resolveShutterOpenRatio(device) === 0 ? '全关' : resolveShutterOpenRatio(device) === 100 ? '全开' : '部分开启' }})
+            </span>
+          </span>
+        </div>
+        <el-slider
           size="small"
-          :model-value="device.params?.shutterOpen !== false"
-          @update:model-value="(v: unknown) => updateParams({ shutterOpen: Boolean(v) })"
+          :min="0"
+          :max="100"
+          :step="5"
+          :model-value="resolveShutterOpenRatio(device)"
+          @update:model-value="(v: unknown) => asNum(v, shutterOpenRatio => updateParams({ shutterOpenRatio, shutterOpen: shutterOpenRatio > 0 }))"
         />
+        <div class="grid grid-cols-4 gap-1">
+          <button
+            v-for="preset in SHUTTER_OPEN_PRESETS"
+            :key="preset.value"
+            type="button"
+            class="px-1.5 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition"
+            :class="
+              resolveShutterOpenRatio(device) === preset.value
+                ? 'bg-[#4ea8ff]/24 border-[#6cbaff]/60 text-twin-ink font-600'
+                : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
+            "
+            @click="updateParams({ shutterOpenRatio: preset.value, shutterOpen: preset.value > 0 })"
+          >
+            {{ preset.label }}
+          </button>
+        </div>
       </div>
 
       <!-- 疏散指示牌方向 -->
@@ -447,7 +555,7 @@ function submitBatchAdd(): void {
     <section class="twin-card p-3 space-y-2.5 border-2 border-solid border-[#4ea8ff]/30">
       <div class="flex items-center gap-2">
         <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-[#4ea8ff]/30 to-[#5f7be8]/25 flex items-center justify-center shrink-0">
-          <span class="text-[16px]">⚡</span>
+          <StudioIcon name="package" :size="16" class="text-[#7eb0ff]" />
         </div>
         <div class="flex-1 min-w-0">
           <h3 class="twin-section-title m-0">按桩号等间距批量布设</h3>

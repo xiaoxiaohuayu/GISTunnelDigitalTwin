@@ -7,6 +7,8 @@ import type {
   TunnelFacilityItem,
 } from '../../schema/tunnelSchema'
 import { FACILITY_REGISTRY } from '../../registry/facilityRegistry'
+import StudioIcon from '../StudioIcon.vue'
+import { facilityIconName } from '../studioIcons'
 
 const props = defineProps<{
   facility: TunnelFacilityItem
@@ -114,9 +116,12 @@ function removeTrafficBadge(index: number): void {
     <!-- 公共属性 -->
     <section class="twin-card p-3 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
-        <div>
-          <h3 class="twin-section-title">{{ descriptor?.label }}</h3>
-          <p class="m-0 mt-0.5 text-[11px] text-twin-sub">{{ descriptor?.description }}</p>
+        <div class="min-w-0">
+          <div class="studio-section-head studio-section-head--tight">
+            <StudioIcon :name="facilityIconName(facility.type)" :size="14" />
+            <h3 class="twin-section-title">{{ descriptor?.label }}</h3>
+          </div>
+          <p class="m-0 text-[11px] text-twin-sub">{{ descriptor?.description }}</p>
         </div>
         <el-switch
           size="small"
@@ -168,7 +173,10 @@ function removeTrafficBadge(index: number): void {
 
     <!-- 1. 防雨棚 -->
     <section v-if="facility.type === 'rain_canopy'" class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">防雨棚参数</h3>
+      <div class="studio-section-head">
+          <StudioIcon name="canopy" :size="13" />
+          <h3 class="twin-section-title">防雨棚参数</h3>
+        </div>
       <div class="grid grid-cols-2 gap-2">
         <div class="space-y-1">
           <label class="text-[12px] text-twin-muted block">所属洞筒</label>
@@ -271,7 +279,10 @@ function removeTrafficBadge(index: number): void {
 
     <!-- 2. 人行横洞 -->
     <section v-else-if="facility.type === 'pedestrian_passage'" class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">人行横洞参数</h3>
+      <div class="studio-section-head">
+          <StudioIcon name="pedestrian-passage" :size="13" />
+          <h3 class="twin-section-title">人行横洞参数</h3>
+        </div>
       <div class="grid grid-cols-2 gap-2">
         <div class="space-y-1">
           <label class="text-[11px] text-twin-muted block">沿隧道位置 (m)</label>
@@ -332,7 +343,10 @@ function removeTrafficBadge(index: number): void {
 
     <!-- 3. 车行横洞 -->
     <section v-else-if="facility.type === 'vehicle_passage'" class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">车行横洞参数</h3>
+      <div class="studio-section-head">
+          <StudioIcon name="vehicle-passage" :size="13" />
+          <h3 class="twin-section-title">车行横洞参数</h3>
+        </div>
       <div class="grid grid-cols-2 gap-2">
         <div class="space-y-1">
           <label class="text-[11px] text-twin-muted block">沿隧道位置 (m)</label>
@@ -406,7 +420,10 @@ function removeTrafficBadge(index: number): void {
 
     <!-- 4. 联络通道 -->
     <section v-else-if="facility.type === 'connecting_passage'" class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">联络通道参数</h3>
+      <div class="studio-section-head">
+          <StudioIcon name="connecting-passage" :size="13" />
+          <h3 class="twin-section-title">联络通道参数</h3>
+        </div>
       <div class="space-y-1">
         <label class="text-[12px] text-twin-muted block">布设位置类型</label>
         <el-radio-group
@@ -485,7 +502,10 @@ function removeTrafficBadge(index: number): void {
 
     <!-- 5. 停车带 -->
     <section v-else-if="facility.type === 'parking_bay'" class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">紧急停车带参数</h3>
+      <div class="studio-section-head">
+          <StudioIcon name="parking-bay" :size="13" />
+          <h3 class="twin-section-title">紧急停车带参数</h3>
+        </div>
       <div class="grid grid-cols-2 gap-2">
         <div class="space-y-1">
           <label class="text-[12px] text-twin-muted block">所属洞筒</label>
@@ -577,7 +597,10 @@ function removeTrafficBadge(index: number): void {
 
     <!-- 6. 入口标牌 -->
     <section v-else-if="facility.type === 'portal_sign'" class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">入口标牌参数</h3>
+      <div class="studio-section-head">
+          <StudioIcon name="portal-sign" :size="13" />
+          <h3 class="twin-section-title">入口标牌参数</h3>
+        </div>
       <div class="grid grid-cols-2 gap-2">
         <div class="space-y-1">
           <label class="text-[12px] text-twin-muted block">所属洞筒</label>
@@ -676,7 +699,10 @@ function removeTrafficBadge(index: number): void {
 
     <!-- 7. 洞口交通标志 -->
     <section v-else-if="facility.type === 'portal_traffic_sign'" class="twin-card p-3 space-y-2.5">
-      <h3 class="twin-section-title">洞口交通标志参数</h3>
+      <div class="studio-section-head">
+          <StudioIcon name="portal-traffic-sign" :size="13" />
+          <h3 class="twin-section-title">洞口交通标志参数</h3>
+        </div>
       <div class="grid grid-cols-2 gap-2">
         <div class="space-y-1">
           <label class="text-[12px] text-twin-muted block">所属洞筒</label>

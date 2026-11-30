@@ -35,8 +35,8 @@ import { loadRuntimeConfig, type ImageryConfig, type TerrainConfig } from '../..
 import type { TunnelSurvey } from '../../types/tunnel'
 import { surveyFrame } from '../../engines/projectSurvey'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
-import { positionGizmo } from '../../engines/positionGizmo'
 import { addTunnelOrbitController, type TunnelOrbitController } from '../../engines/tunnelOrbitController'
+import { createStudioTransformGizmo, type StudioGizmoMode } from './studioTransformGizmo'
 import type { TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
 import {
@@ -128,7 +128,8 @@ export class StudioCesiumEngine {
   private portalBoards: StudioPortalBoardsHandle | null = null
   private trafficSigns: StudioPortalTrafficSignsHandle | null = null
   private deviceRenderer: StudioDeviceRenderer | null = null
-  private activeGizmo: { targetId: string; gizmo: ReturnType<typeof positionGizmo> } | null = null
+  private activeGizmo: { targetId: string; gizmo: ReturnType<typeof createStudioTransformGizmo> } | null = null
+  private gizmoMode: StudioGizmoMode = 'all'
   private currentSurvey: TunnelSurvey | null = null
   private currentDoc: TunnelSceneDocument | null = null
   private selectedFacilityId: string | null = null
@@ -342,6 +343,12 @@ export class StudioCesiumEngine {
     this.refreshActiveGizmo()
   }
 
+  /** 切换 3D 变换控制器显示模式（一体化平移+旋转 / 仅平移 / 仅旋转 / 缩放） */
+  setGizmoMode(mode: StudioGizmoMode): void {
+    this.gizmoMode = mode
+    this.activeGizmo?.gizmo.setMode(mode)
+  }
+
   private detachGizmo(): void {
     if (this.activeGizmo) {
       this.activeGizmo.gizmo.dispose()
@@ -471,46 +478,51 @@ export class StudioCesiumEngine {
     const doc = this.currentDoc
     if (!viewer || viewer.isDestroyed() || !survey || !doc) return
 
-    // 1. 优先处理已选中的机电设备 Gizmo
+    // 1. 优先处理已选中的机电设备 Gizmo（轴线上同时提供三轴平移箭头与三轴旋转环）
     if (this.selectedDeviceId) {
       const device = (doc.devices ?? []).find(d => d.id === this.selectedDeviceId && d.visible)
       if (!device) return
       const anchorPoint = computeDeviceAnchorPoint(survey, device)
       const gizmoSize = computeDeviceGizmoSize(device)
-      let latestOffset = new Cartesian3()
 
-      const gizmo = positionGizmo(
-        viewer,
-        surveyFrame(survey, anchorPoint),
-        false,
-        offset => {
-          latestOffset = Cartesian3.clone(offset, latestOffset)
+      const gizmo = createStudioTransformGizmo(viewer, surveyFrame(survey, anchorPoint), gizmoSize, {
+        mode: this.gizmoMode,
+        allowRotate: true,
+        allowScale: true,
+        initialScale: device.scale || 1,
+        onCommit: state => {
+          const round2 = (v: number) => Math.round(v * 100) / 100
+          const round1 = (v: number) => Math.round(v * 10) / 10
+          const patch: Partial<TunnelDeviceItem> = {}
+          if (
+            Math.abs(state.offset.x) >= 0.02 ||
+            Math.abs(state.offset.y) >= 0.02 ||
+            Math.abs(state.offset.z) >= 0.02
+          ) {
+            patch.station = round2(device.station + state.offset.x)
+            patch.lateralOffset = round2(device.lateralOffset - state.offset.y)
+            patch.heightOffset = round2(device.heightOffset + state.offset.z)
+          }
+          if (Math.abs(state.yawDelta) >= 0.5) {
+            let nextYaw = round1((device.heading ?? 0) + state.yawDelta)
+            if (nextYaw > 360) nextYaw -= 360
+            if (nextYaw < -180) nextYaw += 360
+            patch.heading = nextYaw
+          }
+          if (Math.abs(state.pitchDelta) >= 0.5) {
+            patch.pitch = round1((device.pitch ?? 0) + state.pitchDelta)
+          }
+          if (Math.abs(state.rollDelta) >= 0.5) {
+            patch.roll = round1((device.roll ?? 0) + state.rollDelta)
+          }
+          if (Math.abs(state.scale - (device.scale || 1)) >= 0.02) {
+            patch.scale = round1(state.scale)
+          }
+          if (Object.keys(patch).length > 0) {
+            this.callbacks.onMoveDevice?.(device.id, patch)
+          }
         },
-        () => {
-          latestOffset = new Cartesian3()
-          gizmo.setOffset(new Cartesian3())
-        },
-        gizmoSize,
-        [0, 0, 0],
-        {
-          mode: 'translate',
-          onCommit: () => {
-            if (
-              Math.abs(latestOffset.x) < 0.03 &&
-              Math.abs(latestOffset.y) < 0.03 &&
-              Math.abs(latestOffset.z) < 0.03
-            ) {
-              return
-            }
-            const round2 = (v: number) => Math.round(v * 100) / 100
-            this.callbacks.onMoveDevice?.(device.id, {
-              station: round2(device.station + latestOffset.x),
-              lateralOffset: round2(device.lateralOffset - latestOffset.y),
-              heightOffset: round2(device.heightOffset + latestOffset.z),
-            })
-          },
-        },
-      )
+      })
       this.activeGizmo = { targetId: device.id, gizmo }
       return
     }
@@ -530,48 +542,43 @@ export class StudioCesiumEngine {
     const baseY = facility.lateralOffset ?? 0
     const baseZ = facility.heightOffset ?? 0
 
-    let latestOffset = new Cartesian3()
-    const gizmo = positionGizmo(
-      viewer,
-      surveyFrame(survey, anchor.point),
-      false,
-      offset => {
-        latestOffset = Cartesian3.clone(offset, latestOffset)
-      },
-      () => {
-        latestOffset = new Cartesian3()
-        gizmo.setOffset(new Cartesian3())
-      },
-      anchor.boxSize,
-      [0, 0, 0],
-      {
-        mode: 'translate',
-        onCommit: () => {
-          if (
-            Math.abs(latestOffset.x) < 0.05 &&
-            Math.abs(latestOffset.y) < 0.05 &&
-            Math.abs(latestOffset.z) < 0.05
-          ) {
-            return
-          }
-          const round1 = (v: number) => Math.round(v * 10) / 10
-          const nextX = round1(baseX + latestOffset.x * anchor.outwardSign)
-          const nextY = round1(baseY - latestOffset.y)
-          const nextZ = round1(baseZ + latestOffset.z)
+    const isRotatableFacility =
+      facility.type === 'portal_sign' || facility.type === 'portal_traffic_sign'
 
-          const patch: Partial<TunnelFacilityItem> = {
-            lateralOffset: nextY,
-            heightOffset: nextZ,
-          }
+    const gizmo = createStudioTransformGizmo(viewer, surveyFrame(survey, anchor.point), anchor.boxSize, {
+      mode: isRotatableFacility ? this.gizmoMode : 'translate',
+      allowRotate: isRotatableFacility,
+      allowScale: false,
+      onCommit: state => {
+        const round1 = (v: number) => Math.round(v * 10) / 10
+        const patch: Partial<TunnelFacilityItem> = {}
+        if (
+          Math.abs(state.offset.x) >= 0.05 ||
+          Math.abs(state.offset.y) >= 0.05 ||
+          Math.abs(state.offset.z) >= 0.05
+        ) {
+          const nextX = round1(baseX + state.offset.x * anchor.outwardSign)
+          const nextY = round1(baseY - state.offset.y)
+          const nextZ = round1(baseZ + state.offset.z)
+          patch.lateralOffset = nextY
+          patch.heightOffset = nextZ
           if (anchor.mode === 'offsetFromPortal') {
             ;(patch as Partial<{ offsetFromPortal: number }>).offsetFromPortal = Math.max(-60, Math.min(200, nextX))
           } else {
             ;(patch as Partial<{ station: number }>).station = Math.max(10, Math.min(survey.length - 10, nextX))
           }
+        }
+        if (isRotatableFacility && Math.abs(state.yawDelta) >= 0.5) {
+          let nextHeading = round1((facility.heading ?? 0) + state.yawDelta)
+          if (nextHeading > 360) nextHeading -= 360
+          if (nextHeading < -180) nextHeading += 360
+          patch.heading = nextHeading
+        }
+        if (Object.keys(patch).length > 0) {
           this.callbacks.onMoveFacility?.(facility.id, patch)
-        },
+        }
       },
-    )
+    })
 
     this.activeGizmo = { targetId: facility.id, gizmo }
   }
