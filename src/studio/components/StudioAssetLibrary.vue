@@ -14,11 +14,13 @@ type RailTab = 'facilities' | 'devices' | 'structure'
 const props = defineProps<{
   doc: TunnelSceneDocument
   drawerOpen: boolean
+  targetBoreId: 'auto' | string
 }>()
 
 const emit = defineEmits<{
   toggleDrawer: [open: boolean]
   select: [target: SelectionTarget]
+  'update:targetBoreId': [boreId: 'auto' | string]
   addBore: []
   swapDirections: []
   addFacility: [type: FacilityType]
@@ -238,6 +240,45 @@ const deviceGroups = computed(() => {
 
         <!-- 2. 机电设备库（按专业分组的图标卡片网格） -->
         <template v-else-if="activeRail === 'devices'">
+          <!-- 当前布设洞筒切换器：支持「跟随视角」或手动锁定到指定洞筒 -->
+          <div class="p-2 rounded-[7px] bg-[#10151f] border border-solid border-[#252f42] space-y-1.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-600 text-[var(--ide-text-secondary)]">当前布设洞筒</span>
+              <span class="text-[10px] text-[var(--ide-text-muted)]">
+                {{ targetBoreId === 'auto' ? '跟随 3D 视角' : '已锁定目标洞' }}
+              </span>
+            </div>
+            <div class="flex flex-wrap gap-1">
+              <button
+                type="button"
+                class="px-2 py-1 rounded-[5px] text-[11px] border border-solid cursor-pointer transition"
+                :class="
+                  targetBoreId === 'auto'
+                    ? 'bg-[#2b74ff]/24 border-[#4ea8ff]/65 text-white font-600'
+                    : 'bg-white/4 border-white/10 text-[var(--ide-text-muted)] hover:bg-white/10'
+                "
+                @click="emit('update:targetBoreId', 'auto')"
+              >
+                跟随视角
+              </button>
+              <button
+                v-for="bore in doc.tunnel.bores"
+                :key="bore.id"
+                type="button"
+                class="px-2 py-1 rounded-[5px] text-[11px] border border-solid cursor-pointer transition truncate max-w-[105px]"
+                :class="
+                  targetBoreId === bore.id
+                    ? 'bg-[#2b74ff]/24 border-[#4ea8ff]/65 text-white font-600'
+                    : 'bg-white/4 border-white/10 text-[var(--ide-text-muted)] hover:bg-white/10'
+                "
+                :title="`点击锁定：后续新增设备均落入「${bore.name}」`"
+                @click="emit('update:targetBoreId', bore.id)"
+              >
+                {{ bore.name }}
+              </button>
+            </div>
+          </div>
+
           <div
             v-if="deviceGroups.length === 0"
             class="px-3 py-6 text-center space-y-2 rounded-[8px] border border-dashed border-[var(--ide-border)]"

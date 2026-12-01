@@ -32,6 +32,7 @@ import { sceneResources } from '../../engines/sceneResources'
 import { tunnelPoint } from '../../engines/tunnelDetails'
 import type { TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
+import { resolveApproachLengths } from '../geometry/alignmentMath'
 import { addStudioCanopies } from './studioCanopy'
 import { addStudioPortalSite } from './studioPortalSite'
 import { addStudioTunnelInterior } from './studioTunnelInterior'
@@ -39,11 +40,15 @@ import { addStudioTunnelDetails } from './studioTunnelDetails'
 
 const CONTACT_OCCLUSION_STAGE_NAME = 'tunnel-contact-occlusion'
 
+export type StudioEnvironmentMode = 'grid' | 'terrain' | 'translucent'
+
 export interface StudioTunnelModelHandle {
   clippingSupported: boolean
   setWallsVisible: (visible: boolean) => void
   setWallOpacity: (opacity: number) => void
   setStudioLights: (devices: readonly TunnelDeviceItem[]) => void
+  setEnvironmentMode: (mode: StudioEnvironmentMode) => void
+  setDaylight: (isDay: boolean) => void
   setUnderground: (enabled: boolean) => void
   applyPortalNames: (project: TunnelProject, textColor?: string) => void
   rebuildCanopies: (survey: TunnelSurvey, doc: TunnelSceneDocument) => void
@@ -67,9 +72,10 @@ function clearStaleContactOcclusionStage(viewer: Viewer): void {
  * - 次网格 5 m、主网格 25 m，边缘径向柔和淡出；
  * - 隐藏山体时替代远处卫星底图，彻底消除视差飘动感。
  */
-function createTunnelFloorReferenceGrid(viewer: Viewer, survey: TunnelSurvey): Primitive {
-  const minS = -260
-  const maxS = survey.length + 260
+function createTunnelFloorReferenceGrid(viewer: Viewer, survey: TunnelSurvey, doc: TunnelSceneDocument): Primitive {
+  const { start: startApproach, end: endApproach } = resolveApproachLengths(doc.tunnel)
+  const minS = -(startApproach + 60)
+  const maxS = survey.length + endApproach + 60
   const maxOffset = survey.project
     ? survey.project.bores.reduce((acc, b) => Math.max(acc, Math.abs(b.offset)), 12)
     : 12
@@ -207,6 +213,7 @@ export async function buildStudioTunnelModel(
   viewer: Viewer,
   survey: TunnelSurvey,
   doc: TunnelSceneDocument,
+  initialEnvironment: StudioEnvironmentMode = 'grid',
 ): Promise<StudioTunnelModelHandle> {
   clearStaleContactOcclusionStage(viewer)
 
@@ -218,9 +225,10 @@ export async function buildStudioTunnelModel(
 
   let wallsVisible = doc.wall.visible
   let wallOpacity = doc.wall.opacity
+  let currentEnvMode: StudioEnvironmentMode = initialEnvironment
   let boreHandles = boreIndices(survey).map(i => createSingleBoreModel(viewer, makeBoreSurvey(survey, i), doc))
   let canopies = addStudioCanopies(viewer, survey, doc)
-  const referenceGrid = createTunnelFloorReferenceGrid(viewer, survey)
+  let referenceGrid = createTunnelFloorReferenceGrid(viewer, survey, doc)
 
   const siteScope = sceneResources(viewer)
   let sites: Awaited<ReturnType<typeof addStudioPortalSite>>[]
@@ -238,20 +246,31 @@ export async function buildStudioTunnelModel(
 
   const clippingSupported = ClippingPolygonCollection.isSupported(viewer.scene)
 
-  function applyEnvironmentVisibility(visible: boolean): void {
-    sites.forEach(site => site.setUnderground(!visible))
-    referenceGrid.show = !visible
-    viewer.scene.globe.show = visible
-    if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = visible
-    if (viewer.scene.skyBox) viewer.scene.skyBox.show = visible
+  function applyEnvironmentMode(mode: StudioEnvironmentMode): void {
+    currentEnvMode = mode
+    const showGlobe = mode !== 'grid'
+    const showMountain = mode === 'terrain' && clippingSupported
+    sites.forEach(site => site.setUnderground(!showMountain))
+    referenceGrid.show = !showGlobe
+    viewer.scene.globe.show = showGlobe
+    if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = showGlobe
+    if (viewer.scene.skyBox) viewer.scene.skyBox.show = showGlobe
     viewer.scene.backgroundColor = Color.fromCssColorString('#0b1220')
 
-    if (visible && clippingSupported) {
+    if (mode === 'terrain' && clippingSupported) {
       viewer.scene.globe.depthTestAgainstTerrain = true
       viewer.scene.globe.translucency.enabled = false
       viewer.scene.globe.clippingPolygons = new ClippingPolygonCollection({
         polygons: sites.map(site => site.excavation),
       })
+    } else if (mode === 'translucent' || (mode === 'terrain' && !clippingSupported)) {
+      viewer.scene.globe.depthTestAgainstTerrain = false
+      viewer.scene.globe.translucency.enabled = true
+      viewer.scene.globe.translucency.frontFaceAlpha = 0.25
+      viewer.scene.globe.translucency.backFaceAlpha = 0.25
+      if (clippingSupported) {
+        viewer.scene.globe.clippingPolygons = new ClippingPolygonCollection()
+      }
     } else {
       viewer.scene.globe.depthTestAgainstTerrain = false
       viewer.scene.globe.translucency.enabled = false
@@ -262,8 +281,7 @@ export async function buildStudioTunnelModel(
     viewer.scene.requestRender()
   }
 
-  // 默认隐藏山体/卫星底图并启用与隧道底板共面的参考网格
-  applyEnvironmentVisibility(false)
+  applyEnvironmentMode(initialEnvironment)
 
   return {
     clippingSupported,
@@ -281,8 +299,27 @@ export async function buildStudioTunnelModel(
       boreHandles.forEach(handle => handle.setStudioLights(devices))
       viewer.scene.requestRender()
     },
+    setEnvironmentMode(mode: StudioEnvironmentMode) {
+      applyEnvironmentMode(mode)
+    },
+    setDaylight(isDay: boolean) {
+      sites.forEach(site =>
+        site.setLighting({
+          environment: isDay ? 'day' : 'night',
+          street: !isDay,
+          basic: true,
+          enhanced: true,
+          fans: false,
+          fire: false,
+          incident: 'none',
+          incidentTube: 0,
+          devices: {},
+        } as unknown as Parameters<typeof site.setLighting>[0]),
+      )
+      viewer.scene.requestRender()
+    },
     setUnderground(enabled: boolean) {
-      applyEnvironmentVisibility(!enabled)
+      applyEnvironmentMode(enabled ? 'grid' : 'terrain')
     },
     applyPortalNames(project: TunnelProject, textColor?: string) {
       sites.forEach((site, index) => {
@@ -306,6 +343,13 @@ export async function buildStudioTunnelModel(
         handle.setWallOpacity(wallOpacity)
         handle.setStudioLights(nextDoc.devices ?? [])
       })
+      if (!viewer.isDestroyed()) {
+        if (viewer.scene.primitives.contains(referenceGrid)) {
+          viewer.scene.primitives.remove(referenceGrid)
+        }
+        referenceGrid = createTunnelFloorReferenceGrid(viewer, nextSurvey, nextDoc)
+        referenceGrid.show = currentEnvMode === 'grid'
+      }
       viewer.scene.requestRender()
     },
     dispose() {

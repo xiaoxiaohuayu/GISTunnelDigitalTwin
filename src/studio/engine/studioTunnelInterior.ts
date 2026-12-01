@@ -37,6 +37,7 @@ import {
 import { illuminationAt, initialSystems, type SceneDevice, type SystemsState } from '../../engines/tunnelSystemsState'
 import type { TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
+import { resolveApproachLengths } from '../geometry/alignmentMath'
 import { resolveLightOpticalParams } from '../devices/studioLightFixture'
 import {
   studioBoreInnerSide,
@@ -355,11 +356,12 @@ export function addStudioTunnelInterior(viewer: Viewer, survey: TunnelSurvey, do
     materials.push(lining)
     walls.push(lining.primitive)
 
-    // 沥青路面（同样支持多停车带平滑加宽）
+    // 沥青路面（支持起终点独立引道长度与多停车带平滑加宽）
+    const { start: startApproach, end: endApproach } = resolveApproachLengths(doc.tunnel)
     const roadPositions: number[] = []
     const roadUv: number[] = []
     const roadIndices: number[] = []
-    const roadStations = [-240, ...stations, survey.length + 240]
+    const roadStations = [-startApproach, ...stations, survey.length + endApproach]
     roadStations.forEach((station, row) => {
       for (const side of [-1, 1] as const) {
         const width = studioLayByWidthAt(station, doc, survey, tube, side)

@@ -9,6 +9,7 @@ import type {
   TunnelDeviceItem,
 } from '../../devices/deviceSchema'
 import { DEVICE_CATALOG } from '../../devices/deviceCatalog'
+import { computeLaneCenters, findFreeLaneSlot } from '../../devices/devicePlacement'
 import { LIGHT_COLOR_PRESETS } from '../../devices/studioLightFixture'
 import { resolveShutterOpenRatio, SHUTTER_OPEN_PRESETS } from '../../devices/studioFireShutter'
 import { formatChainage, parseChainage } from '../../geometry/alignmentMath'
@@ -19,6 +20,7 @@ const props = defineProps<{
   device: TunnelDeviceItem
   bores: TunnelBoreConfig[]
   tunnelLength: number
+  allDevices: TunnelDeviceItem[]
 }>()
 
 const emit = defineEmits<{
@@ -26,6 +28,7 @@ const emit = defineEmits<{
   focus: []
   duplicate: []
   remove: []
+  fillLaneRow: []
   batchAdd: [
     options: {
       boreId: string
@@ -53,6 +56,14 @@ const isLightDevice = computed(
 const activeBore = computed(
   () => props.bores.find(b => b.id === props.device.boreId) ?? props.bores[0],
 )
+const laneCount = computed(() => activeBore.value?.laneCount ?? 2)
+/** 判断当前桩号是否仍有未被同类设备占用的空闲车道（用于控制「一键补齐整排」按钮状态） */
+const hasFreeLaneAtStation = computed(() => {
+  if (!caps.value.laneAligned || !activeBore.value) return false
+  return findFreeLaneSlot(activeBore.value, props.allDevices, props.device.station, props.device.kind) !== null
+})
+/** 当前所属洞筒各车道中心横向坐标数组（用于渲染 1/2/3 车道快捷对齐按钮） */
+const laneCenters = computed(() => (activeBore.value ? computeLaneCenters(activeBore.value) : []))
 const boreStartChainage = computed(() => activeBore.value?.startChainage ?? 10000)
 const boreRangeHint = computed(
   () =>
@@ -340,7 +351,7 @@ function submitBatchAdd(): void {
 
     <!-- 3. 设备专属交互参数（按设备能力动态展示） -->
     <section
-      v-if="caps.vmsText || caps.laneState || caps.signalState || caps.shutterToggle || caps.escapeDirection || caps.powerToggle"
+      v-if="caps.vmsText || caps.laneState || caps.laneAligned || caps.signalState || caps.shutterToggle || caps.escapeDirection || caps.powerToggle"
       class="twin-card p-3 space-y-2.5"
     >
       <div class="studio-section-head">
@@ -381,6 +392,41 @@ function submitBatchAdd(): void {
           <el-radio-button value="closed">红叉禁行</el-radio-button>
           <el-radio-button value="left">左转引导</el-radio-button>
         </el-radio-group>
+      </div>
+
+      <!-- 分车道对齐与一键补齐整排（车道指示器 & 射流风机通用） -->
+      <div v-if="caps.laneAligned" class="space-y-2">
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">快速对齐车道中心（{{ laneCount }} 车道）</label>
+          <div class="grid grid-cols-3 gap-1">
+            <!-- 横向偏移在车道中心 ±0.35m 内即高亮当前所在车道 -->
+            <button
+              v-for="(center, idx) in laneCenters"
+              :key="idx"
+              type="button"
+              class="px-1.5 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition"
+              :class="
+                Math.abs(device.lateralOffset - center) < 0.35
+                  ? 'bg-[#4ea8ff]/26 border-[#6cbaff]/65 text-twin-ink font-600'
+                  : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
+              "
+              @click="emit('update', { lateralOffset: center })"
+            >
+              {{ idx + 1 }} 车道
+            </button>
+          </div>
+        </div>
+        <!-- 仅当当前桩号还有空缺车道时可点击，触发后一次性补齐整排并支持一步撤销 -->
+        <el-button
+          size="small"
+          type="primary"
+          plain
+          class="w-full"
+          :disabled="!hasFreeLaneAtStation"
+          @click="emit('fillLaneRow')"
+        >
+          {{ hasFreeLaneAtStation ? `按当前 ${laneCount} 车道一键补齐整排` : `当前桩号 ${laneCount} 车道已全部配齐` }}
+        </el-button>
       </div>
 
       <!-- 交通信号灯状态：红灯 / 黄灯 / 绿灯 / 全开 / 全灭 -->

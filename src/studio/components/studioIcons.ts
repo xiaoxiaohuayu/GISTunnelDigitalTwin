@@ -37,7 +37,12 @@ import IconInfo from '~icons/lucide/info'
 import IconLayers from '~icons/lucide/layers'
 import IconLightbulb from '~icons/lucide/lightbulb'
 import IconMapPin from '~icons/lucide/map-pin'
+import IconMaximize from '~icons/lucide/maximize-2'
+import IconMinimize from '~icons/lucide/minimize-2'
+import IconMoon from '~icons/lucide/moon'
+import IconMountain from '~icons/lucide/mountain'
 import IconPackage from '~icons/lucide/package'
+import IconSun from '~icons/lucide/sun'
 import IconPanelLeft from '~icons/lucide/panel-left'
 import IconPanelRight from '~icons/lucide/panel-right'
 import IconPlus from '~icons/lucide/plus'
@@ -124,6 +129,11 @@ export const STUDIO_ICONS = {
   sparkles: IconSparkles,
   info: IconInfo,
   globe: IconGlobe,
+  mountain: IconMountain,
+  sun: IconSun,
+  moon: IconMoon,
+  maximize: IconMaximize,
+  minimize: IconMinimize,
   ruler: IconRuler,
   package: IconPackage,
   settings: IconSettings,

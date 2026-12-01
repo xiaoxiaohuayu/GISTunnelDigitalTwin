@@ -5,7 +5,7 @@ import ViewportLoading from './components/ViewportLoading.vue'
 import ViewportError from './components/ViewportError.vue'
 import { useAppRouter } from './router'
 
-const { isStudioRoute } = useAppRouter()
+const { isStudioRoute, isStudioPreviewRoute } = useAppRouter()
 
 const CesiumViewport = defineAsyncComponent({
   loader: () => import('./components/CesiumViewport.vue'),
@@ -22,11 +22,20 @@ const TunnelStudioView = defineAsyncComponent({
   delay: 200,
   timeout: 30000,
 })
+
+const TunnelStudioPreviewView = defineAsyncComponent({
+  loader: () => import('./studio/views/TunnelStudioPreviewView.vue'),
+  loadingComponent: ViewportLoading,
+  errorComponent: ViewportError,
+  delay: 200,
+  timeout: 30000,
+})
 </script>
 
 <template>
   <el-config-provider :locale="zhCn">
-    <TunnelStudioView v-if="isStudioRoute" />
+    <TunnelStudioPreviewView v-if="isStudioPreviewRoute" />
+    <TunnelStudioView v-else-if="isStudioRoute" />
     <div v-else class="workspace">
       <main class="workspace-main">
         <CesiumViewport />

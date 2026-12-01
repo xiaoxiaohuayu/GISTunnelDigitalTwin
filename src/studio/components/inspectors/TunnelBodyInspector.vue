@@ -244,6 +244,33 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       <div class="text-[11px] text-twin-sub tabular">
         空间斜距：{{ alignment.slopeLength }} m · 高差：{{ alignment.elevationDelta }} m
       </div>
+
+      <div class="pt-2 border-t border-solid border-white/10 grid grid-cols-2 gap-2">
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">起点引道长度 (m)</label>
+          <el-input-number
+            size="small"
+            class="w-full"
+            :min="60"
+            :max="1000"
+            :step="20"
+            :model-value="tunnel.startApproachLength ?? 240"
+            @update:model-value="(value: unknown) => asNum(value, startApproachLength => emit('updateBody', { startApproachLength }))"
+          />
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">终点引道长度 (m)</label>
+          <el-input-number
+            size="small"
+            class="w-full"
+            :min="60"
+            :max="1000"
+            :step="20"
+            :model-value="tunnel.endApproachLength ?? 240"
+            @update:model-value="(value: unknown) => asNum(value, endApproachLength => emit('updateBody', { endApproachLength }))"
+          />
+        </div>
+      </div>
     </section>
   </div>
 </template>

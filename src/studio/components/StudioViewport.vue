@@ -4,6 +4,7 @@ import type { TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSc
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
 import { StudioCesiumEngine, type StudioCameraPreset } from '../engine/StudioCesiumEngine'
 import type { StudioGizmoMode } from '../engine/studioTransformGizmo'
+import { GRID_CHAINAGE_SPACING_OPTIONS } from '../engine/studioGridChainageRuler'
 
 const props = defineProps<{
   doc: TunnelSceneDocument
@@ -23,6 +24,8 @@ const isLoading = ref(true)
 const isRebuilding = ref(false)
 const errorMessage = ref('')
 const gizmoMode = ref<StudioGizmoMode>('all')
+const chainageMarkersVisible = ref(true)
+const chainageSpacing = ref<number>(100)
 
 const gizmoModeOptions: readonly { value: StudioGizmoMode; label: string; key: string }[] = [
   { value: 'all', label: '平移+旋转', key: 'Q' },
@@ -37,6 +40,16 @@ let syncTimer: number | null = null
 function setGizmoMode(next: StudioGizmoMode): void {
   gizmoMode.value = next
   engine?.setGizmoMode(next)
+}
+
+function toggleChainageMarkers(): void {
+  chainageMarkersVisible.value = !chainageMarkersVisible.value
+  engine?.setChainageMarkersVisible(chainageMarkersVisible.value)
+}
+
+function setChainageSpacing(spacing: number): void {
+  chainageSpacing.value = spacing
+  engine?.setChainageSpacing(spacing)
 }
 
 function handleShortcutKey(event: KeyboardEvent): void {
@@ -60,6 +73,8 @@ onMounted(async () => {
     onReady: () => {
       isLoading.value = false
       engine?.setGizmoMode(gizmoMode.value)
+      engine?.setChainageSpacing(chainageSpacing.value)
+      engine?.setChainageMarkersVisible(chainageMarkersVisible.value)
       engine?.setSelectedFacility(props.selectedFacilityId)
       engine?.setSelectedDevice(props.selectedDeviceId)
     },
@@ -132,10 +147,15 @@ function focusDevice(device: TunnelDeviceItem): void {
   engine?.focusDevice(device)
 }
 
+function getCameraPlacementHint(): { boreId: string; station: number } | null {
+  return engine?.getCameraPlacementHint() ?? null
+}
+
 defineExpose({
   focusPreset,
   focusFacility,
   focusDevice,
+  getCameraPlacementHint,
 })
 </script>
 
@@ -175,11 +195,58 @@ defineExpose({
       </div>
     </div>
 
+    <!-- 右上角独立功能开关：桩号标尺显隐 + 间距选择 -->
     <div
-      v-if="isRebuilding && !isLoading"
-      class="absolute top-3 right-3 px-3 py-1.5 rounded-[8px] bg-[#0d1c38]/88 border border-solid border-[#6cbaff]/45 text-[12px] text-twin-ink z-20"
+      v-if="!isLoading"
+      class="absolute top-3 right-3 z-20 flex items-center gap-1.5"
     >
-      正在同步更新 3D 隧道结构…
+      <div
+        v-if="isRebuilding"
+        class="px-3 py-1.5 rounded-[8px] bg-[#0d1c38]/88 border border-solid border-[#6cbaff]/45 text-[12px] text-twin-ink"
+      >
+        正在同步更新 3D 隧道结构…
+      </div>
+      <div
+        class="flex items-center gap-1 p-1 rounded-[9px] bg-[#091326]/86 backdrop-blur-md border border-solid border-[#78b6fc]/28 shadow-twin"
+      >
+        <button
+          type="button"
+          class="px-2 py-1 rounded-[6px] border-0 text-[11.5px] cursor-pointer transition flex items-center gap-1.5"
+          :class="
+            chainageMarkersVisible
+              ? 'bg-[#0f3a2c] text-[#c8f7e4] font-600'
+              : 'bg-transparent text-twin-muted hover:text-twin-text'
+          "
+          :aria-pressed="chainageMarkersVisible"
+          title="切换显示或隐藏网格桩号标尺与洞内墙面桩号牌"
+          @click="toggleChainageMarkers"
+        >
+          <span
+            class="w-1.5 h-1.5 rounded-full shrink-0"
+            :class="chainageMarkersVisible ? 'bg-[#34c98e]' : 'bg-white/30'"
+            aria-hidden="true"
+          />
+          <span>桩号 {{ chainageMarkersVisible ? '开' : '关' }}</span>
+        </button>
+        <template v-if="chainageMarkersVisible">
+          <span class="w-[1px] h-3.5 bg-white/15" aria-hidden="true" />
+          <button
+            v-for="step in GRID_CHAINAGE_SPACING_OPTIONS"
+            :key="step"
+            type="button"
+            class="px-1.5 py-1 rounded-[5px] border-0 text-[11px] tabular cursor-pointer transition"
+            :class="
+              chainageSpacing === step
+                ? 'bg-[#4ea8ff]/32 text-white font-600'
+                : 'bg-transparent text-twin-muted hover:bg-white/8 hover:text-twin-text'
+            "
+            :title="`按每 ${step} 米标注桩号`"
+            @click="setChainageSpacing(step)"
+          >
+            {{ step }}m
+          </button>
+        </template>
+      </div>
     </div>
 
     <div

@@ -40,6 +40,7 @@ import { isRoadMarking, roadArrow, roadPaint } from '../../engines/roadMarkings'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import { illuminationAt, initialSystems, type SystemsState } from '../../engines/tunnelSystemsState'
 import type { TunnelSceneDocument } from '../schema/tunnelSchema'
+import { resolveApproachLengths } from '../geometry/alignmentMath'
 import {
   studioBoreInnerSide,
   studioLayByWidthAt,
@@ -218,13 +219,15 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
     )
   }
 
+  const { start: startApproach, end: endApproach } = resolveApproachLengths(doc.tunnel)
+
   for (const tube of boreIndices(survey)) {
     const innerSide: -1 | 1 = studioBoreInnerSide(survey, tube)
     const outerSide: -1 | 1 = innerSide === 1 ? -1 : 1
     const bays = studioLayoutLayBys(doc, survey, tube)
 
     // 1. 车道方向箭头
-    for (let station = -205; station < survey.length + 230; station += 80) {
+    for (let station = -startApproach + 35; station < survey.length + endApproach - 10; station += 80) {
       for (const laneInfo of lanePositions(survey, tube)) {
         const lane = laneInfo.lateral
         const id = `direction-arrow-${tube}-${lane}-${station}`
@@ -260,7 +263,7 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
 
     // 2. 车道分界虚线
     const laneCount = survey.project?.bores[tube]?.lanes.length ?? 2
-    for (let station = -240; station < survey.length + 240; station += 12) {
+    for (let station = -startApproach; station < survey.length + endApproach; station += 12) {
       for (let i = 1; i < laneCount; i++) {
         addBox(`lane-${tube}-${station}-${i}`, tube, station + 2, -4.3 + (i * 8.6) / laneCount, 0.235, 4, 0.15, 0.025, roadPaint)
       }
@@ -277,11 +280,11 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
       const baseIntervals: Array<[number, number]> =
         side === innerSide && accessEnabled
           ? [
-              [-240, -PORTAL_EXTENSION + accessStart],
+              [-startApproach, -PORTAL_EXTENSION + accessStart],
               [-PORTAL_EXTENSION + accessEnd, survey.length + PORTAL_EXTENSION - accessEnd],
-              [survey.length + PORTAL_EXTENSION - accessStart, survey.length + 240],
+              [survey.length + PORTAL_EXTENSION - accessStart, survey.length + endApproach],
             ]
-          : [[-240, survey.length + 240]]
+          : [[-startApproach, survey.length + endApproach]]
 
       const cutouts: Array<[number, number]> = sideBays.map(b => [b.start, b.end])
       for (const [baseA, baseB] of baseIntervals) {

@@ -16,13 +16,20 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [target: SelectionTarget]
+  selectDevices: [ids: string[]]
+  toggleDeviceSelection: [deviceId: string]
   toggleFacilityVisible: [facilityId: string, visible: boolean]
   focusFacility: [facilityId: string]
   removeFacility: [facilityId: string]
   toggleDeviceVisible: [deviceId: string, visible: boolean]
   focusDevice: [deviceId: string]
   removeDevice: [deviceId: string]
+  removeDevicesBatch: [ids: string[]]
 }>()
+
+const lastClickedDeviceId = ref<string | null>(null)
+/** 是否开启可视化多选模式（开启后直接单击设备即可勾选，无需按 Ctrl/Shift） */
+const multiSelectMode = ref(false)
 
 const searchQuery = ref('')
 const treeExpanded = ref(true)
@@ -82,10 +89,74 @@ function deviceChainageLabel(boreId: string, station: number): string {
   return formatChainage((bore?.startChainage ?? 10000) + station)
 }
 
+const selectedDeviceIdList = computed<string[]>(() => {
+  if (props.selection.kind === 'device') return [props.selection.id]
+  if (props.selection.kind === 'devices') return props.selection.ids
+  return []
+})
+
 function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
+  if (kind === 'device' && id) {
+    return selectedDeviceIdList.value.includes(id)
+  }
   if (props.selection.kind !== kind) return false
   if (kind === 'tunnel' || kind === 'wall') return true
   return 'id' in props.selection && props.selection.id === id
+}
+
+function toggleMultiSelectMode(): void {
+  multiSelectMode.value = !multiSelectMode.value
+  if (multiSelectMode.value) {
+    openBranches.value.devices = true
+  } else if (selectedDeviceIdList.value.length > 1) {
+    emit('select', { kind: 'device', id: selectedDeviceIdList.value[0]! })
+  }
+}
+
+function selectAllFilteredDevices(): void {
+  const ids = filteredDevices.value.map(d => d.id)
+  if (ids.length > 0) {
+    multiSelectMode.value = true
+    emit('selectDevices', ids)
+  }
+}
+
+function handleDeviceClick(deviceId: string, event: MouseEvent): void {
+  if (event.shiftKey && lastClickedDeviceId.value) {
+    const ids = filteredDevices.value.map(d => d.id)
+    const startIdx = ids.indexOf(lastClickedDeviceId.value)
+    const endIdx = ids.indexOf(deviceId)
+    if (startIdx >= 0 && endIdx >= 0) {
+      const from = Math.min(startIdx, endIdx)
+      const to = Math.max(startIdx, endIdx)
+      const rangeIds = ids.slice(from, to + 1)
+      const merged = event.metaKey || event.ctrlKey || multiSelectMode.value
+        ? Array.from(new Set([...selectedDeviceIdList.value, ...rangeIds]))
+        : rangeIds
+      emit('selectDevices', merged)
+      return
+    }
+  }
+  if (multiSelectMode.value || event.metaKey || event.ctrlKey) {
+    lastClickedDeviceId.value = deviceId
+    emit('toggleDeviceSelection', deviceId)
+    return
+  }
+  lastClickedDeviceId.value = deviceId
+  emit('select', { kind: 'device', id: deviceId })
+}
+
+function selectSameKindInBore(): void {
+  const firstId = selectedDeviceIdList.value[0]
+  const anchor = firstId ? devices.value.find(d => d.id === firstId) : filteredDevices.value[0]
+  if (!anchor) return
+  const matched = filteredDevices.value
+    .filter(d => d.kind === anchor.kind && d.boreId === anchor.boreId)
+    .map(d => d.id)
+  if (matched.length > 0) {
+    multiSelectMode.value = true
+    emit('selectDevices', matched)
+  }
 }
 </script>
 
@@ -307,18 +378,88 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
 
           <!-- 分组：机电设备 -->
           <li v-if="filteredDevices.length > 0" class="pt-0.5">
-            <button
-              type="button"
-              class="studio-tree-group"
-              :aria-expanded="openBranches.devices"
-              @click="openBranches.devices = !openBranches.devices"
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                class="studio-tree-group flex-1"
+                :aria-expanded="openBranches.devices"
+                @click="openBranches.devices = !openBranches.devices"
+              >
+                <span class="flex items-center gap-1">
+                  <StudioIcon :name="openBranches.devices ? 'chevron-down' : 'chevron-right'" :size="11" />
+                  <span>机电设备</span>
+                  <span
+                    v-if="selectedDeviceIdList.length > 1"
+                    class="px-1.5 py-0 rounded bg-[#2b74ff]/25 text-[#7eb0ff] text-[10px] font-600"
+                  >
+                    已选 {{ selectedDeviceIdList.length }}
+                  </span>
+                </span>
+                <span class="tabular">{{ filteredDevices.length }}</span>
+              </button>
+              <button
+                v-if="filteredDevices.length > 1"
+                type="button"
+                class="px-2 py-0.5 rounded border border-solid text-[10.5px] cursor-pointer shrink-0 transition"
+                :class="
+                  multiSelectMode
+                    ? 'bg-[#2b74ff]/28 border-[#4ea8ff]/70 text-white font-600'
+                    : 'bg-white/5 hover:bg-[#2b74ff]/22 border-white/12 text-[var(--ide-text-muted)] hover:text-white'
+                "
+                :title="multiSelectMode ? '退出多选模式' : '开启多选编辑，直接勾选多台设备批量修改位置与朝向'"
+                @click.stop="toggleMultiSelectMode"
+              >
+                {{ multiSelectMode ? '完成多选' : '多选编辑' }}
+              </button>
+            </div>
+
+            <!-- 多选模式快捷操作条（全选 / 选同类 / 清空 / 批量删除） -->
+            <div
+              v-if="(multiSelectMode || selectedDeviceIdList.length > 1) && openBranches.devices"
+              class="ml-3 mt-1 mb-1 px-2 py-1 rounded-[6px] bg-[#131b2b] border border-solid border-[#2b74ff]/30 flex items-center justify-between gap-1 text-[10.5px]"
             >
-              <span class="flex items-center gap-1">
-                <StudioIcon :name="openBranches.devices ? 'chevron-down' : 'chevron-right'" :size="11" />
-                <span>机电设备</span>
+              <span class="text-[#8bb8ff] tabular shrink-0">
+                已选 {{ selectedDeviceIdList.length }}/{{ filteredDevices.length }}
               </span>
-              <span class="tabular">{{ filteredDevices.length }}</span>
-            </button>
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[10.5px] text-[var(--ide-text)] cursor-pointer"
+                  @click="selectAllFilteredDevices"
+                >
+                  全选
+                </button>
+                <button
+                  type="button"
+                  class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[10.5px] text-[var(--ide-text)] cursor-pointer"
+                  title="勾选与当前设备同洞筒的全部同类设备"
+                  @click="selectSameKindInBore"
+                >
+                  选同类
+                </button>
+                <button
+                  type="button"
+                  class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[10.5px] text-[var(--ide-text-muted)] hover:text-white cursor-pointer"
+                  @click="emit('selectDevices', [])"
+                >
+                  清空
+                </button>
+                <button
+                  type="button"
+                  :disabled="selectedDeviceIdList.length === 0"
+                  class="px-1.5 py-0.5 rounded border-0 text-[10.5px] font-600 transition"
+                  :class="
+                    selectedDeviceIdList.length > 0
+                      ? 'bg-[#e5484d]/25 hover:bg-[#e5484d]/45 text-[#ff9994] cursor-pointer'
+                      : 'bg-white/4 text-white/25 cursor-not-allowed'
+                  "
+                  title="批量删除已勾选设备（可点击提示条撤销）"
+                  @click="emit('removeDevicesBatch', [...selectedDeviceIdList])"
+                >
+                  删除
+                </button>
+              </div>
+            </div>
 
             <ul v-if="openBranches.devices" class="m-0 p-0 pl-3 list-none space-y-0.5 mt-0.5">
               <li
@@ -330,9 +471,22 @@ function isSelected(kind: SelectionTarget['kind'], id?: string): boolean {
                 <button
                   type="button"
                   class="flex-1 min-w-0 h-[27px] px-2 bg-transparent border-0 cursor-pointer flex items-center justify-between gap-1.5 text-left text-inherit"
-                  @click="emit('select', { kind: 'device', id: item.id })"
+                  :title="multiSelectMode ? '点击勾选或取消勾选' : '点击单选；可点右上角「多选编辑」批量勾选'"
+                  @click="handleDeviceClick(item.id, $event)"
                 >
                   <span class="flex items-center gap-1.5 min-w-0">
+                    <span
+                      v-if="multiSelectMode || selectedDeviceIdList.length > 1"
+                      class="w-3.5 h-3.5 rounded-[3px] border border-solid flex items-center justify-center shrink-0 transition"
+                      :class="
+                        isSelected('device', item.id)
+                          ? 'bg-[#2b74ff] border-[#5aa0ff] text-white'
+                          : 'bg-[#0e1420] border-white/25 text-transparent'
+                      "
+                      aria-hidden="true"
+                    >
+                      <StudioIcon name="check" :size="10" />
+                    </span>
                     <StudioIcon
                       :name="deviceIconName(item.kind)"
                       :size="13"

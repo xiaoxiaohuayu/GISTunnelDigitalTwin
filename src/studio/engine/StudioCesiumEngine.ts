@@ -34,6 +34,7 @@ import type { ImageryProvider, TerrainProvider } from 'cesium'
 import { loadRuntimeConfig, type ImageryConfig, type TerrainConfig } from '../../config/runtimeConfig'
 import type { TunnelSurvey } from '../../types/tunnel'
 import { surveyFrame } from '../../engines/projectSurvey'
+import { boreIndices } from '../../engines/projectSurvey'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import { addTunnelOrbitController, type TunnelOrbitController } from '../../engines/tunnelOrbitController'
 import { createStudioTransformGizmo, type StudioGizmoMode } from './studioTransformGizmo'
@@ -47,14 +48,36 @@ import {
 } from '../devices/studioDeviceRenderer'
 import { studioBoreInnerSide, studioLayoutLayBys } from './studioFacilityLayout'
 import { adaptStudioDocToSurvey } from './studioProjectAdapter'
-import { buildStudioTunnelModel, type StudioTunnelModelHandle } from './studioTunnelModel'
+import {
+  buildStudioTunnelModel,
+  type StudioEnvironmentMode,
+  type StudioTunnelModelHandle,
+} from './studioTunnelModel'
 import { addStudioPortalBoards, type StudioPortalBoardsHandle } from './studioPortalBoards'
 import {
   addStudioPortalTrafficSigns,
   type StudioPortalTrafficSignsHandle,
 } from './studioPortalTrafficSigns'
+import {
+  addStudioChainageMarkers,
+  type StudioChainageMarkersHandle,
+} from './studioChainageMarkers'
+import {
+  addStudioGridChainageRuler,
+  type StudioGridChainageRulerHandle,
+} from './studioGridChainageRuler'
 
+export type { StudioEnvironmentMode }
 export type StudioCameraPreset = 'overview' | 'start_portal' | 'end_portal' | 'interior'
+
+export interface StudioEngineOptions {
+  /** 渲染模式：editor（CAD 编辑） | preview（含地图与地形的实景预览） */
+  mode?: 'editor' | 'preview'
+  /** 初始环境显示模式，editor 默认 grid，preview 默认 terrain */
+  initialEnvironment?: StudioEnvironmentMode
+  /** 初始相机视角，editor 默认 start_portal，preview 默认 overview */
+  initialPreset?: StudioCameraPreset
+}
 
 export interface StudioEngineCallbacks {
   onReady?: () => void
@@ -105,10 +128,12 @@ function portalStructureKey(doc: TunnelSceneDocument): string {
   })
 }
 
-/** 决定是否需要重建洞内 PBR 墙体/多停车带/横洞/联络通道的指纹 */
+/** 决定是否需要重建洞内 PBR 墙体/引道长度/多停车带/横洞/联络通道的指纹 */
 function interiorStructureKey(doc: TunnelSceneDocument): string {
   return JSON.stringify({
     wallTranslucent: doc.wall.opacity < 0.99,
+    startApproachLength: doc.tunnel.startApproachLength ?? 240,
+    endApproachLength: doc.tunnel.endApproachLength ?? 240,
     passages: doc.facilities.filter(
       f =>
         f.type === 'pedestrian_passage' ||
@@ -127,6 +152,10 @@ export class StudioCesiumEngine {
   private tunnelModel: StudioTunnelModelHandle | null = null
   private portalBoards: StudioPortalBoardsHandle | null = null
   private trafficSigns: StudioPortalTrafficSignsHandle | null = null
+  private chainageMarkers: StudioChainageMarkersHandle | null = null
+  private gridChainageRuler: StudioGridChainageRulerHandle | null = null
+  private chainageMarkersVisible = true
+  private chainageSpacing = 100
   private deviceRenderer: StudioDeviceRenderer | null = null
   private activeGizmo: { targetId: string; gizmo: ReturnType<typeof createStudioTransformGizmo> } | null = null
   private gizmoMode: StudioGizmoMode = 'all'
@@ -139,14 +168,21 @@ export class StudioCesiumEngine {
   private isRebuilding = false
   private pendingDoc: TunnelSceneDocument | null = null
   private disposed = false
+  private mode: 'editor' | 'preview' = 'editor'
+  private environmentMode: StudioEnvironmentMode = 'grid'
+  private timeOfDay: 'day' | 'night' = 'day'
   private callbacks: StudioEngineCallbacks = {}
 
   async mount(
     container: HTMLDivElement,
     initialDoc: TunnelSceneDocument,
     callbacks: StudioEngineCallbacks = {},
+    options: StudioEngineOptions = {},
   ): Promise<void> {
     this.callbacks = callbacks
+    this.mode = options.mode ?? 'editor'
+    this.environmentMode = options.initialEnvironment ?? (this.mode === 'preview' ? 'terrain' : 'grid')
+    this.timeOfDay = 'day'
     try {
       window.CESIUM_BASE_URL = new URL(`${import.meta.env.BASE_URL}cesium/`, document.baseURI).href
       const runtimeConfig = await loadRuntimeConfig(
@@ -193,7 +229,9 @@ export class StudioCesiumEngine {
 
       this.viewer = viewer
       this.deviceRenderer = new StudioDeviceRenderer(viewer)
-      this.bindPicking()
+      if (this.mode === 'editor') {
+        this.bindPicking()
+      }
       this.resizeObserver = new ResizeObserver(() => {
         if (this.viewer && !this.viewer.isDestroyed()) {
           this.viewer.resize()
@@ -211,10 +249,11 @@ export class StudioCesiumEngine {
         getSurvey: () => this.currentSurvey!,
         isIntroPlaying: () => false,
         isRoaming: () => false,
-        isUnderground: () => true,
+        isUnderground: () => this.environmentMode !== 'terrain',
       })
 
-      this.focusPreset('start_portal', false)
+      const initialPreset = options.initialPreset ?? (this.mode === 'preview' ? 'overview' : 'start_portal')
+      this.focusPreset(initialPreset, false)
       callbacks.onReady?.()
     } catch (error) {
       callbacks.onError?.(error instanceof Error ? error.message : String(error))
@@ -255,6 +294,17 @@ export class StudioCesiumEngine {
       this.portalBoards = addStudioPortalBoards(viewer, adapted.survey, doc)
       this.trafficSigns?.dispose()
       this.trafficSigns = addStudioPortalTrafficSigns(viewer, adapted.survey, doc)
+      this.chainageMarkers?.dispose()
+      this.chainageMarkers = addStudioChainageMarkers(viewer, adapted.survey, doc, {
+        visible: this.chainageMarkersVisible,
+        isDay: this.timeOfDay === 'day',
+        spacing: this.chainageSpacing,
+      })
+      this.gridChainageRuler?.dispose()
+      this.gridChainageRuler = addStudioGridChainageRuler(viewer, adapted.survey, doc, {
+        visible: this.chainageMarkersVisible && this.environmentMode === 'grid',
+        spacing: this.chainageSpacing,
+      })
       this.deviceRenderer?.sync(adapted.survey, doc.devices ?? [])
       this.tunnelModel.setStudioLights(doc.devices ?? [])
       this.refreshActiveGizmo()
@@ -281,10 +331,10 @@ export class StudioCesiumEngine {
       )
       viewer.scene.light = new DirectionalLight({
         direction: Cartesian3.normalize(sunlight, sunlight),
-        intensity: 2.4,
+        intensity: this.timeOfDay === 'day' ? 2.4 : 0.35,
       })
 
-      const builtModel = await buildStudioTunnelModel(viewer, adapted.survey, doc)
+      const builtModel = await buildStudioTunnelModel(viewer, adapted.survey, doc, this.environmentMode)
       if (this.disposed || viewer.isDestroyed()) {
         builtModel.dispose()
         return
@@ -294,9 +344,21 @@ export class StudioCesiumEngine {
       builtModel.setWallsVisible(doc.wall.visible)
       builtModel.setWallOpacity(doc.wall.opacity)
       builtModel.setStudioLights(doc.devices ?? [])
+      if (this.timeOfDay === 'night') {
+        builtModel.setDaylight(false)
+      }
       this.tunnelModel = builtModel
       this.portalBoards = addStudioPortalBoards(viewer, adapted.survey, doc)
       this.trafficSigns = addStudioPortalTrafficSigns(viewer, adapted.survey, doc)
+      this.chainageMarkers = addStudioChainageMarkers(viewer, adapted.survey, doc, {
+        visible: this.chainageMarkersVisible,
+        isDay: this.timeOfDay === 'day',
+        spacing: this.chainageSpacing,
+      })
+      this.gridChainageRuler = addStudioGridChainageRuler(viewer, adapted.survey, doc, {
+        visible: this.chainageMarkersVisible && this.environmentMode === 'grid',
+        spacing: this.chainageSpacing,
+      })
       this.deviceRenderer?.clear()
       this.deviceRenderer?.sync(adapted.survey, doc.devices ?? [])
       this.currentSurvey = adapted.survey
@@ -347,6 +409,67 @@ export class StudioCesiumEngine {
   setGizmoMode(mode: StudioGizmoMode): void {
     this.gizmoMode = mode
     this.activeGizmo?.gizmo.setMode(mode)
+  }
+
+  /** 切换环境显示模式（实景地图地形 / 地下透视 / CAD 参考网格） */
+  setEnvironmentMode(mode: StudioEnvironmentMode): void {
+    this.environmentMode = mode
+    this.tunnelModel?.setEnvironmentMode(mode)
+    this.gridChainageRuler?.setVisible(this.chainageMarkersVisible && mode === 'grid')
+    this.viewer?.scene.requestRender()
+  }
+
+  /** 直接控制隧道墙体显隐（供只读预览页临时剖切观察，不修改编辑配置） */
+  setWallsVisible(visible: boolean): void {
+    this.tunnelModel?.setWallsVisible(visible)
+  }
+
+  /** 开关洞内墙面桩号牌与编辑模式网格桩号标尺显示 */
+  setChainageMarkersVisible(visible: boolean): void {
+    this.chainageMarkersVisible = visible
+    this.chainageMarkers?.setVisible(visible)
+    this.gridChainageRuler?.setVisible(visible && this.environmentMode === 'grid')
+    this.viewer?.scene.requestRender()
+  }
+
+  /** 动态设置桩号标注间距（如 50m / 100m / 200m / 500m）并即时刷新 */
+  setChainageSpacing(spacing: number): void {
+    const next = Math.max(10, Math.round(spacing))
+    if (next === this.chainageSpacing) return
+    this.chainageSpacing = next
+    const viewer = this.viewer
+    if (!viewer || viewer.isDestroyed() || !this.currentSurvey || !this.currentDoc) return
+    this.chainageMarkers?.dispose()
+    this.chainageMarkers = addStudioChainageMarkers(viewer, this.currentSurvey, this.currentDoc, {
+      visible: this.chainageMarkersVisible,
+      isDay: this.timeOfDay === 'day',
+      spacing: this.chainageSpacing,
+    })
+    this.gridChainageRuler?.dispose()
+    this.gridChainageRuler = addStudioGridChainageRuler(viewer, this.currentSurvey, this.currentDoc, {
+      visible: this.chainageMarkersVisible && this.environmentMode === 'grid',
+      spacing: this.chainageSpacing,
+    })
+    viewer.scene.requestRender()
+  }
+
+  /** 切换白天 / 夜间光照环境 */
+  setTimeOfDay(mode: 'day' | 'night'): void {
+    this.timeOfDay = mode
+    const viewer = this.viewer
+    if (!viewer || viewer.isDestroyed()) return
+    if (viewer.scene.light) {
+      viewer.scene.light.intensity = mode === 'day' ? 2.4 : 0.35
+    }
+    viewer.scene.fog.density = mode === 'day' ? 0.0002 : 0.00038
+    this.tunnelModel?.setDaylight(mode === 'day')
+    this.chainageMarkers?.setDaylight(mode === 'day')
+    viewer.scene.requestRender()
+  }
+
+  /** 当前浏览器/GPU 是否支持洞口地形裁切 */
+  getClippingSupported(): boolean {
+    return this.tunnelModel?.clippingSupported ?? true
   }
 
   private detachGizmo(): void {
@@ -663,6 +786,38 @@ export class StudioCesiumEngine {
     viewer.scene.requestRender()
   }
 
+  /**
+   * 读取当前 3D 相机观察中心点对应的所属洞筒与桩号（用于“看哪加哪”默认落位）
+   */
+  getCameraPlacementHint(): { boreId: string; station: number } | null {
+    const survey = this.currentSurvey
+    const target = this.orbit?.getTarget()
+    if (!survey || !target || !survey.project?.bores.length) return null
+
+    let bestTube = 0
+    let bestLateralDist = Infinity
+    let bestStation = 40
+
+    for (const tube of boreIndices(survey)) {
+      const origin = tunnelPoint(survey, tube, 0, 0, 0)
+      const inv = Matrix4.inverse(surveyFrame(survey, origin), new Matrix4())
+      const local = Matrix4.multiplyByPoint(inv, target, new Cartesian3())
+      const lateralDist = Math.abs(local.y)
+      if (lateralDist < bestLateralDist) {
+        bestLateralDist = lateralDist
+        bestTube = tube
+        bestStation = local.x
+      }
+    }
+
+    if (bestLateralDist > 80 || bestStation < -200 || bestStation > survey.length + 200) {
+      return null
+    }
+
+    const boreId = survey.project.bores[bestTube]?.id ?? survey.project.bores[0]!.id
+    return { boreId, station: Math.round(bestStation * 10) / 10 }
+  }
+
   /** 平滑定位相机到指定机电设备 */
   focusDevice(device: TunnelDeviceItem): void {
     const viewer = this.viewer
@@ -721,6 +876,10 @@ export class StudioCesiumEngine {
     this.portalBoards = null
     this.trafficSigns?.dispose()
     this.trafficSigns = null
+    this.chainageMarkers?.dispose()
+    this.chainageMarkers = null
+    this.gridChainageRuler?.dispose()
+    this.gridChainageRuler = null
     this.tunnelModel?.dispose()
     this.tunnelModel = null
   }

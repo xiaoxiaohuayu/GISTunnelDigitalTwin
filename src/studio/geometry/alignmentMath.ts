@@ -123,6 +123,20 @@ export function parseChainage(input: string): number | null {
   return Number.isFinite(numeric) ? numeric : null
 }
 
+/** 解析隧道起点与终点引道长度（米，向后兼容旧存档，默认各 240m，范围 60 ~ 1000m） */
+export function resolveApproachLengths(
+  tunnel?: { startApproachLength?: number; endApproachLength?: number } | null,
+): { start: number; end: number } {
+  const clamp = (v: number | undefined) => {
+    const num = typeof v === 'number' && Number.isFinite(v) ? v : 240
+    return Math.max(60, Math.min(1000, Math.round(num)))
+  }
+  return {
+    start: clamp(tunnel?.startApproachLength),
+    end: clamp(tunnel?.endApproachLength),
+  }
+}
+
 /** 获取洞筒行车方向的中文标签 */
 export function getBoreDirectionLabel(direction: TunnelBoreConfig['direction']): string {
   switch (direction) {

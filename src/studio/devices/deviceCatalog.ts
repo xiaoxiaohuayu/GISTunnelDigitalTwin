@@ -19,6 +19,7 @@ import type {
 export interface DeviceCapabilityFlags {
   vmsText?: boolean
   laneState?: boolean
+  laneAligned?: boolean
   signalState?: boolean
   shutterToggle?: boolean
   escapeDirection?: boolean
@@ -232,7 +233,7 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     baseScale: 1,
     gizmoSize: [0.55, 1.05, 1.15],
     gizmoOffset: [0, 0, 5.85],
-    capabilities: { laneState: true },
+    capabilities: { laneState: true, laneAligned: true },
     defaultParams: { laneState: 'open' },
   },
   vms: {
@@ -349,7 +350,7 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     flipCeiling: true,
     gizmoSize: [3.8, 1.9, 1.9],
     gizmoOffset: [0, 0, 0.47],
-    capabilities: { powerToggle: true },
+    capabilities: { powerToggle: true, laneAligned: true },
     defaultParams: { enabled: true },
   },
   streetlight: {

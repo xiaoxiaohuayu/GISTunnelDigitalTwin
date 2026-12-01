@@ -75,6 +75,7 @@ const ROTATE_RINGS: readonly RotateRingDef[] = [
 
 const RING_SEGMENTS = 48
 
+/** 计算鼠标射线与指定世界空间轴线之间的最近投影距离（用于单轴平移/缩放拖拽） */
 function axisDistance(
   rayOrigin: Cartesian3,
   rayDirection: Cartesian3,
@@ -88,6 +89,7 @@ function axisDistance(
   return (Cartesian3.dot(offset, axis) - dot * Cartesian3.dot(offset, rayDirection)) / denom
 }
 
+/** 计算鼠标射线与指定局部平面（原点 + 法线）的交点在平面双轴上的坐标（用于双轴平移与旋转环角度拾取） */
 function planeIntersection(
   rayOrigin: Cartesian3,
   rayDirection: Cartesian3,
@@ -106,6 +108,7 @@ function planeIntersection(
   return [Cartesian3.dot(rel, axisA), Cartesian3.dot(rel, axisB)]
 }
 
+/** 将角度差值归一化到 [-180°, 180°]，防止旋转跨越 ±180° 边界时发生跳变 */
 function normalizeDeltaDeg(deg: number): number {
   let d = deg
   while (d > 180) d -= 360

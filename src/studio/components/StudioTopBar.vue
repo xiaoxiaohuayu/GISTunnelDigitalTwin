@@ -15,6 +15,7 @@ defineProps<{
 const emit = defineEmits<{
   undo: []
   redo: []
+  preview: []
   exportJson: []
   importJson: [raw: string]
   resetDefault: []
@@ -150,6 +151,17 @@ function onFileChange(event: Event): void {
       >
         <StudioIcon name="back" :size="13" />
         <span class="hidden sm:inline">旧版视图</span>
+      </button>
+
+      <button
+        type="button"
+        class="studio-tool-btn studio-tool-btn--preview"
+        aria-label="预览整体实景效果（含地图与地形）"
+        title="跳转到实景预览页查看整体配置效果（含地图与地形）"
+        @click="emit('preview')"
+      >
+        <StudioIcon name="eye" :size="13" />
+        <span class="hidden sm:inline">预览</span>
       </button>
 
       <button

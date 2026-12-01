@@ -81,6 +81,10 @@ export interface TunnelBodyConfig {
   startPoint: GeoPoint
   /** 结束点经纬度与高程 */
   endPoint: GeoPoint
+  /** 起点洞口外引道长度（米，默认 240，范围 60 ~ 1000） */
+  startApproachLength?: number
+  /** 终点洞口外引道长度（米，默认 240，范围 60 ~ 1000） */
+  endApproachLength?: number
   /** 洞口拱形结构配置 */
   portalArch: PortalArchConfig
   /** 隧道洞筒列表（支持单洞、双洞及后续多洞拓展） */

@@ -59,6 +59,8 @@ export function createDefaultSceneDocument(): TunnelSceneDocument {
       code: 'G42-QS-01',
       startPoint,
       endPoint,
+      startApproachLength: 240,
+      endApproachLength: 240,
       portalArch: {
         style: 'bamboo_cut',
         archColor: '#b7c0c7',

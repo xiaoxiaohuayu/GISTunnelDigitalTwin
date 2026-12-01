@@ -131,6 +131,18 @@
   color: #ffffff;
 }
 
+.studio-tool-btn--preview {
+  background: rgba(52, 201, 142, 0.14);
+  border-color: rgba(52, 201, 142, 0.45);
+  color: #7ee8bd;
+}
+
+.studio-tool-btn--preview:hover:not(:disabled) {
+  background: rgba(52, 201, 142, 0.26);
+  border-color: rgba(52, 201, 142, 0.72);
+  color: #ffffff;
+}
+
 .studio-tool-btn--danger {
   color: #f49b93;
 }

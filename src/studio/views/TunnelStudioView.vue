@@ -15,6 +15,7 @@ import BoreInspector from '../components/inspectors/BoreInspector.vue'
 import TunnelWallInspector from '../components/inspectors/TunnelWallInspector.vue'
 import FacilityInspector from '../components/inspectors/FacilityInspector.vue'
 import DeviceInspector from '../components/inspectors/DeviceInspector.vue'
+import DeviceBatchInspector from '../components/inspectors/DeviceBatchInspector.vue'
 import '../studio-theme.css'
 
 const { navigateTo } = useAppRouter()
@@ -169,6 +170,13 @@ const inspectorMeta = computed<{
       icon: 'cpu',
     }
   }
+  if (sel.kind === 'devices' && store.selectedDevices.value.length > 0) {
+    return {
+      badge: '批量编辑',
+      title: `已选中 ${store.selectedDevices.value.length} 台设备`,
+      icon: 'layers',
+    }
+  }
   return {
     badge: '属性配置',
     title: '未选中对象',
@@ -190,6 +198,17 @@ function handleFocusDevice(deviceId: string): void {
   viewportRef.value?.focusDevice(target)
 }
 
+/** 【一键补齐整排】根据当前选中分车道设备的桩号，一次性补齐同排缺失车道的同类设备并弹出可撤销提示 */
+function handleFillLaneRow(): void {
+  const dev = store.selectedDevice.value
+  if (!dev) return
+  const added = store.fillLaneIndicatorRow(dev)
+  if (added.length > 0) {
+    const label = DEVICE_CATALOG[dev.kind]?.shortLabel ?? '设备'
+    showNotice(`已为当前桩号补齐 ${added.length} 台${label}`, { canUndo: true })
+  }
+}
+
 function handleRemoveFacility(facilityId: string): void {
   const target = store.doc.value.facilities.find(f => f.id === facilityId)
   store.removeFacility(facilityId)
@@ -200,6 +219,27 @@ function handleRemoveDevice(deviceId: string): void {
   const target = (store.doc.value.devices ?? []).find(d => d.id === deviceId)
   store.removeDevice(deviceId)
   showNotice(`已删除设备「${target?.name ?? '未命名'}」`, { canUndo: true })
+}
+
+function handleUpdateDevicesBatch(patch: Partial<import('../devices/deviceSchema').TunnelDeviceItem>): void {
+  const ids = store.selectedDevices.value.map(d => d.id)
+  if (ids.length === 0) return
+  store.updateDevicesBatch(ids, patch)
+  showNotice(`已批量更新 ${ids.length} 台设备`, { canUndo: true })
+}
+
+function handleMirrorDevicesBatch(): void {
+  const ids = store.selectedDevices.value.map(d => d.id)
+  if (ids.length === 0) return
+  store.mirrorDevicesBatch(ids)
+  showNotice(`已左右镜像翻转 ${ids.length} 台设备`, { canUndo: true })
+}
+
+function handleRemoveDevicesBatch(ids?: string[]): void {
+  const targetIds = ids ?? store.selectedDevices.value.map(d => d.id)
+  if (targetIds.length === 0) return
+  store.removeDevicesBatch(targetIds)
+  showNotice(`已批量删除 ${targetIds.length} 台设备`, { canUndo: true })
 }
 
 function handleRemoveBore(boreId: string): void {
@@ -261,6 +301,7 @@ async function handleResetDefault(): Promise<void> {
       :right-open="rightOpen"
       @undo="store.undo"
       @redo="store.redo"
+      @preview="navigateTo('studio-preview')"
       @export-json="handleExportJson"
       @import-json="handleImportJson"
       @reset-default="handleResetDefault"
@@ -289,7 +330,9 @@ async function handleResetDefault(): Promise<void> {
         <StudioAssetLibrary
           :doc="store.doc.value"
           :drawer-open="leftDrawerOpen"
+          :target-bore-id="store.targetBoreId.value"
           @toggle-drawer="handleToggleLeftDrawer"
+          @update:target-bore-id="store.setTargetBoreId"
           @select="target => {
             store.select(target)
             if (isCompactViewport) leftDrawerOpen = false
@@ -309,9 +352,10 @@ async function handleResetDefault(): Promise<void> {
             if (isCompactViewport) leftDrawerOpen = false
           }"
           @add-device="kind => {
-            const created = store.addDevice(kind)
-            viewportRef?.focusDevice(created)
-            showNotice(`已布设「${created.name}」`)
+            const hint = viewportRef?.getCameraPlacementHint() ?? null
+            const { item, notice } = store.addDevice(kind, hint)
+            viewportRef?.focusDevice(item)
+            showNotice(notice ? `已布设「${item.name}」（${notice}）` : `已布设「${item.name}」`)
             if (isCompactViewport) leftDrawerOpen = false
           }"
         />
@@ -327,7 +371,10 @@ async function handleResetDefault(): Promise<void> {
         @select-facility="id => store.select({ kind: 'facility', id })"
         @move-facility="(id, patch) => store.updateFacility(id, patch)"
         @select-device="id => store.select({ kind: 'device', id })"
-        @move-device="(id, patch) => store.updateDevice(id, patch)"
+        @move-device="(id, patch) => {
+          const res = store.updateDevice(id, patch)
+          if (res.notice) showNotice(res.notice)
+        }"
         @toggle-wall-visible="store.updateWall({ visible: !store.doc.value.wall.visible })"
       />
 
@@ -349,12 +396,15 @@ async function handleResetDefault(): Promise<void> {
             :doc="store.doc.value"
             :selection="store.selection.value"
             @select="store.select"
+            @select-devices="store.selectDevices"
+            @toggle-device-selection="store.toggleDeviceSelection"
             @toggle-facility-visible="(id, visible) => store.updateFacility(id, { visible })"
             @focus-facility="handleFocusFacility"
             @remove-facility="handleRemoveFacility"
             @toggle-device-visible="(id, visible) => store.updateDevice(id, { visible })"
             @focus-device="handleFocusDevice"
             @remove-device="handleRemoveDevice"
+            @remove-devices-batch="handleRemoveDevicesBatch"
           />
 
           <!-- 右下：扁平化属性检查器 -->
@@ -437,16 +487,32 @@ async function handleResetDefault(): Promise<void> {
                 :device="store.selectedDevice.value"
                 :bores="store.doc.value.tunnel.bores"
                 :tunnel-length="store.alignment.value.horizontalLength"
-                @update="patch => store.updateDevice(store.selectedDevice.value!.id, patch)"
+                :all-devices="store.doc.value.devices ?? []"
+                @update="patch => {
+                  const res = store.updateDevice(store.selectedDevice.value!.id, patch)
+                  if (res.notice) showNotice(res.notice)
+                }"
                 @focus="handleFocusDevice(store.selectedDevice.value!.id)"
                 @duplicate="store.duplicateDevice(store.selectedDevice.value!.id)"
                 @remove="handleRemoveDevice(store.selectedDevice.value!.id)"
+                @fill-lane-row="handleFillLaneRow"
                 @batch-add="options => {
                   const created = store.addDevicesBatch(store.selectedDevice.value!, options)
                   if (created.length > 0) {
                     showNotice(`已批量生成 ${created.length} 台设备`, { canUndo: true })
                   }
                 }"
+              />
+
+              <DeviceBatchInspector
+                v-else-if="store.selection.value.kind === 'devices' && store.selectedDevices.value.length > 0"
+                :devices="store.selectedDevices.value"
+                :bores="store.doc.value.tunnel.bores"
+                @update-batch="handleUpdateDevicesBatch"
+                @mirror-batch="handleMirrorDevicesBatch"
+                @remove-batch="handleRemoveDevicesBatch"
+                @narrow-selection="store.selectDevices"
+                @clear-selection="store.select({ kind: 'tunnel' })"
               />
             </div>
           </div>

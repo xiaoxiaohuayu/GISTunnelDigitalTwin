@@ -66,8 +66,10 @@ interface MountedDeviceEntry {
   disposed: boolean
 }
 
+/** 车道指示器贴图缓存（只有通行/禁行/左转三种静态图标，生成一次后全局复用） */
 const laneScreenCache = new Map<LaneIndicatorState, string>()
 
+/** 绘制 512x512 车道指示器 LED 图标（绿箭通行 / 红叉禁行 / 左转引导） */
 function renderLaneIndicatorTexture(state: LaneIndicatorState): string {
   const cached = laneScreenCache.get(state)
   if (cached) return cached
@@ -111,6 +113,7 @@ function renderLaneIndicatorTexture(state: LaneIndicatorState): string {
   return url
 }
 
+/** 动态绘制 1024x160 可变情报板 LED 文字贴图（字号随字符长度自动缩放防溢出） */
 function renderVmsCanvasTexture(text: string, color: string): string {
   const canvas = document.createElement('canvas')
   canvas.width = 1024
@@ -134,6 +137,7 @@ function renderVmsCanvasTexture(text: string, color: string): string {
   return canvas.toDataURL('image/png')
 }
 
+/** 将设备所属的 boreId 解析为底层渲染管线使用的洞筒下标（未匹配时回退到 0 号洞筒） */
 function resolveTubeIndex(survey: TunnelSurvey, boreId: string): number {
   const index = survey.project?.bores.findIndex(b => b.id === boreId) ?? -1
   return index >= 0 ? index : 0
@@ -177,6 +181,7 @@ export function computeDeviceGizmoSize(device: TunnelDeviceItem): [number, numbe
   ]
 }
 
+/** 构建设备在隧道局部坐标系下的完整 4x4 变换矩阵（含纵坡贴合 + 水平/俯仰/横滚三轴旋转） */
 function buildDeviceModelMatrix(survey: TunnelSurvey, device: TunnelDeviceItem): Matrix4 {
   const spec = DEVICE_CATALOG[device.kind]
   const tube = resolveTubeIndex(survey, device.boreId)
@@ -212,6 +217,7 @@ function buildDeviceModelMatrix(survey: TunnelSurvey, device: TunnelDeviceItem):
   return matrix
 }
 
+/** 解析设备对应的 GLB 模型文件名（程序化自研设备如照明、卷帘门返回 null） */
 function resolveModelAssetName(device: TunnelDeviceItem): string | null {
   if (device.kind === 'escape_sign') {
     const dir = device.params?.escapeDirection
@@ -409,6 +415,7 @@ export class StudioDeviceRenderer {
     this.clear()
   }
 
+  /** 挂载单台设备：同时装配辅助 LED 屏、程序化几何体（灯具/卷帘门/信号灯芯）与异步 GLB 模型 */
   private mountDevice(survey: TunnelSurvey, device: TunnelDeviceItem, signature: string): void {
     const spec = DEVICE_CATALOG[device.kind]
     const pickId = `${STUDIO_DEVICE_PICK_PREFIX}${device.id}`
@@ -500,6 +507,7 @@ export class StudioDeviceRenderer {
       })
   }
 
+  /** 兼容旧版 GLB 卷帘门节点缩放（当前新卷帘门已改由 studioFireShutter.ts 独立驱动动画） */
   private applyShutterNodeState(entry: MountedDeviceEntry): void {
     const { device, model } = entry
     if (!model || !model.ready) return
@@ -514,6 +522,7 @@ export class StudioDeviceRenderer {
     )
   }
 
+  /** 卸载并销毁指定设备的所有 3D 资源（GLB 模型、程序化 Primitive 与 LED 贴图平面） */
   private unmountEntry(deviceId: string): void {
     const entry = this.entries.get(deviceId)
     if (!entry) return
@@ -536,6 +545,7 @@ export class StudioDeviceRenderer {
     }
   }
 
+  /** 启动 Cesium 帧更新循环：驱动防火卷帘门平滑升降与射流风机叶轮旋转动画 */
   private startAnimationLoop(): void {
     this.stopAnimation = this.viewer.scene.preUpdate.addEventListener(() => {
       if (this.disposed || this.viewer.isDestroyed()) return

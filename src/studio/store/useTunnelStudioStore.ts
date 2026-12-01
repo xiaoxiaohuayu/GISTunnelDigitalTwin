@@ -14,6 +14,7 @@ import { computeAlignmentMetrics, computeEndPointFromVector } from '../geometry/
 import { createFacilityByType } from '../registry/facilityRegistry'
 import type { DeviceKind, TunnelDeviceItem } from '../devices/deviceSchema'
 import { createBatchDevices, createDefaultDevice } from '../devices/deviceCatalog'
+import { createMissingLaneDevicesForRow, resolveNonOverlappingPlacement } from '../devices/devicePlacement'
 
 const STORAGE_KEY = 'codex-aigis:tunnel-studio:v1'
 const MAX_HISTORY_SIZE = 50
@@ -24,6 +25,7 @@ export type SelectionTarget =
   | { kind: 'wall' }
   | { kind: 'facility'; id: string }
   | { kind: 'device'; id: string }
+  | { kind: 'devices'; ids: string[] }
 
 function cloneDoc(doc: TunnelSceneDocument): TunnelSceneDocument {
   return JSON.parse(JSON.stringify(doc)) as TunnelSceneDocument
@@ -55,8 +57,18 @@ function persistDocument(doc: TunnelSceneDocument): void {
 
 const documentRef = ref<TunnelSceneDocument>(loadInitialDocument())
 const selectionRef = ref<SelectionTarget>({ kind: 'tunnel' })
+/** 当前布设目标洞筒（'auto' 表示自动跟随视角或当前选中设备所在洞筒，也可手动锁定为具体洞筒 ID） */
+const targetBoreIdRef = ref<'auto' | string>('auto')
 const undoStack = ref<TunnelSceneDocument[]>([])
 const redoStack = ref<TunnelSceneDocument[]>([])
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => {
+    if (event.key === STORAGE_KEY) {
+      documentRef.value = loadInitialDocument()
+    }
+  })
+}
 
 function commitMutation(mutator: (draft: TunnelSceneDocument) => void): void {
   const previous = cloneDoc(documentRef.value)
@@ -104,8 +116,56 @@ export function useTunnelStudioStore() {
     return (documentRef.value.devices ?? []).find(d => d.id === sel.id) ?? null
   })
 
+  const selectedDevices = computed(() => {
+    const sel = selectionRef.value
+    const devices = documentRef.value.devices ?? []
+    if (sel.kind === 'device') {
+      const found = devices.find(d => d.id === sel.id)
+      return found ? [found] : []
+    }
+    if (sel.kind === 'devices') {
+      const idSet = new Set(sel.ids)
+      return devices.filter(d => idSet.has(d.id))
+    }
+    return []
+  })
+
   function select(target: SelectionTarget): void {
     selectionRef.value = target
+  }
+
+  function selectDevices(ids: string[]): void {
+    const unique = Array.from(new Set(ids))
+    if (unique.length === 0) {
+      selectionRef.value = { kind: 'tunnel' }
+    } else if (unique.length === 1) {
+      selectionRef.value = { kind: 'device', id: unique[0]! }
+    } else {
+      selectionRef.value = { kind: 'devices', ids: unique }
+    }
+  }
+
+  function toggleDeviceSelection(deviceId: string): void {
+    const sel = selectionRef.value
+    if (sel.kind === 'device') {
+      if (sel.id === deviceId) {
+        selectionRef.value = { kind: 'tunnel' }
+      } else {
+        selectionRef.value = { kind: 'devices', ids: [sel.id, deviceId] }
+      }
+      return
+    }
+    if (sel.kind === 'devices') {
+      const exists = sel.ids.includes(deviceId)
+      const next = exists ? sel.ids.filter(id => id !== deviceId) : [...sel.ids, deviceId]
+      selectDevices(next)
+      return
+    }
+    selectionRef.value = { kind: 'device', id: deviceId }
+  }
+
+  function setTargetBoreId(boreId: 'auto' | string): void {
+    targetBoreIdRef.value = boreId
   }
 
   function undo(): void {
@@ -199,6 +259,9 @@ export function useTunnelStudioStore() {
         }
       }
     })
+    if (targetBoreIdRef.value === boreId) {
+      targetBoreIdRef.value = 'auto'
+    }
     if (selectionRef.value.kind === 'bore' && selectionRef.value.id === boreId) {
       select({ kind: 'tunnel' })
     }
@@ -279,16 +342,96 @@ export function useTunnelStudioStore() {
     select({ kind: 'facility', id: copy.id })
   }
 
-  /** 新增单个机电设备 */
-  function addDevice(kind: DeviceKind): TunnelDeviceItem {
+  /**
+   * 新增单个机电设备：
+   * 1. 若用户手动锁定了「当前布设洞筒」，优先落到该洞筒；
+   * 2. 在「自动跟随」模式下，若 3D 镜头已切换到另一洞筒则跟随镜头洞筒，否则沿用当前选中设备洞筒与桩号；
+   * 3. 自动执行车道分槽（车道指示器/射流风机）与三维包围盒防重叠避让。
+   */
+  function addDevice(
+    kind: DeviceKind,
+    cameraHint?: { boreId: string; station: number } | null,
+  ): { item: TunnelDeviceItem; notice?: string } {
     const existing = documentRef.value.devices ?? []
-    const item = createDefaultDevice(kind, documentRef.value.tunnel, existing)
+    const tunnel = documentRef.value.tunnel
+    const isPortalKind = kind === 'streetlight' || kind === 'fire_pump' || kind === 'water_tank'
+
+    let anchorBoreId: string | undefined
+    let anchorStation: number | undefined
+
+    const lockedBore =
+      targetBoreIdRef.value !== 'auto'
+        ? tunnel.bores.find(b => b.id === targetBoreIdRef.value)?.id
+        : undefined
+
+    const currentSel = selectedDevice.value
+    const hintMatchesPortal = cameraHint ? isPortalKind === (cameraHint.station < 0) : false
+
+    if (lockedBore) {
+      anchorBoreId = lockedBore
+      if (currentSel && currentSel.boreId === lockedBore && isPortalKind === (currentSel.station < 0)) {
+        anchorStation = currentSel.station
+      } else if (cameraHint && cameraHint.boreId === lockedBore && hintMatchesPortal) {
+        anchorStation = cameraHint.station
+      }
+    } else if (currentSel) {
+      const selIsPortal = currentSel.station < 0
+      if (cameraHint && hintMatchesPortal && cameraHint.boreId !== currentSel.boreId) {
+        // 自动模式下：3D 镜头明显飞到了另一个洞筒，优先跟随镜头所在洞筒与桩号
+        anchorBoreId = cameraHint.boreId
+        anchorStation = cameraHint.station
+      } else if (isPortalKind === selIsPortal) {
+        anchorBoreId = currentSel.boreId
+        anchorStation = currentSel.station
+      }
+    } else if (cameraHint && hintMatchesPortal) {
+      anchorBoreId = cameraHint.boreId
+      anchorStation = cameraHint.station
+    }
+
+    const rawItem = createDefaultDevice(kind, tunnel, existing, {
+      ...(anchorBoreId ? { boreId: anchorBoreId } : {}),
+      ...(anchorStation !== undefined ? { station: anchorStation } : {}),
+    })
+
+    const resolved = resolveNonOverlappingPlacement(rawItem, existing, tunnel)
+    const item: TunnelDeviceItem = {
+      ...rawItem,
+      boreId: resolved.boreId,
+      station: resolved.station,
+      lateralOffset: resolved.lateralOffset,
+    }
+
     commitMutation(draft => {
       if (!draft.devices) draft.devices = []
       draft.devices.push(item)
     })
     select({ kind: 'device', id: item.id })
-    return item
+    return { item, notice: resolved.adjusted ? resolved.reason : undefined }
+  }
+
+  /**
+   * 「一键补齐整排」提交动作：
+   * 根据参考设备所在桩号补齐当前洞筒其余空缺车道的同类设备（车道指示器 / 射流风机），
+   * 并合并在单次 commitMutation 中入栈，支持 Ctrl+Z 一步撤销整排生成。
+   */
+  function fillLaneIndicatorRow(sourceDevice: TunnelDeviceItem): TunnelDeviceItem[] {
+    const bore = documentRef.value.tunnel.bores.find(b => b.id === sourceDevice.boreId) ?? documentRef.value.tunnel.bores[0]
+    if (!bore) return []
+    const existing = documentRef.value.devices ?? []
+    const created = createMissingLaneDevicesForRow(
+      bore,
+      sourceDevice.station,
+      sourceDevice,
+      documentRef.value.tunnel,
+      existing,
+    )
+    if (created.length === 0) return []
+    commitMutation(draft => {
+      if (!draft.devices) draft.devices = []
+      draft.devices.push(...created)
+    })
+    return created
   }
 
   /** 按起止桩号与间距批量布设同类机电设备 */
@@ -314,11 +457,25 @@ export function useTunnelStudioStore() {
     return created
   }
 
-  function updateDevice(deviceId: string, patch: Partial<TunnelDeviceItem>): void {
+  function updateDevice(deviceId: string, patch: Partial<TunnelDeviceItem>): { notice?: string } {
+    let notice: string | undefined
     commitMutation(draft => {
-      const target = (draft.devices ?? []).find(d => d.id === deviceId)
-      if (target) Object.assign(target, patch)
+      const devices = draft.devices ?? []
+      const target = devices.find(d => d.id === deviceId)
+      if (!target) return
+      Object.assign(target, patch)
+
+      if (patch.station !== undefined || patch.boreId !== undefined) {
+        const resolved = resolveNonOverlappingPlacement(target, devices, draft.tunnel)
+        if (resolved.adjusted) {
+          target.boreId = resolved.boreId
+          target.station = resolved.station
+          target.lateralOffset = resolved.lateralOffset
+          notice = resolved.reason
+        }
+      }
     })
+    return { notice }
   }
 
   function removeDevice(deviceId: string): void {
@@ -327,7 +484,51 @@ export function useTunnelStudioStore() {
     })
     if (selectionRef.value.kind === 'device' && selectionRef.value.id === deviceId) {
       select({ kind: 'tunnel' })
+    } else if (selectionRef.value.kind === 'devices') {
+      selectDevices(selectionRef.value.ids.filter(id => id !== deviceId))
     }
+  }
+
+  /** 批量更新多台选中设备的公共属性（Y 横向偏移、Z 高度、朝向、洞筒、缩放等），单次入栈支持一步撤销 */
+  function updateDevicesBatch(ids: string[], patch: Partial<TunnelDeviceItem>): void {
+    const idSet = new Set(ids)
+    if (idSet.size === 0) return
+    commitMutation(draft => {
+      for (const dev of draft.devices ?? []) {
+        if (!idSet.has(dev.id)) continue
+        const { params, ...rest } = patch
+        Object.assign(dev, rest)
+        if (params) {
+          dev.params = { ...(dev.params ?? {}), ...params }
+        }
+      }
+    })
+  }
+
+  /** 批量左右镜像翻转（Y 横向位置取反 + 水平朝向旋转 180°），用于快速把左侧设备翻到右侧 */
+  function mirrorDevicesBatch(ids: string[]): void {
+    const idSet = new Set(ids)
+    if (idSet.size === 0) return
+    commitMutation(draft => {
+      for (const dev of draft.devices ?? []) {
+        if (!idSet.has(dev.id)) continue
+        dev.lateralOffset = Math.round(-dev.lateralOffset * 100) / 100
+        let nextHeading = Math.round(((dev.heading ?? 0) + 180) * 10) / 10
+        if (nextHeading > 360) nextHeading -= 360
+        if (nextHeading < -180) nextHeading += 360
+        dev.heading = nextHeading
+      }
+    })
+  }
+
+  /** 批量删除多台选中设备，支持一步撤销 */
+  function removeDevicesBatch(ids: string[]): void {
+    const idSet = new Set(ids)
+    if (idSet.size === 0) return
+    commitMutation(draft => {
+      draft.devices = (draft.devices ?? []).filter(d => !idSet.has(d.id))
+    })
+    select({ kind: 'tunnel' })
   }
 
   function duplicateDevice(deviceId: string): void {
@@ -385,6 +586,7 @@ export function useTunnelStudioStore() {
   return {
     doc: documentRef,
     selection: selectionRef,
+    targetBoreId: targetBoreIdRef,
     alignment,
     validationErrors,
     canUndo,
@@ -392,7 +594,11 @@ export function useTunnelStudioStore() {
     selectedBore,
     selectedFacility,
     selectedDevice,
+    selectedDevices,
     select,
+    selectDevices,
+    toggleDeviceSelection,
+    setTargetBoreId,
     undo,
     redo,
     updateTunnelBody,
@@ -410,9 +616,13 @@ export function useTunnelStudioStore() {
     removeFacility,
     duplicateFacility,
     addDevice,
+    fillLaneIndicatorRow,
     addDevicesBatch,
     updateDevice,
+    updateDevicesBatch,
+    mirrorDevicesBatch,
     removeDevice,
+    removeDevicesBatch,
     duplicateDevice,
     resetToDefault,
     exportJson,
