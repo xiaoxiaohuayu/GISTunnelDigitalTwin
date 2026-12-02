@@ -269,6 +269,30 @@ function handleImportJson(raw: string): void {
   }
 }
 
+async function handleAutoPopulate(): Promise<void> {
+  const len = Math.round(store.alignment.value.horizontalLength)
+  const boreCount = store.doc.value.tunnel.bores.length
+  try {
+    await ElMessageBox.confirm(
+      `将根据当前隧道（全长 ${len} m · ${boreCount} 个洞筒）按公路隧道规范自动布设防雨棚、标牌、横洞、停车带以及全套照明、风机、车道指示器、监控、消防和环监设备。操作支持「撤销」恢复。`,
+      '一键智能布设设施与设备',
+      {
+        confirmButtonText: '全套布设（设施 + 设备）',
+        cancelButtonText: '仅布设设备（保留当前设施）',
+        distinguishCancelAndClose: true,
+        type: 'info',
+      },
+    )
+    const res = store.autoPopulateScene('all')
+    showNotice(`已按当前隧道智能布设 ${res.facilityCount} 项设施与 ${res.deviceCount} 台设备`, { canUndo: true })
+  } catch (action) {
+    if (action === 'cancel') {
+      const res = store.autoPopulateScene('devices_only')
+      showNotice(`已保留现有设施，并智能布设 ${res.deviceCount} 台机电设备`, { canUndo: true })
+    }
+  }
+}
+
 async function handleResetDefault(): Promise<void> {
   try {
     await ElMessageBox.confirm(
@@ -304,6 +328,7 @@ async function handleResetDefault(): Promise<void> {
       @preview="navigateTo('studio-preview')"
       @export-json="handleExportJson"
       @import-json="handleImportJson"
+      @auto-populate="handleAutoPopulate"
       @reset-default="handleResetDefault"
       @back-legacy="navigateTo('legacy')"
       @toggle-right="toggleRightPanel"

@@ -18,6 +18,7 @@ const emit = defineEmits<{
   preview: []
   exportJson: []
   importJson: [raw: string]
+  autoPopulate: []
   resetDefault: []
   backLegacy: []
   toggleRight: []
@@ -79,6 +80,16 @@ function onFileChange(event: Event): void {
         >
           <StudioIcon name="upload" :size="13" />
           <span class="hidden md:inline">导入</span>
+        </button>
+        <button
+          type="button"
+          class="studio-tool-btn"
+          aria-label="按当前隧道一键智能布设全套设施与设备"
+          title="按当前隧道实际长度、洞筒与车道自动布设全套设施与机电设备"
+          @click="emit('autoPopulate')"
+        >
+          <StudioIcon name="cpu" :size="13" />
+          <span class="hidden md:inline">一键布设</span>
         </button>
         <button
           type="button"

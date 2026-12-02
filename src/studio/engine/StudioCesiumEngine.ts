@@ -119,12 +119,14 @@ async function buildTerrainProvider(config: TerrainConfig): Promise<TerrainProvi
   return createWorldTerrainAsync({ requestVertexNormals: true })
 }
 
-/** 决定是否需要重建洞口 GLB 的结构指纹（忽略洞口起止文字，避免改文字触发重载） */
+/** 决定是否需要重建洞口 GLB 的结构指纹（忽略洞口起止文字与起始桩号，避免修改时触发洞口重载） */
 function portalStructureKey(doc: TunnelSceneDocument): string {
   return JSON.stringify({
     startPoint: doc.tunnel.startPoint,
     endPoint: doc.tunnel.endPoint,
-    bores: doc.tunnel.bores.map(({ startPortalName: _s, endPortalName: _e, ...rest }) => rest),
+    bores: doc.tunnel.bores.map(
+      ({ startPortalName: _s, endPortalName: _e, startChainage: _c, ...rest }) => rest,
+    ),
   })
 }
 

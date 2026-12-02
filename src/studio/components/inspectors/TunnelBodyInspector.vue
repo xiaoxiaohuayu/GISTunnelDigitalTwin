@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { ref, watch } from 'vue'
 import type { TunnelBodyConfig, TunnelBoreConfig } from '../../schema/tunnelSchema'
 import StudioIcon from '../StudioIcon.vue'
-import type { TunnelAlignmentMetrics } from '../../geometry/alignmentMath'
+import { formatChainage, parseChainage, type TunnelAlignmentMetrics } from '../../geometry/alignmentMath'
 
-defineProps<{
+const props = defineProps<{
   tunnel: TunnelBodyConfig
   alignment: TunnelAlignmentMetrics
 }>()
@@ -15,6 +16,40 @@ const emit = defineEmits<{
   updatePoint: [which: 'startPoint' | 'endPoint', patch: Partial<TunnelBodyConfig['startPoint']>]
   applyVector: [next: { horizontalLength?: number; headingDeg?: number; gradePercent?: number }]
 }>()
+
+// 各洞筒起始桩号标准格式输入框缓存（支持 K10+000 / K372+400 / 10000）
+const boreChainageInputs = ref<Record<string, string>>({})
+const boreChainageErrors = ref<Record<string, string>>({})
+
+watch(
+  () => props.tunnel.bores.map(b => `${b.id}:${b.startChainage}`).join('|'),
+  () => {
+    const next: Record<string, string> = {}
+    for (const b of props.tunnel.bores) {
+      next[b.id] = formatChainage(b.startChainage)
+    }
+    boreChainageInputs.value = next
+    boreChainageErrors.value = {}
+  },
+  { immediate: true },
+)
+
+function commitBoreChainage(boreId: string): void {
+  const raw = boreChainageInputs.value[boreId] ?? ''
+  const parsed = parseChainage(raw)
+  if (parsed === null || parsed < 0 || parsed > 500000) {
+    boreChainageErrors.value = {
+      ...boreChainageErrors.value,
+      [boreId]: '格式无效，请输入如 K10+000 或米数 10000',
+    }
+    return
+  }
+  const { [boreId]: _removed, ...restErrors } = boreChainageErrors.value
+  boreChainageErrors.value = restErrors
+  const rounded = Math.round(parsed * 10) / 10
+  emit('updateBore', boreId, { startChainage: rounded })
+  boreChainageInputs.value = { ...boreChainageInputs.value, [boreId]: formatChainage(rounded) }
+}
 
 function asNum(value: unknown, cb: (num: number) => void): void {
   if (value !== null && value !== undefined && Number.isFinite(Number(value))) {
@@ -91,6 +126,29 @@ function asNum(value: unknown, cb: (num: number) => void): void {
             :placeholder="tunnel.name || '青山隧道'"
             @update:model-value="(value: unknown) => emit('updateBore', bore.id, { endPortalName: String(value ?? '') })"
           />
+        </div>
+        <div class="grid grid-cols-2 gap-2 pt-0.5">
+          <div class="space-y-1">
+            <label class="text-[11px] text-twin-muted block">起始桩号（如 K10+000）</label>
+            <el-input
+              size="small"
+              v-model="boreChainageInputs[bore.id]"
+              placeholder="K10+000 或 10000"
+              @blur="commitBoreChainage(bore.id)"
+              @keyup.enter="commitBoreChainage(bore.id)"
+            />
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] text-twin-muted block">结束桩号（自动）</label>
+            <el-input
+              size="small"
+              :model-value="formatChainage(bore.startChainage + alignment.horizontalLength)"
+              disabled
+            />
+          </div>
+        </div>
+        <div v-if="boreChainageErrors[bore.id]" class="text-[11px] text-[#ff8f80]">
+          {{ boreChainageErrors[bore.id] }}
         </div>
       </div>
     </section>

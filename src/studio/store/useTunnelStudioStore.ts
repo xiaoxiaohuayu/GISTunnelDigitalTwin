@@ -15,6 +15,10 @@ import { createFacilityByType } from '../registry/facilityRegistry'
 import type { DeviceKind, TunnelDeviceItem } from '../devices/deviceSchema'
 import { createBatchDevices, createDefaultDevice } from '../devices/deviceCatalog'
 import { createMissingLaneDevicesForRow, resolveNonOverlappingPlacement } from '../devices/devicePlacement'
+import {
+  generateStandardDevicesForTunnel,
+  generateStandardFacilitiesForTunnel,
+} from '../devices/studioAutoLayout'
 
 const STORAGE_KEY = 'codex-aigis:tunnel-studio:v1'
 const MAX_HISTORY_SIZE = 50
@@ -545,6 +549,27 @@ export function useTunnelStudioStore() {
     select({ kind: 'device', id: copy.id })
   }
 
+  /** 按当前隧道实际几何与洞筒参数一键智能布设标准设施与全套机电设备（支持一步撤销） */
+  function autoPopulateScene(
+    mode: 'all' | 'devices_only' = 'all',
+  ): { facilityCount: number; deviceCount: number } {
+    const tunnel = documentRef.value.tunnel
+    const nextFacilities =
+      mode === 'all' ? generateStandardFacilitiesForTunnel(tunnel) : documentRef.value.facilities
+    const nextDevices = generateStandardDevicesForTunnel(tunnel, nextFacilities)
+    commitMutation(draft => {
+      if (mode === 'all') {
+        draft.facilities = nextFacilities
+      }
+      draft.devices = nextDevices
+    })
+    select({ kind: 'tunnel' })
+    return {
+      facilityCount: mode === 'all' ? nextFacilities.length : 0,
+      deviceCount: nextDevices.length,
+    }
+  }
+
   function resetToDefault(): void {
     commitMutation(draft => {
       const fresh = createDefaultSceneDocument()
@@ -624,6 +649,7 @@ export function useTunnelStudioStore() {
     removeDevice,
     removeDevicesBatch,
     duplicateDevice,
+    autoPopulateScene,
     resetToDefault,
     exportJson,
     importJson,

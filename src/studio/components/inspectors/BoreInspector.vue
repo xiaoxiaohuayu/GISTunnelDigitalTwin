@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { BoreDirection, TunnelBoreConfig } from '../../schema/tunnelSchema'
-import { formatChainage, getBoreRoadWidth } from '../../geometry/alignmentMath'
+import { formatChainage, getBoreRoadWidth, parseChainage } from '../../geometry/alignmentMath'
 import StudioIcon from '../StudioIcon.vue'
 
 const props = defineProps<{
@@ -19,6 +19,31 @@ const emit = defineEmits<{
 
 const roadWidth = computed(() => getBoreRoadWidth(props.bore))
 const endChainageLabel = computed(() => formatChainage(props.bore.startChainage + props.tunnelLength))
+
+// 起始桩号标准格式输入（支持 K10+000 / K372+400 / ZK10+050 或纯米数 10000）
+const startChainageInput = ref('')
+const startChainageError = ref('')
+
+watch(
+  () => props.bore.startChainage,
+  val => {
+    startChainageInput.value = formatChainage(val)
+    startChainageError.value = ''
+  },
+  { immediate: true },
+)
+
+function commitStartChainage(): void {
+  const parsed = parseChainage(startChainageInput.value)
+  if (parsed === null || parsed < 0 || parsed > 500000) {
+    startChainageError.value = '格式无效，请输入如 K10+000、K372+400 或米数 10000'
+    return
+  }
+  startChainageError.value = ''
+  const rounded = Math.round(parsed * 10) / 10
+  emit('update', { startChainage: rounded })
+  startChainageInput.value = formatChainage(rounded)
+}
 
 function asNum(value: unknown, cb: (num: number) => void): void {
   if (value !== null && value !== undefined && Number.isFinite(Number(value))) {
@@ -141,18 +166,17 @@ function asNum(value: unknown, cb: (num: number) => void): void {
           />
         </div>
         <div class="space-y-1">
-          <label class="text-[12px] text-twin-muted block">起始桩号 (m)</label>
-          <el-input-number
+          <label class="text-[12px] text-twin-muted block">起始桩号（如 K10+000）</label>
+          <el-input
             size="small"
-            class="w-full"
-            :min="0"
-            :max="500000"
-            :step="100"
-            :model-value="bore.startChainage"
-            @update:model-value="(value: unknown) => asNum(value, startChainage => emit('update', { startChainage }))"
+            v-model="startChainageInput"
+            placeholder="K10+000 或 10000"
+            @blur="commitStartChainage"
+            @keyup.enter="commitStartChainage"
           />
         </div>
       </div>
+      <div v-if="startChainageError" class="text-[11px] text-[#ff8f80]">{{ startChainageError }}</div>
 
       <div class="px-2.5 py-2 rounded bg-white/4 text-[12px] text-twin-muted space-y-1 tabular">
         <div>路面净宽：{{ roadWidth }} m（{{ bore.laneCount }} × {{ bore.laneWidth }} m）</div>
