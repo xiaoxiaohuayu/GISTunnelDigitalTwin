@@ -127,6 +127,11 @@ function renderLaneIndicatorTexture(state: LaneIndicatorState): string {
       [13, 64], [57, 20], [57, 46], [111, 46],
       [111, 82], [57, 82], [57, 108],
     ])
+  } else if (state === 'right') {
+    drawPolygon([
+      [115, 64], [71, 20], [71, 46], [17, 46],
+      [17, 82], [71, 82], [71, 108],
+    ])
   } else {
     drawPolygon([
       [46, 15], [82, 15], [82, 65], [109, 65],
@@ -668,7 +673,7 @@ export class StudioDeviceRenderer {
     if (device.kind === 'lane_indicator') {
       const state: LaneIndicatorState = device.params?.laneState ?? 'open'
       const frontImage = renderLaneIndicatorTexture(state)
-      const backImage = renderLaneIndicatorTexture(state === 'open' ? 'closed' : 'open')
+      const backImage = renderLaneIndicatorTexture('closed')
       screens.push(ledPlane(this.viewer, modelMatrix, -0.17, 5.85, 0.8, 0.84, frontImage, false, pickId))
       screens.push(ledPlane(this.viewer, modelMatrix, 0.17, 5.85, 0.8, 0.84, backImage, true, pickId))
     }

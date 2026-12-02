@@ -1111,6 +1111,18 @@ export class StudioCesiumEngine {
     this.liveOverlay?.updateEvents(events)
   }
 
+  /** 通过 WASD 键盘方向输入在水平面平滑移动相机 */
+  moveCameraByWASD(rightAxis: number, forwardAxis: number, dtSeconds: number, fast = false): void {
+    if (!this.orbit || dtSeconds <= 0) return
+    const len = Math.hypot(rightAxis, forwardAxis)
+    if (len < 1e-4) return
+    const range = Math.max(8, this.orbit.getRange())
+    const baseSpeed = Math.min(260, Math.max(16, range * 0.6))
+    const speed = baseSpeed * (fast ? 2.2 : 1)
+    const dist = speed * dtSeconds
+    this.orbit.panByMeters((rightAxis / len) * dist, (forwardAxis / len) * dist)
+  }
+
   /** 平滑飞镜定位到隧道内任意洞筒、桩号与横向位置（用于告警/事件/车辆追踪） */
   flyToTunnelPoint(
     boreId: string,

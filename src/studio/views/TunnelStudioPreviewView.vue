@@ -328,7 +328,7 @@ function broadcastSnapshot(): void {
 
 function openControlCenter(): void {
   if (typeof window !== 'undefined') {
-    window.open('/studio/control', '_blank', 'noopener')
+    window.open('#/studio/control', '_blank', 'noopener')
   }
 }
 
@@ -607,7 +607,7 @@ function simulateNewEvent(): void {
     type: 'stopped_vehicle',
     level: 'high',
     title: '突发异常停车占道',
-    description: `${bore.name} ${laneIndex} 车道模拟触发异常停车，后方同车道车辆自动减速排队`,
+    description: `${bore.name} ${laneIndex} 车道模拟触发异常停车，车后 100m 自动放置警示三脚架，后方车辆从旁边车道绕行`,
     boreId: bore.id,
     boreName: bore.name,
     tubeIndex: boreIdx,
@@ -647,9 +647,43 @@ function handleFullscreenChange(): void {
   isFullscreen.value = Boolean(document.fullscreenElement)
 }
 
+const pressedMoveKeys = new Set<string>()
+let moveShiftHeld = false
+let moveRafId: number | null = null
+let moveLastTime = 0
+
+function stopWasdLoop(): void {
+  if (moveRafId !== null) {
+    cancelAnimationFrame(moveRafId)
+    moveRafId = null
+  }
+  pressedMoveKeys.clear()
+}
+
+function stepWasdLoop(now: number): void {
+  if (pressedMoveKeys.size === 0 || !engine) {
+    moveRafId = null
+    return
+  }
+  const dt = Math.min((now - moveLastTime) / 1000, 0.08)
+  moveLastTime = now
+  const forward = (pressedMoveKeys.has('w') ? 1 : 0) - (pressedMoveKeys.has('s') ? 1 : 0)
+  const right = (pressedMoveKeys.has('d') ? 1 : 0) - (pressedMoveKeys.has('a') ? 1 : 0)
+  if (forward !== 0 || right !== 0) {
+    engine.moveCameraByWASD(right, forward, dt, moveShiftHeld)
+  }
+  moveRafId = requestAnimationFrame(stepWasdLoop)
+}
+
 function handleKeydown(event: KeyboardEvent): void {
   const target = event.target as HTMLElement | null
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+  if (
+    target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable)
+  ) {
     return
   }
   if (event.key === 'Escape') {
@@ -663,16 +697,42 @@ function handleKeydown(event: KeyboardEvent): void {
       return
     }
   }
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  const lower = event.key.toLowerCase()
+  if (lower === 'w' || lower === 'a' || lower === 's' || lower === 'd') {
+    event.preventDefault()
+    moveShiftHeld = event.shiftKey
+    pressedMoveKeys.add(lower)
+    if (moveRafId === null) {
+      moveLastTime = performance.now()
+      moveRafId = requestAnimationFrame(stepWasdLoop)
+    }
+    return
+  }
   if (event.key === '1') selectPreset('overview')
   else if (event.key === '2') selectPreset('start_portal')
   else if (event.key === '3') selectPreset('end_portal')
   else if (event.key === '4') selectPreset('interior')
 }
 
+function handleKeyup(event: KeyboardEvent): void {
+  moveShiftHeld = event.shiftKey
+  const lower = event.key.toLowerCase()
+  if (pressedMoveKeys.has(lower)) {
+    pressedMoveKeys.delete(lower)
+    if (pressedMoveKeys.size === 0 && moveRafId !== null) {
+      cancelAnimationFrame(moveRafId)
+      moveRafId = null
+    }
+  }
+}
+
 onMounted(async () => {
   document.addEventListener('fullscreenchange', handleFullscreenChange)
   document.addEventListener('pointerdown', handleDocumentPointerDown)
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('keyup', handleKeyup)
+  window.addEventListener('blur', stopWasdLoop)
 
   // 启动实时联动通道（优先读取 config.json / 本地偏好，默认 BroadcastChannel 双屏联动）
   let defaultWsUrl = ''
@@ -789,7 +849,10 @@ onBeforeUnmount(() => {
   stopDialogDrag()
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
   document.removeEventListener('pointerdown', handleDocumentPointerDown)
+  stopWasdLoop()
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('keyup', handleKeyup)
+  window.removeEventListener('blur', stopWasdLoop)
   if (realtimeToastTimer !== null) window.clearTimeout(realtimeToastTimer)
   realtimeClient?.dispose()
   realtimeClient = null
@@ -1674,7 +1737,7 @@ onBeforeUnmount(() => {
       <div
         class="px-3 py-1 rounded-full bg-[#09101d]/75 border border-solid border-[#25324a]/70 text-[11px] text-[var(--ide-text-muted)]"
       >
-        左键平移 · 右键旋转 · 滚轮缩放 · 快捷键 1–4 切换视角 · 点击右侧事件/告警/车辆即可飞镜定位
+        左键平移 · 右键旋转 · 滚轮缩放 · WASD 移动视角（Shift 加速）· 快捷键 1–4 切换视角
       </div>
     </div>
 

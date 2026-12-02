@@ -34,6 +34,8 @@ export interface TunnelOrbitControllerOptions {
 export interface TunnelOrbitController {
   setTarget: (point: Cartesian3) => void
   getTarget: () => Cartesian3
+  getRange: () => number
+  panByMeters: (rightMeters: number, forwardMeters: number) => void
   dispose: () => void
 }
 
@@ -154,12 +156,8 @@ export function addTunnelOrbitController(options: TunnelOrbitControllerOptions):
     viewer.scene.requestRender()
   }
 
-  function panInHorizontalPlane(dxPx: number, dyPx: number): void {
-    const fovY = viewer.camera.frustum instanceof PerspectiveFrustum
-      ? (viewer.camera.frustum.fovy ?? Math.PI / 3)
-      : Math.PI / 3
-    const metersPerPx = computePanScale(orbitState.range, canvas.clientHeight || window.innerHeight, fovY)
-
+  function panByHorizontalMeters(rightMeters: number, forwardMeters: number): void {
+    if (rightMeters === 0 && forwardMeters === 0) return
     Transforms.eastNorthUpToFixedFrame(target, undefined, scratchEnu)
     Matrix4.multiplyByPointAsVector(scratchEnu, Cartesian3.UNIT_Z, scratchUp)
     Cartesian3.normalize(scratchUp, scratchUp)
@@ -178,11 +176,9 @@ export function addTunnelOrbitController(options: TunnelOrbitControllerOptions):
     Cartesian3.cross(scratchUp, scratchRight, scratchForward)
     Cartesian3.normalize(scratchForward, scratchForward)
 
-    // Dragging mouse right moves the scene right -> moves camera/target left (-right).
-    // Dragging mouse down moves the scene down -> moves camera/target forward/backward along ground plane.
-    const shiftRight = Cartesian3.multiplyByScalar(scratchRight, -dxPx * metersPerPx, scratchDelta)
+    const shiftRight = Cartesian3.multiplyByScalar(scratchRight, rightMeters, scratchDelta)
     Cartesian3.add(target, shiftRight, target)
-    const shiftForward = Cartesian3.multiplyByScalar(scratchForward, dyPx * metersPerPx, scratchDelta)
+    const shiftForward = Cartesian3.multiplyByScalar(scratchForward, forwardMeters, scratchDelta)
     Cartesian3.add(target, shiftForward, target)
 
     // Keep target within reasonable distance of tunnel center (max 4500m) so user never gets lost in space.
@@ -196,6 +192,16 @@ export function addTunnelOrbitController(options: TunnelOrbitControllerOptions):
     }
 
     applyOrbitToCamera()
+  }
+
+  function panInHorizontalPlane(dxPx: number, dyPx: number): void {
+    const fovY = viewer.camera.frustum instanceof PerspectiveFrustum
+      ? (viewer.camera.frustum.fovy ?? Math.PI / 3)
+      : Math.PI / 3
+    const metersPerPx = computePanScale(orbitState.range, canvas.clientHeight || window.innerHeight, fovY)
+    // Dragging mouse right moves the scene right -> moves camera/target left (-right).
+    // Dragging mouse down moves the scene down -> moves camera/target forward/backward along ground plane.
+    panByHorizontalMeters(-dxPx * metersPerPx, dyPx * metersPerPx)
   }
 
   let drag:
@@ -285,6 +291,14 @@ export function addTunnelOrbitController(options: TunnelOrbitControllerOptions):
     },
     getTarget() {
       return Cartesian3.clone(target)
+    },
+    getRange() {
+      return orbitState.range
+    },
+    panByMeters(rightMeters: number, forwardMeters: number) {
+      if (!isInteractive()) return
+      syncStateFromCamera()
+      panByHorizontalMeters(rightMeters, forwardMeters)
     },
     dispose() {
       canvas.removeEventListener('pointerdown', onPointerDown)

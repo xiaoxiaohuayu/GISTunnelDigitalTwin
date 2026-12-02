@@ -299,6 +299,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
         <el-radio-button value="open">绿箭通行</el-radio-button>
         <el-radio-button value="closed">红叉禁行</el-radio-button>
         <el-radio-button value="left">左转引导</el-radio-button>
+        <el-radio-button value="right">右转引导</el-radio-button>
       </el-radio-group>
     </div>
 

@@ -44,7 +44,7 @@ export type DeviceKind =
   | 'distribution_box'
 
 /** 车道指示器显示状态 */
-export type LaneIndicatorState = 'open' | 'closed' | 'left'
+export type LaneIndicatorState = 'open' | 'closed' | 'left' | 'right'
 
 /** 疏散指示牌指向方向 */
 export type EscapeSignDirection = 'center' | 'left' | 'right'
@@ -93,7 +93,7 @@ export interface DeviceRuntimeParams {
   vmsScroll?: VmsScrollMode
   /** 情报板滚动速度（px/s，默认 60） */
   vmsSpeed?: number
-  /** 车道指示器状态：绿箭通行 / 红叉禁行 / 左转 */
+  /** 车道指示器状态：绿箭通行 / 红叉禁行 / 左转 / 右转 */
   laneState?: LaneIndicatorState
   /** 防火门 / 防火卷帘门是否开启（兼容旧字段，优先使用 shutterOpenRatio） */
   shutterOpen?: boolean

@@ -264,10 +264,20 @@ function handleExportJson(): void {
 function handleImportJson(raw: string): void {
   const result = store.importJson(raw)
   if (result.ok) {
-    showNotice('已成功导入场景配置并刷新 3D 视口')
+    if (result.geometryChanged) {
+      window.setTimeout(() => {
+        viewportRef.value?.focusPreset('start_portal')
+      }, 240)
+    }
+    showNotice('已成功导入场景配置并刷新 3D 视口', { canUndo: true })
   } else {
     showNotice(result.error ?? '导入失败，请检查 JSON 文件格式', { tone: 'error', duration: 4500 })
   }
+}
+
+function handleApplyTunnel(nextTunnel: import('../schema/tunnelSchema').TunnelBodyConfig): void {
+  store.applyTunnelBodyConfig(nextTunnel)
+  showNotice('已应用隧道本体配置并刷新 3D 场景', { canUndo: true })
 }
 
 async function handleAutoPopulate(): Promise<void> {
@@ -315,7 +325,7 @@ async function handleResetDefault(): Promise<void> {
 
 function handleOpenControl(): void {
   if (typeof window !== 'undefined') {
-    window.open('/studio/control', '_blank', 'noopener')
+    window.open('#/studio/control', '_blank', 'noopener')
   }
 }
 
@@ -504,11 +514,7 @@ async function handleSampleTerrainElevation(): Promise<void> {
                 :tunnel="store.doc.value.tunnel"
                 :alignment="store.alignment.value"
                 :sampling-terrain="isSamplingTerrain"
-                @update-body="store.updateTunnelBody"
-                @update-arch="store.updatePortalArch"
-                @update-bore="store.updateBore"
-                @update-point="store.updateGeoPoint"
-                @apply-vector="store.applyAlignmentVector"
+                @apply-tunnel="handleApplyTunnel"
                 @sample-terrain="handleSampleTerrainElevation"
               />
 

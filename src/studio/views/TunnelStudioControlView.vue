@@ -159,7 +159,7 @@ function describePatchStatus(patch: Partial<DeviceRuntimeParams>): string {
   if (patch.fanDirection !== undefined) return patch.fanDirection === 'reverse' ? '反转（送风）' : '正转（排风）'
   if (patch.fanSpeed !== undefined) return `转速 ${patch.fanSpeed} rpm`
   if (patch.lightIntensity !== undefined) return `亮度 ${Math.round(patch.lightIntensity * 100)}%`
-  if (patch.laneState !== undefined) return patch.laneState === 'open' ? '绿箭通行' : patch.laneState === 'closed' ? '红叉禁行' : '左转引导'
+  if (patch.laneState !== undefined) return patch.laneState === 'open' ? '绿箭通行' : patch.laneState === 'closed' ? '红叉禁行' : patch.laneState === 'right' ? '右转引导' : '左转引导'
   if (patch.signalState !== undefined) return `信号灯：${patch.signalState}`
   if (patch.shutterOpenRatio !== undefined) return `卷帘门开合度 ${patch.shutterOpenRatio}%`
   if (patch.enabled !== undefined) return patch.enabled ? '已开启运行' : '已关闭停止'
@@ -303,7 +303,7 @@ function applyTransportConnect(): void {
 
 function openPreviewScreen(): void {
   if (typeof window !== 'undefined') {
-    window.open('/studio/preview', '_blank', 'noopener')
+    window.open('#/studio/preview', '_blank', 'noopener')
   }
 }
 
@@ -870,6 +870,7 @@ onBeforeUnmount(() => {
                   <el-radio-button value="open">绿箭通行</el-radio-button>
                   <el-radio-button value="closed">红叉禁行</el-radio-button>
                   <el-radio-button value="left">左转引导</el-radio-button>
+                  <el-radio-button value="right">右转引导</el-radio-button>
                 </el-radio-group>
               </div>
 

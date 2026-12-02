@@ -27,7 +27,10 @@ const emit = defineEmits<{
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
 function triggerImport(): void {
-  fileInputRef.value?.click()
+  if (fileInputRef.value) {
+    fileInputRef.value.value = ''
+    fileInputRef.value.click()
+  }
 }
 
 function onFileChange(event: Event): void {
@@ -41,7 +44,10 @@ function onFileChange(event: Event): void {
     }
     input.value = ''
   }
-  reader.readAsText(file)
+  reader.onerror = () => {
+    input.value = ''
+  }
+  reader.readAsText(file, 'utf-8')
 }
 </script>
 
@@ -49,6 +55,15 @@ function onFileChange(event: Event): void {
   <header
     class="studio-topbar h-[44px] px-3 border-0 border-b border-solid border-[var(--ide-border)] flex items-center justify-between gap-2 shrink-0 min-w-0 z-30"
   >
+    <input
+      ref="fileInputRef"
+      type="file"
+      accept=".json,application/json,text/json"
+      class="sr-only"
+      aria-label="导入场景 JSON 文件"
+      @change="onFileChange"
+    />
+
     <!-- 左侧：品牌标识 + 文件操作（对标乐吾乐/Realibox 顶栏） -->
     <div class="flex items-center gap-2 min-w-0">
       <div class="flex items-center gap-2 shrink-0">
@@ -63,14 +78,6 @@ function onFileChange(event: Event): void {
       <span class="hidden sm:inline-block w-[1px] h-4 bg-[var(--ide-border)] mx-0.5 shrink-0" aria-hidden="true" />
 
       <div class="hidden sm:flex items-center gap-0.5 shrink-0" role="group" aria-label="文件与历史">
-        <input
-          ref="fileInputRef"
-          type="file"
-          accept=".json,application/json"
-          class="hidden"
-          aria-label="导入场景 JSON 文件"
-          @change="onFileChange"
-        />
         <button
           type="button"
           class="studio-tool-btn"

@@ -14,6 +14,7 @@
 import {
   Axis,
   BillboardCollection,
+  BoxGeometry,
   Cartesian2,
   Cartesian3,
   Color,
@@ -41,6 +42,7 @@ import { equipmentShader, setEquipmentLighting } from '../../engines/tunnelSyste
 import { illuminationAt, initialSystems } from '../../engines/tunnelSystemsState'
 import type { TunnelSceneDocument } from '../schema/tunnelSchema'
 import { formatChainage } from '../geometry/alignmentMath'
+import { computeLaneCenters } from '../devices/devicePlacement'
 import {
   pickRandomCruiseSpeed,
   type LiveVehicleSnapshot,
@@ -54,6 +56,9 @@ import {
 interface RuntimeVehicle {
   cfg: MockVehicleConfig
   laneKey: string
+  currentLaneIndex: number
+  currentLateral: number
+  targetLateral: number
   laneSlotIndex: number
   laneSlotTotal: number
   active: boolean
@@ -260,6 +265,15 @@ export function createStudioLiveOverlay(
   let activeEvents: MockTrafficEvent[] = [...initialEvents]
 
   const boreStartMap = new Map(doc.tunnel.bores.map(b => [b.id, b.startChainage]))
+  const boreInfoMap = new Map(
+    doc.tunnel.bores.map(b => [
+      b.id,
+      {
+        direction: b.direction,
+        laneCenters: computeLaneCenters(b),
+      },
+    ]),
+  )
   const gradeRot = Matrix3.fromRotationY(-Math.atan(survey.grade / 100))
   const rotForward = Matrix3.multiply(gradeRot, Matrix3.fromRotationZ(0), new Matrix3())
   const rotBackward = Matrix3.multiply(gradeRot, Matrix3.fromRotationZ(Math.PI), new Matrix3())
@@ -417,6 +431,9 @@ export function createStudioLiveOverlay(
     const rv: RuntimeVehicle = {
       cfg: { ...cfg },
       laneKey,
+      currentLaneIndex: cfg.laneIndex,
+      currentLateral: cfg.lateralOffset,
+      targetLateral: cfg.lateralOffset,
       laneSlotIndex,
       laneSlotTotal,
       active: false,
@@ -451,6 +468,10 @@ export function createStudioLiveOverlay(
         if (i < activeCount) {
           v.active = true
           v.entryCooldown = 0
+          v.currentLaneIndex = v.cfg.laneIndex
+          v.currentLateral = v.cfg.lateralOffset
+          v.targetLateral = v.cfg.lateralOffset
+          v.laneKey = `${v.cfg.boreId}:${v.cfg.laneIndex}`
           v.status = 'normal'
           v.currentSpeedKmh = pickRandomCruiseSpeed(v.cfg.vehicleType, v.cfg.laneIndex)
           v.cfg = { ...v.cfg, cruiseSpeedKmh: v.currentSpeedKmh }
@@ -604,6 +625,91 @@ export function createStudioLiveOverlay(
         scaleByDistance: new NearFarScalar(30, 1.0, 1100, 0.68),
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
       })
+
+      // 异常停车占道事件：在车后 100m 来车方向放置 3D 警示三脚架
+      if (ev.type === 'stopped_vehicle') {
+        const boreInfo = boreInfoMap.get(ev.boreId)
+        let trafficDir: 1 | -1 = 1
+        if (boreInfo?.direction === 'downbound') {
+          trafficDir = -1
+        } else if (boreInfo?.direction === 'bidirectional') {
+          trafficDir = ev.laneIndex <= Math.ceil(boreInfo.laneCenters.length / 2) ? -1 : 1
+        }
+        const tripodStation = ev.station - 100 * trafficDir
+        const tripodBasePos = tunnelPoint(survey, tube, tripodStation, ev.lateralOffset, 0.25)
+        const tripodColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#ff2d20'))
+        const standColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#d0d7e2'))
+        const legAngles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3]
+        for (let l = 0; l < legAngles.length; l++) {
+          const a = legAngles[l]!
+          const legRot = Matrix3.multiply(
+            Matrix3.fromRotationZ(a),
+            Matrix3.fromRotationX(0.38),
+            new Matrix3(),
+          )
+          const legMat = Matrix4.multiply(
+            surveyFrame(survey, tunnelPoint(survey, tube, tripodStation, ev.lateralOffset, 0.48)),
+            Matrix4.fromRotationTranslation(legRot),
+            new Matrix4(),
+          )
+          instances.push(
+            new GeometryInstance({
+              id: `studio-live-event:${ev.id}:tripod-leg-${l}`,
+              geometry: new CylinderGeometry({
+                length: 0.56,
+                topRadius: 0.022,
+                bottomRadius: 0.022,
+                slices: 8,
+                vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+              }),
+              modelMatrix: legMat,
+              attributes: { color: standColor },
+            }),
+          )
+        }
+        const barSpecs: Array<{ dy: number; dz: number; rotX: number }> = [
+          { dy: 0, dz: 0.72, rotX: 0 },
+          { dy: -0.21, dz: 1.06, rotX: Math.PI / 3 },
+          { dy: 0.21, dz: 1.06, rotX: -Math.PI / 3 },
+        ]
+        for (let b = 0; b < barSpecs.length; b++) {
+          const spec = barSpecs[b]!
+          const barMat = Matrix4.multiply(
+            surveyFrame(survey, tunnelPoint(survey, tube, tripodStation, ev.lateralOffset + spec.dy, spec.dz)),
+            Matrix4.fromRotationTranslation(Matrix3.fromRotationX(spec.rotX)),
+            new Matrix4(),
+          )
+          instances.push(
+            new GeometryInstance({
+              id: `studio-live-event:${ev.id}:tripod-bar-${b}`,
+              geometry: new BoxGeometry({
+                minimum: new Cartesian3(-0.03, -0.44, -0.045),
+                maximum: new Cartesian3(0.03, 0.44, 0.045),
+                vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+              }),
+              modelMatrix: barMat,
+              attributes: { color: tripodColor },
+            }),
+          )
+        }
+        eventLabels.add({
+          position: Matrix4.multiplyByPoint(surveyFrame(survey, tripodBasePos), new Cartesian3(0, 0, 1.45), new Cartesian3()),
+          text: '⚠ 警示三脚架 (车后100m)',
+          font: '600 11.5px "PingFang SC", "Microsoft YaHei", sans-serif',
+          style: LabelStyle.FILL_AND_OUTLINE,
+          fillColor: Color.fromCssColorString('#ffe5e0'),
+          outlineColor: Color.fromCssColorString('#1a0808'),
+          outlineWidth: 3,
+          showBackground: true,
+          backgroundColor: Color.fromCssColorString('#b91c1c').withAlpha(0.92),
+          backgroundPadding: new Cartesian2(7, 4),
+          horizontalOrigin: HorizontalOrigin.CENTER,
+          verticalOrigin: VerticalOrigin.BOTTOM,
+          pixelOffset: new Cartesian2(0, -6),
+          scaleByDistance: new NearFarScalar(20, 1.0, 600, 0.65),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        })
+      }
     }
 
     if (instances.length > 0) {
@@ -648,6 +754,10 @@ export function createStudioLiveOverlay(
       ...v.cfg,
       cruiseSpeedKmh: nextSpeed,
     }
+    v.currentLaneIndex = v.cfg.laneIndex
+    v.currentLateral = v.cfg.lateralOffset
+    v.targetLateral = v.cfg.lateralOffset
+    v.laneKey = `${v.cfg.boreId}:${v.cfg.laneIndex}`
     v.station = v.cfg.direction === 1 ? activeMinS : activeMaxS
     v.currentSpeedKmh = nextSpeed
     v.status = 'normal'
@@ -669,7 +779,7 @@ export function createStudioLiveOverlay(
         vehicleType: v.cfg.vehicleType,
         boreId: v.cfg.boreId,
         boreName: v.cfg.boreName,
-        laneIndex: v.cfg.laneIndex,
+        laneIndex: v.currentLaneIndex,
         station: Math.round(v.station),
         chainageLabel: formatChainage(startCh + v.station),
         speedKmh: Math.round(v.currentSpeedKmh),
@@ -743,7 +853,7 @@ export function createStudioLiveOverlay(
         survey,
         picked.cfg.tubeIndex,
         picked.station,
-        picked.cfg.lateralOffset,
+        picked.currentLateral,
         2.55,
       )
 
@@ -828,20 +938,64 @@ export function createStudioLiveOverlay(
           }
         }
 
-        // 前方阻断事件
+        // 前方阻断事件：若有相邻同向车道则自动变道从旁边车道绕行；无相邻车道才排队停车
         for (let eIdx = 0; eIdx < blockingEvents.length; eIdx++) {
           const ev = blockingEvents[eIdx]!
-          if (ev.boreId !== cfg.boreId || ev.laneIndex !== cfg.laneIndex) continue
+          if (ev.boreId !== cfg.boreId || ev.laneIndex !== v.currentLaneIndex) continue
           const ahead = (ev.station - v.station) * dir
-          if (ahead > 0 && ahead < 40) {
-            if (ahead < 10.5) {
-              targetSpeed = 0
-              status = 'stopped'
-            } else {
-              targetSpeed = Math.min(targetSpeed, 18)
-              status = 'slow'
+          if (ahead > 4 && ahead < 115) {
+            const boreInfo = boreInfoMap.get(cfg.boreId)
+            let switched = false
+            if (boreInfo && boreInfo.laneCenters.length >= 2) {
+              const totalLanes = boreInfo.laneCenters.length
+              const half = Math.ceil(totalLanes / 2)
+              const candidates = [v.currentLaneIndex + 1, v.currentLaneIndex - 1].filter(candidateLane => {
+                if (candidateLane < 1 || candidateLane > totalLanes) return false
+                if (boreInfo.direction === 'bidirectional') {
+                  const origIsNeg = v.cfg.laneIndex <= half
+                  const candIsNeg = candidateLane <= half
+                  if (origIsNeg !== candIsNeg) return false
+                }
+                const laneBlocked = blockingEvents.some(
+                  other =>
+                    other.boreId === cfg.boreId &&
+                    other.laneIndex === candidateLane &&
+                    Math.abs(other.station - ev.station) < 55,
+                )
+                if (laneBlocked) return false
+                const targetBucket = laneBuckets.get(`${cfg.boreId}:${candidateLane}`)
+                if (targetBucket?.some(other => Math.abs(other.station - v.station) < 9.5)) {
+                  return false
+                }
+                return true
+              })
+              if (candidates.length > 0) {
+                const nextLane = candidates[0]!
+                v.currentLaneIndex = nextLane
+                v.targetLateral = boreInfo.laneCenters[nextLane - 1] ?? v.targetLateral
+                v.laneKey = `${cfg.boreId}:${nextLane}`
+                targetSpeed = Math.min(targetSpeed, 46)
+                status = 'slow'
+                switched = true
+              }
+            }
+            if (!switched && ahead < 40) {
+              if (ahead < 10.5) {
+                targetSpeed = 0
+                status = 'stopped'
+              } else {
+                targetSpeed = Math.min(targetSpeed, 18)
+                status = 'slow'
+              }
             }
           }
+        }
+
+        // 平滑完成变道横向过渡
+        if (Math.abs(v.targetLateral - v.currentLateral) > 0.01) {
+          v.currentLateral += (v.targetLateral - v.currentLateral) * Math.min(1, delta * 5.0 + 0.08)
+        } else {
+          v.currentLateral = v.targetLateral
         }
 
         // 拥堵缓行区段
@@ -868,7 +1022,7 @@ export function createStudioLiveOverlay(
         }
         v.station = nextS
 
-        const pos = tunnelPoint(survey, cfg.tubeIndex, v.station, cfg.lateralOffset, 0.25)
+        const pos = tunnelPoint(survey, cfg.tubeIndex, v.station, v.currentLateral, 0.25)
         Cartesian3.clone(pos, v.worldPos)
         v.distToCam = Cartesian3.distance(camPos, pos)
         activePool.push(v)
@@ -935,7 +1089,7 @@ export function createStudioLiveOverlay(
             survey,
             cfg.tubeIndex,
             v.station,
-            cfg.lateralOffset,
+            v.currentLateral,
             0.95,
           )
         }

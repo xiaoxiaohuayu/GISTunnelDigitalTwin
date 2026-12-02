@@ -449,7 +449,7 @@ export function createMockTrafficEventsForDoc(doc: TunnelSceneDocument): MockTra
       type: 'stopped_vehicle',
       level: 'high',
       title: '异常停车占道',
-      description: `${b0.name} 1 车道检测到故障小客车异常滞留超过 90 秒，后方同车道车辆已自动减速排队`,
+      description: `${b0.name} 1 车道检测到故障小客车异常滞留，车后 100m 已布设警示三脚架，后方来车自动变道绕行`,
       boreId: b0.id,
       boreName: b0.name,
       tubeIndex: 0,
@@ -662,7 +662,14 @@ export function buildDeviceLiveDetail(
       break
     }
     case 'lane_indicator': {
-      const stateText = device.params?.laneState === 'closed' ? '红叉禁行' : device.params?.laneState === 'left' ? '左转引导' : '绿箭通行'
+      const stateText =
+        device.params?.laneState === 'closed'
+          ? '红叉禁行'
+          : device.params?.laneState === 'left'
+            ? '左转引导'
+            : device.params?.laneState === 'right'
+              ? '右转引导'
+              : '绿箭通行'
       metrics = [
         { label: '当前指示', value: stateText, tone: device.params?.laneState === 'closed' ? 'danger' : 'accent' },
         { label: '通信总线', value: status === 'fault' ? 'RS485 超时' : 'RS485 正常', tone: status === 'fault' ? 'warn' : 'normal' },
@@ -721,15 +728,41 @@ export function buildDeviceLiveDetail(
       ]
       break
     }
-    case 'fire_cabinet':
-    case 'manual_alarm':
-    case 'emergency_phone':
-    case 'speaker': {
+    case 'emergency_phone': {
+      const online = status !== 'fault'
       metrics = [
-        { label: '巡检状态', value: status === 'alarm' ? '触发告警' : '在线正常', tone: status === 'alarm' ? 'danger' : 'accent' },
-        { label: '消防水压 / 回路', value: device.kind === 'fire_cabinet' ? '0.64 MPa' : '24V 正常' },
+        { label: '终端状态', value: status === 'alarm' ? '紧急呼叫中' : online ? '待机在线' : '线路离线', tone: status === 'alarm' ? 'danger' : online ? 'accent' : 'warn' },
+        { label: '通信链路', value: online ? 'VoIP / 光纤正常' : '链路中断', tone: online ? 'normal' : 'warn' },
+        { label: '话机音量', value: '85', unit: 'dB' },
+        { label: '所属分区', value: `${bore?.name ?? '主洞'}应急通信区` },
+      ]
+      break
+    }
+    case 'speaker': {
+      const online = status !== 'fault'
+      metrics = [
+        { label: '功放状态', value: online ? '在线待命' : '功放离线', tone: online ? 'accent' : 'warn' },
+        { label: '定压输出', value: online ? '100' : '0', unit: 'V' },
+        { label: '额定声压', value: '92', unit: 'dB' },
+        { label: '广播分区', value: `${bore?.name ?? '主洞'}广播分区` },
+      ]
+      break
+    }
+    case 'fire_cabinet': {
+      metrics = [
+        { label: '巡检状态', value: status === 'alarm' ? '箱门异常开启' : '在线正常', tone: status === 'alarm' ? 'danger' : 'accent' },
+        { label: '管网水压', value: '0.64', unit: 'MPa' },
         { label: '最近巡检', value: '今日 08:30' },
         { label: '联动分区', value: `${bore?.name ?? '主洞'}消防段` },
+      ]
+      break
+    }
+    case 'manual_alarm': {
+      metrics = [
+        { label: '报警状态', value: status === 'alarm' ? '触发报警' : '正常布防', tone: status === 'alarm' ? 'danger' : 'accent' },
+        { label: '供电回路', value: 'DC 24V 正常' },
+        { label: '最近巡检', value: '今日 08:30' },
+        { label: '联动分区', value: `${bore?.name ?? '主洞'}报警分区` },
       ]
       break
     }

@@ -195,6 +195,13 @@ export function useTunnelStudioStore() {
     })
   }
 
+  /** 一次性应用隧道本体配置（用于编辑面板“应用配置”按钮，避免逐字触发 3D 重建） */
+  function applyTunnelBodyConfig(nextTunnel: TunnelSceneDocument['tunnel']): void {
+    commitMutation(draft => {
+      draft.tunnel = JSON.parse(JSON.stringify(nextTunnel)) as TunnelSceneDocument['tunnel']
+    })
+  }
+
   function updatePortalArch(patch: Partial<TunnelSceneDocument['tunnel']['portalArch']>): void {
     commitMutation(draft => {
       Object.assign(draft.tunnel.portalArch, patch)
@@ -595,22 +602,70 @@ export function useTunnelStudioStore() {
     return JSON.stringify(documentRef.value, null, 2)
   }
 
-  function importJson(rawText: string): { ok: boolean; error?: string } {
+  function importJson(rawText: string): { ok: boolean; error?: string; geometryChanged?: boolean } {
     try {
-      const parsed = JSON.parse(rawText) as Partial<TunnelSceneDocument>
-      if (!parsed || parsed.schemaVersion !== STUDIO_SCHEMA_VERSION || !parsed.tunnel || !parsed.wall || !Array.isArray(parsed.facilities)) {
+      const cleaned = rawText.replace(/^\uFEFF/, '').trim()
+      if (!cleaned) {
+        return { ok: false, error: '导入失败：文件内容为空' }
+      }
+      const parsed = JSON.parse(cleaned) as Partial<TunnelSceneDocument>
+      const versionOk =
+        parsed?.schemaVersion === STUDIO_SCHEMA_VERSION ||
+        String(parsed?.schemaVersion ?? '') === '1' ||
+        parsed?.schemaVersion === undefined
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        !versionOk ||
+        !parsed.tunnel ||
+        !Array.isArray(parsed.tunnel.bores) ||
+        parsed.tunnel.bores.length === 0 ||
+        !parsed.wall ||
+        !Array.isArray(parsed.facilities)
+      ) {
         return { ok: false, error: 'JSON 格式不符合隧道场景编辑器 Schema v1.0 规范' }
       }
+
+      const prevStart = documentRef.value.tunnel.startPoint
+      const prevEnd = documentRef.value.tunnel.endPoint
+      const nextStart = parsed.tunnel.startPoint
+      const nextEnd = parsed.tunnel.endPoint
+      const geometryChanged =
+        !nextStart ||
+        !nextEnd ||
+        prevStart.longitude !== nextStart.longitude ||
+        prevStart.latitude !== nextStart.latitude ||
+        prevEnd.longitude !== nextEnd.longitude ||
+        prevEnd.latitude !== nextEnd.latitude
+
+      const fallback = createDefaultSceneDocument()
       commitMutation(draft => {
         draft.id = parsed.id ?? draft.id
-        draft.tunnel = parsed.tunnel!
-        draft.wall = parsed.wall!
+        draft.tunnel = {
+          ...fallback.tunnel,
+          ...parsed.tunnel!,
+          portalArch: {
+            ...fallback.tunnel.portalArch,
+            ...(parsed.tunnel!.portalArch ?? {}),
+          },
+          bores: parsed.tunnel!.bores,
+        }
+        draft.wall = {
+          ...fallback.wall,
+          ...parsed.wall!,
+        }
         draft.facilities = parsed.facilities!
         draft.devices = Array.isArray(parsed.devices) ? parsed.devices : []
-        draft.extensions = parsed.extensions ?? {}
+        draft.extensions = parsed.extensions && typeof parsed.extensions === 'object' ? parsed.extensions : {}
       })
+      if (
+        targetBoreIdRef.value !== 'auto' &&
+        !parsed.tunnel.bores.some(b => b.id === targetBoreIdRef.value)
+      ) {
+        targetBoreIdRef.value = 'auto'
+      }
       select({ kind: 'tunnel' })
-      return { ok: true }
+      return { ok: true, geometryChanged }
     } catch (error) {
       return { ok: false, error: `JSON 解析失败：${error instanceof Error ? error.message : String(error)}` }
     }
@@ -635,6 +690,7 @@ export function useTunnelStudioStore() {
     undo,
     redo,
     updateTunnelBody,
+    applyTunnelBodyConfig,
     updatePortalArch,
     updateGeoPoint,
     updatePortalElevations,

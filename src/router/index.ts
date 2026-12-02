@@ -74,12 +74,7 @@ export function navigateTo(routeName: AppRouteName): void {
   const target = APP_ROUTES.find(route => route.name === routeName) ?? APP_ROUTES[0]!
   currentRouteName.value = target.name
   document.title = target.title
-
-  if (window.location.protocol !== 'file:') {
-    window.history.pushState({ route: target.name }, '', target.path)
-  } else {
-    window.location.hash = `#${target.path}`
-  }
+  window.location.hash = `#${target.path}`
 }
 
 export function useAppRouter() {
