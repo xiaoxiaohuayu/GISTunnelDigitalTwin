@@ -80,7 +80,7 @@ const activeMonitorTab = ref<'events' | 'alerts' | 'vehicles'>('events')
 const alertFilter = ref<'all' | 'alarm' | 'fault'>('all')
 const trafficVisible = ref(true)
 const trafficPaused = ref(false)
-const trafficDensity = ref<TrafficDensity>('normal')
+const trafficDensity = ref<TrafficDensity>('peak')
 
 const deviceAlerts = ref<MockDeviceAlert[]>([])
 const trafficEvents = ref<MockTrafficEvent[]>([])
@@ -1013,6 +1013,7 @@ onBeforeUnmount(() => {
                 { key: 'low', label: '低峰' },
                 { key: 'normal', label: '正常' },
                 { key: 'high', label: '高峰' },
+                { key: 'peak', label: '百车' },
               ] as const"
               :key="opt.key"
               type="button"

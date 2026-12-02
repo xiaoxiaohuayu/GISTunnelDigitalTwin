@@ -13,7 +13,7 @@ import { computeLaneCenters } from '../devices/devicePlacement'
 
 export type VehicleModelKind = 'car-audi' | 'car-van' | 'car-blue' | 'car-white' | 'car-orange'
 export type VehiclePlateColor = 'blue' | 'green' | 'yellow'
-export type TrafficDensity = 'low' | 'normal' | 'high'
+export type TrafficDensity = 'low' | 'normal' | 'high' | 'peak'
 
 export interface MockVehicleConfig {
   id: string
@@ -144,19 +144,24 @@ export function pickRandomCruiseSpeed(
 }
 
 /**
- * 1. 按当前隧道的洞筒数、车道数与长度生成实时行驶车辆池（支持低峰/正常/高峰动态调度）
+ * 1. 按当前隧道的洞筒数、车道数与长度生成百车级实时行驶车辆池（支持低峰/正常/高峰/百车超高峰动态调度）
  */
 export function createMockVehiclesForDoc(doc: TunnelSceneDocument): MockVehicleConfig[] {
   const length = Math.max(120, Math.round(computeAlignmentMetrics(doc.tunnel.startPoint, doc.tunnel.endPoint).horizontalLength))
   const visibleBores = doc.tunnel.bores.filter(b => b.visible)
   const bores = visibleBores.length > 0 ? visibleBores : doc.tunnel.bores
+  const totalLanes = Math.max(1, bores.reduce((acc, b) => acc + Math.max(1, b.laneCount), 0))
+  // 保证车辆池总容量达到 104~128 辆，同时按单车道最小安全车距封顶防重叠
+  const maxSafePerLane = Math.max(12, Math.floor((length + 320) / 13))
+  const targetPerLane = Math.ceil(108 / totalLanes)
+  const perLane = Math.max(12, Math.min(maxSafePerLane, Math.max(targetPerLane, Math.round(length / 45))))
+
   const vehicles: MockVehicleConfig[] = []
   const span = length + 320
   let seq = 1
 
   bores.forEach((bore, tubeIndex) => {
     const centers = computeLaneCenters(bore)
-    const perLane = Math.max(6, Math.min(9, Math.round(length / 180) + 2))
     const slotGap = span / perLane
 
     centers.forEach((lateralOffset, laneIndex) => {
@@ -185,9 +190,9 @@ export function createMockVehiclesForDoc(doc: TunnelSceneDocument): MockVehicleC
         const plateColorLabel: MockVehicleConfig['plateColorLabel'] =
           plateColor === 'green' ? '绿牌' : plateColor === 'yellow' ? '黄牌' : '蓝牌'
 
-        // 非均匀初始间距抖动，避免像传送带一样等距排列
-        const jitterMeters = (Math.random() - 0.5) * Math.min(36, slotGap * 0.42)
-        const rawOffset = -160 + ((slot + laneIndex * 0.41) % perLane) * slotGap + jitterMeters
+        // 非均匀初始间距抖动，同时严控抖动幅度确保百车密度下不重叠
+        const jitterMeters = (Math.random() - 0.5) * Math.min(10, slotGap * 0.28)
+        const rawOffset = -160 + ((slot + (laneIndex * 0.37) % 1) % perLane) * slotGap + jitterMeters
         const clampedOffset = Math.max(-165, Math.min(length + 165, rawOffset))
 
         vehicles.push({
