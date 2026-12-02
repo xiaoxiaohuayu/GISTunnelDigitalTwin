@@ -1,12 +1,12 @@
 import { computed, ref } from 'vue'
 
 /**
- * 轻量级路由标识：
- * - legacy: 原有隧道数字孪生主视图（保持原逻辑与交互完全不变）
- * - studio: 新版可扩展隧道场景编辑器路由
- * - studio-preview: 场景编辑器实景预览路由（含卫星影像底图与三维地形）
+ * 轻量级应用路由标识：
+ * - studio-preview: 默认首页，实景三维数字孪生运行监控大屏（/ 或 /studio/preview）
+ * - studio: 隧道场景编辑器（/studio）
+ * - studio-control: 独立机电与设施集控台（/studio/control，支持 WebSocket / BroadcastChannel 实时联动）
  */
-export type AppRouteName = 'legacy' | 'studio' | 'studio-preview'
+export type AppRouteName = 'studio-preview' | 'studio' | 'studio-control'
 
 export interface RouteRecord {
   name: AppRouteName
@@ -15,13 +15,14 @@ export interface RouteRecord {
 }
 
 export const APP_ROUTES: readonly RouteRecord[] = [
-  { name: 'legacy', path: '/', title: '隧道数字孪生' },
+  { name: 'studio-preview', path: '/studio/preview', title: '隧道实景数字孪生监控' },
   { name: 'studio', path: '/studio', title: '隧道场景编辑器' },
-  { name: 'studio-preview', path: '/studio/preview', title: '隧道实景预览' },
+  { name: 'studio-control', path: '/studio/control', title: '隧道设备集控中心' },
 ] as const
 
 const STUDIO_PATH_ALIASES = new Set(['/studio', '/scene-editor', '/tunnel-editor'])
-const STUDIO_PREVIEW_PATH_ALIASES = new Set(['/studio/preview', '/scene-preview', '/tunnel-preview'])
+const STUDIO_PREVIEW_PATH_ALIASES = new Set(['/', '/studio/preview', '/scene-preview', '/tunnel-preview'])
+const STUDIO_CONTROL_PATH_ALIASES = new Set(['/studio/control', '/control', '/control-center'])
 
 function normalizePath(rawPath: string): string {
   const cleaned = rawPath.replace(/\/+$/, '') || '/'
@@ -29,24 +30,23 @@ function normalizePath(rawPath: string): string {
 }
 
 /**
- * 同时兼容 History 路径（/studio、/studio/preview）与 Hash 路径（#/studio、#/studio/preview），
- * 确保在开发服务器与静态相对路径部署（base: './'）下均可直接访问。
+ * 同时兼容 History 路径与 Hash 路径，根路径 `/` 默认进入实景预览 `/studio/preview`。
  */
 function resolveRouteFromLocation(): AppRouteName {
-  if (typeof window === 'undefined') return 'legacy'
+  if (typeof window === 'undefined') return 'studio-preview'
 
   const hashPath = window.location.hash.replace(/^#/, '')
   if (hashPath) {
     const normalizedHash = normalizePath(hashPath.split('?')[0] ?? '/')
-    if (STUDIO_PREVIEW_PATH_ALIASES.has(normalizedHash)) return 'studio-preview'
+    if (STUDIO_CONTROL_PATH_ALIASES.has(normalizedHash)) return 'studio-control'
     if (STUDIO_PATH_ALIASES.has(normalizedHash)) return 'studio'
+    if (STUDIO_PREVIEW_PATH_ALIASES.has(normalizedHash)) return 'studio-preview'
   }
 
   const normalizedPathname = normalizePath(window.location.pathname)
-  if (STUDIO_PREVIEW_PATH_ALIASES.has(normalizedPathname)) return 'studio-preview'
+  if (STUDIO_CONTROL_PATH_ALIASES.has(normalizedPathname)) return 'studio-control'
   if (STUDIO_PATH_ALIASES.has(normalizedPathname)) return 'studio'
-
-  return 'legacy'
+  return 'studio-preview'
 }
 
 const currentRouteName = ref<AppRouteName>(resolveRouteFromLocation())
@@ -75,7 +75,6 @@ export function navigateTo(routeName: AppRouteName): void {
   currentRouteName.value = target.name
   document.title = target.title
 
-  // 使用 History API 更新路径，保持 URL 简洁可读
   if (window.location.protocol !== 'file:') {
     window.history.pushState({ route: target.name }, '', target.path)
   } else {
@@ -89,6 +88,7 @@ export function useAppRouter() {
     currentRouteName: computed(() => currentRouteName.value),
     isStudioRoute: computed(() => currentRouteName.value === 'studio'),
     isStudioPreviewRoute: computed(() => currentRouteName.value === 'studio-preview'),
+    isStudioControlRoute: computed(() => currentRouteName.value === 'studio-control'),
     navigateTo,
   }
 }

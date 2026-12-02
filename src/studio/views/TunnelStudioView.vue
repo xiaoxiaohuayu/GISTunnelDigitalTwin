@@ -311,6 +311,12 @@ async function handleResetDefault(): Promise<void> {
     // 用户取消
   }
 }
+
+function handleOpenControl(): void {
+  if (typeof window !== 'undefined') {
+    window.open('/studio/control', '_blank', 'noopener')
+  }
+}
 </script>
 
 <template>
@@ -330,7 +336,7 @@ async function handleResetDefault(): Promise<void> {
       @import-json="handleImportJson"
       @auto-populate="handleAutoPopulate"
       @reset-default="handleResetDefault"
-      @back-legacy="navigateTo('legacy')"
+      @open-control="handleOpenControl"
       @toggle-right="toggleRightPanel"
     />
 

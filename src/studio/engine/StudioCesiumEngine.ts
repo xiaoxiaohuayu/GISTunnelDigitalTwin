@@ -9,8 +9,10 @@
  */
 import {
   BoundingSphere,
+  Cartesian2,
   Cartesian3,
   CesiumTerrainProvider,
+  Color,
   createWorldImageryAsync,
   createWorldTerrainAsync,
   EllipsoidTerrainProvider,
@@ -23,11 +25,13 @@ import {
   ScreenSpaceEventType,
   SingleTileImageryProvider,
   UrlTemplateImageryProvider,
+  VerticalOrigin,
   Viewer,
   WebMapServiceImageryProvider,
   WebMapTileServiceImageryProvider,
   Math as CesiumMath,
 } from 'cesium'
+import type { Entity } from 'cesium'
 import type { ImageryProvider, TerrainProvider } from 'cesium'
 import { loadRuntimeConfig, type ImageryConfig, type TerrainConfig } from '../../config/runtimeConfig'
 import type { TunnelSurvey } from '../../types/tunnel'
@@ -182,6 +186,8 @@ export class StudioCesiumEngine {
   private chainageSpacing = 100
   private deviceRenderer: StudioDeviceRenderer | null = null
   private activeGizmo: { targetId: string; gizmo: ReturnType<typeof createStudioTransformGizmo> } | null = null
+  private highlightEntities: Entity[] = []
+  private highlightTimer: number | null = null
   private gizmoMode: StudioGizmoMode = 'all'
   private currentSurvey: TunnelSurvey | null = null
   private currentDoc: TunnelSceneDocument | null = null
@@ -849,7 +855,7 @@ export class StudioCesiumEngine {
     return { boreId, station: Math.round(bestStation * 10) / 10 }
   }
 
-  /** 平滑定位相机到指定机电设备 */
+  /** 平滑定位相机到指定机电设备（按设备类型自动挑选最佳正视角度，避免隔墙遮挡） */
   focusDevice(device: TunnelDeviceItem): void {
     const viewer = this.viewer
     const survey = this.currentSurvey
@@ -857,16 +863,153 @@ export class StudioCesiumEngine {
 
     const point = computeDeviceAnchorPoint(survey, device)
     const heading = survey.heading ?? 90
+    let camHeading = heading - 18
+    let pitch = -14
+    let range = 18
+
+    if (device.kind === 'vms') {
+      camHeading = heading
+      pitch = -4
+      range = 17
+    } else if (device.kind === 'jet_fan') {
+      camHeading = heading - 8
+      pitch = 6
+      range = 12
+    } else if (device.kind === 'lane_indicator') {
+      camHeading = heading
+      pitch = -3
+      range = 13
+    } else if (device.kind === 'basic_light' || device.kind === 'enhanced_light') {
+      camHeading = heading - 12
+      pitch = 4
+      range = 13
+    } else if (device.kind === 'pedestrian_shutter' || device.kind === 'vehicle_shutter') {
+      camHeading = heading - 26
+      pitch = -8
+      range = 13
+    } else if (device.kind === 'streetlight' || device.kind === 'traffic_signal') {
+      camHeading = heading - 24
+      pitch = -12
+      range = 22
+    }
+
     viewer.camera.flyToBoundingSphere(new BoundingSphere(point, 1), {
       duration: 0.8,
       offset: new HeadingPitchRange(
-        CesiumMath.toRadians(heading - 18),
-        CesiumMath.toRadians(-14),
-        18,
+        CesiumMath.toRadians(camHeading),
+        CesiumMath.toRadians(pitch),
+        range,
       ),
     })
     this.orbit?.setTarget(point)
     viewer.scene.requestRender()
+  }
+
+  /** 清除临时 3D 联动高亮信标 */
+  clearHighlightBeacon(): void {
+    if (this.highlightTimer !== null) {
+      window.clearTimeout(this.highlightTimer)
+      this.highlightTimer = null
+    }
+    const viewer = this.viewer
+    if (viewer && !viewer.isDestroyed()) {
+      for (const entity of this.highlightEntities) {
+        viewer.entities.remove(entity)
+      }
+      viewer.scene.requestRender()
+    }
+    this.highlightEntities = []
+  }
+
+  /** 在 3D 场景中为刚被联动操控的设备/设施渲染 6.5 秒隔墙穿透高亮信标与状态浮标 */
+  highlightRealtimeTarget(options: {
+    targetType: 'device' | 'facility'
+    targetId: string
+    title: string
+    subtitle?: string
+    durationMs?: number
+  }): void {
+    this.clearHighlightBeacon()
+    const viewer = this.viewer
+    const survey = this.currentSurvey
+    const doc = this.currentDoc
+    if (!viewer || viewer.isDestroyed() || !survey || !doc) return
+
+    let anchorPoint: Cartesian3 | null = null
+    let pickId = ''
+    if (options.targetType === 'device') {
+      const dev = (doc.devices ?? []).find(d => d.id === options.targetId)
+      if (!dev) return
+      anchorPoint = computeDeviceAnchorPoint(survey, dev)
+      pickId = `${STUDIO_DEVICE_PICK_PREFIX}${dev.id}`
+    } else {
+      const fac = doc.facilities.find(f => f.id === options.targetId)
+      if (!fac) return
+      anchorPoint = this.computeFacilityAnchor(fac)?.point ?? null
+      pickId = `studio-facility:${fac.id}:beacon`
+    }
+    if (!anchorPoint) return
+
+    const canvas = document.createElement('canvas')
+    canvas.width = 460
+    canvas.height = 112
+    const ctx = canvas.getContext('2d')!
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+    ctx.beginPath()
+    ctx.roundRect(6, 6, canvas.width - 12, canvas.height - 24, 18)
+    ctx.fillStyle = 'rgba(11, 22, 40, 0.92)'
+    ctx.fill()
+    ctx.lineWidth = 3
+    ctx.strokeStyle = '#38d9a9'
+    ctx.stroke()
+
+    ctx.beginPath()
+    ctx.moveTo(canvas.width / 2 - 10, canvas.height - 18)
+    ctx.lineTo(canvas.width / 2 + 10, canvas.height - 18)
+    ctx.lineTo(canvas.width / 2, canvas.height - 4)
+    ctx.closePath()
+    ctx.fillStyle = '#38d9a9'
+    ctx.fill()
+
+    ctx.beginPath()
+    ctx.arc(32, 34, 7, 0, Math.PI * 2)
+    ctx.fillStyle = '#38d9a9'
+    ctx.fill()
+
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '700 24px "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(options.title.slice(0, 22), 50, 34)
+
+    ctx.fillStyle = '#9be8d0'
+    ctx.font = '500 19px "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText((options.subtitle ?? '实时联动已生效').slice(0, 26), 50, 66)
+
+    const beaconPoint = viewer.entities.add({
+      id: pickId,
+      position: anchorPoint,
+      point: {
+        pixelSize: 16,
+        color: Color.fromCssColorString('#38d9a9'),
+        outlineColor: Color.WHITE,
+        outlineWidth: 3,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+      billboard: {
+        image: canvas.toDataURL('image/png'),
+        scale: 0.56,
+        verticalOrigin: VerticalOrigin.BOTTOM,
+        pixelOffset: new Cartesian2(0, -16),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+    })
+    this.highlightEntities.push(beaconPoint)
+    viewer.scene.requestRender()
+
+    this.highlightTimer = window.setTimeout(() => {
+      this.clearHighlightBeacon()
+    }, options.durationMs ?? 6500)
   }
 
   /** 挂载实景运行监控 3D 实时图层（车流、设备告警标牌与交通事件现场） */
@@ -995,6 +1138,7 @@ export class StudioCesiumEngine {
   dispose(): void {
     this.disposed = true
     this.pendingDoc = null
+    this.clearHighlightBeacon()
     this.detachGizmo()
     this.atmosphere?.dispose()
     this.atmosphere = null

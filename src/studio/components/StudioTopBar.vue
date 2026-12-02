@@ -20,7 +20,7 @@ const emit = defineEmits<{
   importJson: [raw: string]
   autoPopulate: []
   resetDefault: []
-  backLegacy: []
+  openControl: []
   toggleRight: []
 }>()
 
@@ -156,12 +156,12 @@ function onFileChange(event: Event): void {
       <button
         type="button"
         class="studio-tool-btn studio-tool-btn--outlined"
-        aria-label="返回旧版数字孪生视图"
-        title="返回旧版视图"
-        @click="emit('backLegacy')"
+        aria-label="打开独立设备集控中心"
+        title="新标签页打开独立设备集控台（支持实时联动）"
+        @click="emit('openControl')"
       >
-        <StudioIcon name="back" :size="13" />
-        <span class="hidden sm:inline">旧版视图</span>
+        <StudioIcon name="sliders" :size="13" />
+        <span class="hidden sm:inline">集控台</span>
       </button>
 
       <button

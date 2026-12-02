@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { loadRuntimeConfig } from '../../config/runtimeConfig'
 import { useAppRouter } from '../../router'
 import { useTunnelStudioStore } from '../store/useTunnelStudioStore'
 import {
@@ -9,6 +10,19 @@ import {
   type StudioCameraPreset,
   type StudioEnvironmentMode,
 } from '../engine/StudioCesiumEngine'
+import {
+  applyRealtimeCommand,
+  createInitialRuntimeState,
+  resolveEffectiveSceneDocument,
+  type RealtimeFocusTarget,
+  type TunnelRuntimeState,
+} from '../realtime/realtimeProtocol'
+import {
+  createTunnelRealtimeClient,
+  readStoredRealtimePreference,
+  type RealtimeConnectionInfo,
+  type TunnelRealtimeClient,
+} from '../realtime/realtimeClient'
 import {
   buildDeviceLiveDetail,
   buildFacilityLiveDetail,
@@ -40,6 +54,21 @@ const atmosphereMode = ref<StudioAtmosphereMode>('sunny')
 const atmosphereMenuOpen = ref(false)
 const atmosphereMenuRef = ref<HTMLDivElement | null>(null)
 const isFullscreen = ref(false)
+
+// 实时联动运行态（WebSocket / 本地 BroadcastChannel，不污染编辑器基准配置）
+const runtimeState = ref<TunnelRuntimeState>(createInitialRuntimeState())
+const realtimeInfo = ref<RealtimeConnectionInfo>({
+  mode: 'broadcast',
+  status: 'disconnected',
+  wsUrl: '',
+  detail: '',
+})
+const realtimeToast = ref('')
+const realtimeToastTarget = ref<RealtimeFocusTarget | null>(null)
+let realtimeToastTimer: number | null = null
+let realtimeClient: TunnelRealtimeClient | null = null
+
+const effectiveDoc = computed(() => resolveEffectiveSceneDocument(store.doc.value, runtimeState.value))
 
 const activeAtmospherePreset = computed(
   () => STUDIO_ATMOSPHERE_PRESETS.find(p => p.value === atmosphereMode.value) ?? STUDIO_ATMOSPHERE_PRESETS[0]!,
@@ -144,10 +173,73 @@ function toggleWalls(): void {
   engine?.setWallsVisible(wallsVisible.value)
 }
 
+function focusRealtimeTarget(target: RealtimeFocusTarget, openCard = true): void {
+  if (target.targetType === 'preset' && target.preset) {
+    selectPreset(target.preset)
+    return
+  }
+  if (target.targetType === 'device' && target.targetId) {
+    const dev = (effectiveDoc.value.devices ?? []).find(d => d.id === target.targetId)
+    if (dev) {
+      engine?.focusDevice(dev)
+      engine?.highlightRealtimeTarget({
+        targetType: 'device',
+        targetId: dev.id,
+        title: target.title,
+        subtitle: target.subtitle,
+      })
+      if (openCard) openDeviceDetail(dev.id)
+    }
+    return
+  }
+  if (target.targetType === 'facility' && target.targetId) {
+    const fac = effectiveDoc.value.facilities.find(f => f.id === target.targetId)
+    if (fac) {
+      engine?.focusFacility(fac)
+      engine?.highlightRealtimeTarget({
+        targetType: 'facility',
+        targetId: fac.id,
+        title: target.title,
+        subtitle: target.subtitle,
+      })
+      if (openCard) openFacilityDetail(fac.id)
+    }
+  }
+}
+
+function showRealtimeToast(message: string, target?: RealtimeFocusTarget): void {
+  realtimeToast.value = message
+  realtimeToastTarget.value = target ?? null
+  if (realtimeToastTimer !== null) window.clearTimeout(realtimeToastTimer)
+  realtimeToastTimer = window.setTimeout(() => {
+    realtimeToast.value = ''
+    realtimeToastTarget.value = null
+    realtimeToastTimer = null
+  }, 5500)
+}
+
+function broadcastSnapshot(): void {
+  if (!realtimeClient) return
+  realtimeClient.send({
+    type: 'state.snapshot',
+    timestamp: Date.now(),
+    source: realtimeClient.source,
+    state: runtimeState.value,
+  })
+}
+
+function openControlCenter(): void {
+  if (typeof window !== 'undefined') {
+    window.open('/studio/control', '_blank', 'noopener')
+  }
+}
+
 function selectAtmosphere(mode: StudioAtmosphereMode): void {
   atmosphereMode.value = mode
+  runtimeState.value = { ...runtimeState.value, atmosphere: mode }
   atmosphereMenuOpen.value = false
   engine?.setAtmosphereMode(mode)
+  broadcastSnapshot()
 }
 
 function handleDocumentPointerDown(event: PointerEvent): void {
@@ -326,11 +418,78 @@ onMounted(async () => {
   document.addEventListener('pointerdown', handleDocumentPointerDown)
   window.addEventListener('keydown', handleKeydown)
 
+  // 启动实时联动通道（优先读取 config.json / 本地偏好，默认 BroadcastChannel 双屏联动）
+  let defaultWsUrl = ''
+  try {
+    const cfg = await loadRuntimeConfig(import.meta.env.BASE_URL, import.meta.env.VITE_CESIUM_ION_TOKEN ?? '')
+    defaultWsUrl = cfg.wsUrl
+  } catch {
+    defaultWsUrl = ''
+  }
+  const pref = readStoredRealtimePreference(defaultWsUrl)
+  realtimeClient = createTunnelRealtimeClient({
+    role: 'preview',
+    initialMode: pref.mode,
+    wsUrl: pref.wsUrl,
+  })
+  realtimeClient.onStatusChange(info => {
+    realtimeInfo.value = info
+  })
+  realtimeClient.onMessage(msg => {
+    if (msg.type === 'state.request') {
+      broadcastSnapshot()
+      return
+    }
+    if (
+      msg.type === 'device.patch' ||
+      msg.type === 'device.batch' ||
+      msg.type === 'facility.patch' ||
+      msg.type === 'atmosphere.set' ||
+      msg.type === 'scenario.trigger' ||
+      msg.type === 'camera.focus' ||
+      msg.type === 'runtime.reset'
+    ) {
+      const result = applyRealtimeCommand(store.doc.value, runtimeState.value, msg)
+      runtimeState.value = result.nextState
+      if (atmosphereMode.value !== result.nextState.atmosphere) {
+        atmosphereMode.value = result.nextState.atmosphere
+        engine?.setAtmosphereMode(result.nextState.atmosphere)
+      }
+      if (msg.type !== 'camera.focus') {
+        void engine?.syncScene(resolveEffectiveSceneDocument(store.doc.value, result.nextState))
+      }
+      if (result.focusTarget) {
+        const shouldFly = msg.type === 'camera.focus' || ('autoFocus' in msg && Boolean(msg.autoFocus))
+        if (shouldFly) {
+          focusRealtimeTarget(result.focusTarget, msg.type === 'camera.focus' || msg.type === 'device.patch')
+        } else if (result.focusTarget.targetType !== 'preset' && result.focusTarget.targetId) {
+          engine?.highlightRealtimeTarget({
+            targetType: result.focusTarget.targetType,
+            targetId: result.focusTarget.targetId,
+            title: result.focusTarget.title,
+            subtitle: result.focusTarget.subtitle,
+          })
+        }
+      }
+      showRealtimeToast(result.summary, result.focusTarget)
+      realtimeClient?.send({
+        type: 'command.ack',
+        commandId: msg.commandId,
+        timestamp: Date.now(),
+        source: realtimeClient.source,
+        ok: result.ok,
+        summary: result.summary,
+      })
+      broadcastSnapshot()
+    }
+  })
+  realtimeClient.connect(pref.mode, pref.wsUrl)
+
   if (!containerRef.value) return
   engine = new StudioCesiumEngine()
   await engine.mount(
     containerRef.value,
-    store.doc.value,
+    effectiveDoc.value,
     {
       onReady: () => {
         isLoading.value = false
@@ -364,7 +523,7 @@ watch(
   async nextDoc => {
     if (!engine) return
     wallsVisible.value = nextDoc.wall.visible
-    await engine.syncScene(nextDoc)
+    await engine.syncScene(resolveEffectiveSceneDocument(nextDoc, runtimeState.value))
     initLiveOperations()
   },
   { deep: true },
@@ -374,6 +533,9 @@ onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
   document.removeEventListener('pointerdown', handleDocumentPointerDown)
   window.removeEventListener('keydown', handleKeydown)
+  if (realtimeToastTimer !== null) window.clearTimeout(realtimeToastTimer)
+  realtimeClient?.dispose()
+  realtimeClient = null
   engine?.dispose()
   engine = null
 })
@@ -442,12 +604,27 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="studio-tool-btn studio-tool-btn--outlined"
-          aria-label="返回隧道场景编辑器"
-          title="返回场景编辑器继续调整配置"
+          aria-label="打开独立机电集控台"
+          :title="`新标签页打开独立集控台（${realtimeInfo.detail || '实时联动'}）`"
+          @click="openControlCenter"
+        >
+          <span
+            class="w-1.5 h-1.5 rounded-full shrink-0"
+            :class="realtimeInfo.status === 'connected' ? 'bg-[#34c98e]' : 'bg-[#f0b15b]'"
+          />
+          <StudioIcon name="sliders" :size="13" />
+          <span>集控台</span>
+        </button>
+
+        <button
+          type="button"
+          class="studio-tool-btn studio-tool-btn--outlined"
+          aria-label="进入隧道场景编辑器"
+          title="进入场景编辑器调整隧道与设备配置"
           @click="navigateTo('studio')"
         >
-          <StudioIcon name="back" :size="13" />
-          <span>返回编辑</span>
+          <StudioIcon name="cube" :size="13" />
+          <span>场景编辑</span>
         </button>
 
         <button
@@ -1044,6 +1221,25 @@ onBeforeUnmount(() => {
       >
         左键平移 · 右键旋转 · 滚轮缩放 · 快捷键 1–4 切换视角 · 点击右侧事件/告警/车辆即可飞镜定位
       </div>
+    </div>
+
+    <!-- 实时联动指令到达提示（附带一键飞镜定位按钮） -->
+    <div
+      v-if="realtimeToast && !isLoading"
+      role="status"
+      class="absolute top-[74px] left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full bg-[#0e1a2e]/92 border border-solid border-[#4ea8ff]/55 text-[12px] text-[#dcebff] flex items-center gap-2 shadow-xl max-w-[calc(100vw-24px)]"
+    >
+      <span class="w-2 h-2 rounded-full bg-[#34c98e] shrink-0" />
+      <span class="truncate">联动已生效：{{ realtimeToast }}</span>
+      <button
+        v-if="realtimeToastTarget"
+        type="button"
+        class="px-2 py-0.5 rounded-full bg-[#2b74ff]/28 hover:bg-[#2b74ff]/45 border border-solid border-[#4ea8ff]/60 text-[#b8d7ff] text-[11px] font-600 cursor-pointer shrink-0 flex items-center gap-1"
+        @click="focusRealtimeTarget(realtimeToastTarget, true)"
+      >
+        <StudioIcon name="crosshair" :size="11" />
+        <span>立即定位</span>
+      </button>
     </div>
 
     <!-- GPU 不支持地形裁切时的温和提示 -->
