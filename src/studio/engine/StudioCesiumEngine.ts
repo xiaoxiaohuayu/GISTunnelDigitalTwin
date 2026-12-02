@@ -11,6 +11,7 @@ import {
   BoundingSphere,
   Cartesian2,
   Cartesian3,
+  Cartographic,
   CesiumTerrainProvider,
   Color,
   createWorldImageryAsync,
@@ -21,6 +22,7 @@ import {
   Ion,
   IonWorldImageryStyle,
   Matrix4,
+  sampleTerrainMostDetailed,
   ScreenSpaceEventHandler,
   ScreenSpaceEventType,
   SingleTileImageryProvider,
@@ -72,6 +74,7 @@ import {
 } from './studioGridChainageRuler'
 import {
   createStudioLiveOverlay,
+  type LiveTrafficPerfStats,
   type StudioLiveOverlayHandle,
 } from '../monitor/studioLiveOverlay'
 import type {
@@ -90,7 +93,7 @@ import {
 } from './studioAtmosphere'
 
 export { STUDIO_ATMOSPHERE_PRESETS }
-export type { StudioAtmosphereMode, StudioEnvironmentMode }
+export type { LiveTrafficPerfStats, StudioAtmosphereMode, StudioEnvironmentMode }
 export type StudioCameraPreset = 'overview' | 'start_portal' | 'end_portal' | 'interior'
 
 export interface StudioEngineOptions {
@@ -505,6 +508,46 @@ export class StudioCesiumEngine {
   /** 兼容旧版白天 / 夜间切换接口 */
   setTimeOfDay(mode: 'day' | 'night'): void {
     this.setAtmosphereMode(mode === 'day' ? 'sunny' : 'night')
+  }
+
+  /** 采样起终点经纬度的实景地形高程，供编辑器一键对齐山体地表 */
+  async samplePortalTerrainElevations(
+    startPoint: { longitude: number; latitude: number },
+    endPoint: { longitude: number; latitude: number },
+  ): Promise<
+    | { ok: true; startElevation: number; endElevation: number }
+    | { ok: false; reason: string }
+  > {
+    const viewer = this.viewer
+    if (!viewer || viewer.isDestroyed()) {
+      return { ok: false, reason: '3D 视口尚未就绪，请稍后再试' }
+    }
+    const terrainProvider = viewer.terrainProvider
+    if (terrainProvider instanceof EllipsoidTerrainProvider) {
+      return { ok: false, reason: '当前为无地形椭球模式，无法采样实景高程' }
+    }
+    try {
+      const cartos = [
+        Cartographic.fromDegrees(startPoint.longitude, startPoint.latitude),
+        Cartographic.fromDegrees(endPoint.longitude, endPoint.latitude),
+      ]
+      await sampleTerrainMostDetailed(terrainProvider, cartos, true)
+      const startH = cartos[0]?.height
+      const endH = cartos[1]?.height
+      if (!Number.isFinite(startH) || !Number.isFinite(endH)) {
+        return { ok: false, reason: '未能获取有效地形高程，请检查网络或地形服务配置' }
+      }
+      return {
+        ok: true,
+        startElevation: Number(startH!.toFixed(2)),
+        endElevation: Number(endH!.toFixed(2)),
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        reason: `地形高程采样失败：${error instanceof Error ? error.message : String(error)}`,
+      }
+    }
   }
 
   /** 当前浏览器/GPU 是否支持洞口地形裁切 */
@@ -1018,6 +1061,7 @@ export class StudioCesiumEngine {
     alerts: readonly MockDeviceAlert[],
     events: readonly MockTrafficEvent[],
     onSnapshots?: (snapshots: LiveVehicleSnapshot[]) => void,
+    onPerfStats?: (stats: LiveTrafficPerfStats) => void,
   ): void {
     this.liveOverlay?.dispose()
     this.liveOverlay = null
@@ -1033,6 +1077,7 @@ export class StudioCesiumEngine {
       alerts,
       events,
       onSnapshots,
+      onPerfStats,
     )
   }
 
@@ -1046,9 +1091,14 @@ export class StudioCesiumEngine {
     this.liveOverlay?.setTrafficPaused(paused)
   }
 
-  /** 动态调节实景运行车流密度（低峰 / 正常 / 高峰） */
+  /** 动态调节实景运行车流密度（低峰 / 正常 / 高峰 / 超高峰 / 500车） */
   setLiveTrafficDensity(density: TrafficDensity): void {
     this.liveOverlay?.setTrafficDensity(density)
+  }
+
+  /** 开关 500 车两级 LOD 渲染（关闭后全部车辆直接加载独立 GLB 压测对比帧率） */
+  setLiveTrafficLodEnabled(enabled: boolean): void {
+    this.liveOverlay?.setTrafficLodEnabled(enabled)
   }
 
   /** 刷新 3D 场景中的设备告警/故障标牌 */

@@ -7,6 +7,7 @@ import { formatChainage, parseChainage, type TunnelAlignmentMetrics } from '../.
 const props = defineProps<{
   tunnel: TunnelBodyConfig
   alignment: TunnelAlignmentMetrics
+  samplingTerrain?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -15,6 +16,7 @@ const emit = defineEmits<{
   updateBore: [boreId: string, patch: Partial<TunnelBoreConfig>]
   updatePoint: [which: 'startPoint' | 'endPoint', patch: Partial<TunnelBodyConfig['startPoint']>]
   applyVector: [next: { horizontalLength?: number; headingDeg?: number; gradePercent?: number }]
+  sampleTerrain: []
 }>()
 
 // 各洞筒起始桩号标准格式输入框缓存（支持 K10+000 / K372+400 / 10000）
@@ -155,9 +157,20 @@ function asNum(value: unknown, cb: (num: number) => void): void {
 
     <!-- 起止经纬度与高程 -->
     <section class="twin-card p-3 space-y-2.5">
-      <div class="studio-section-head">
-        <StudioIcon name="globe" :size="13" />
-        <h3 class="twin-section-title">隧道起止经纬度</h3>
+      <div class="flex items-center justify-between gap-2">
+        <div class="studio-section-head studio-section-head--inline">
+          <StudioIcon name="globe" :size="13" />
+          <h3 class="twin-section-title">隧道起止经纬度</h3>
+        </div>
+        <button
+          type="button"
+          class="px-2 py-1 rounded-[6px] border border-solid border-[#4ea8ff]/45 bg-[#2b74ff]/16 hover:bg-[#2b74ff]/28 text-[#8ec0ff] text-[11px] font-600 cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed"
+          :disabled="samplingTerrain"
+          title="采样当前起终点经纬度的实景地形高程并自动回填"
+          @click="emit('sampleTerrain')"
+        >
+          {{ samplingTerrain ? '采样中…' : '对齐地形高程' }}
+        </button>
       </div>
 
       <div class="text-[11px] font-600 text-twin-accent">开始坐标（起点洞口）</div>

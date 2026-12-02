@@ -25,6 +25,7 @@ const viewportRef = ref<InstanceType<typeof StudioViewport> | null>(null)
 const isCompactViewport = ref(false)
 const leftDrawerOpen = ref(true)
 const rightOpen = ref(true)
+const isSamplingTerrain = ref(false)
 
 const toast = ref<{ message: string; canUndo: boolean; tone: 'info' | 'error' } | null>(null)
 let toastTimer: number | null = null
@@ -317,6 +318,30 @@ function handleOpenControl(): void {
     window.open('/studio/control', '_blank', 'noopener')
   }
 }
+
+async function handleSampleTerrainElevation(): Promise<void> {
+  if (isSamplingTerrain.value) return
+  isSamplingTerrain.value = true
+  try {
+    const { startPoint, endPoint } = store.doc.value.tunnel
+    const res = await viewportRef.value?.samplePortalTerrainElevations(startPoint, endPoint)
+    if (!res) {
+      showNotice('3D 视口尚未就绪，请稍后再试', { tone: 'error' })
+      return
+    }
+    if (!res.ok) {
+      showNotice(res.reason, { tone: 'error', duration: 4000 })
+      return
+    }
+    store.updatePortalElevations(res.startElevation, res.endElevation)
+    showNotice(
+      `已对齐实景地形高程：起点 ${res.startElevation} m，终点 ${res.endElevation} m`,
+      { canUndo: true },
+    )
+  } finally {
+    isSamplingTerrain.value = false
+  }
+}
 </script>
 
 <template>
@@ -478,11 +503,13 @@ function handleOpenControl(): void {
                 v-if="store.selection.value.kind === 'tunnel'"
                 :tunnel="store.doc.value.tunnel"
                 :alignment="store.alignment.value"
+                :sampling-terrain="isSamplingTerrain"
                 @update-body="store.updateTunnelBody"
                 @update-arch="store.updatePortalArch"
                 @update-bore="store.updateBore"
                 @update-point="store.updateGeoPoint"
                 @apply-vector="store.applyAlignmentVector"
+                @sample-terrain="handleSampleTerrainElevation"
               />
 
               <BoreInspector

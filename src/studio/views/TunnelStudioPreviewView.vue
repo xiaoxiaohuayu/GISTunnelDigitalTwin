@@ -6,12 +6,14 @@ import { useTunnelStudioStore } from '../store/useTunnelStudioStore'
 import {
   STUDIO_ATMOSPHERE_PRESETS,
   StudioCesiumEngine,
+  type LiveTrafficPerfStats,
   type StudioAtmosphereMode,
   type StudioCameraPreset,
   type StudioEnvironmentMode,
 } from '../engine/StudioCesiumEngine'
 import {
   applyRealtimeCommand,
+  createCommandId,
   createInitialRuntimeState,
   resolveEffectiveSceneDocument,
   type RealtimeFocusTarget,
@@ -35,7 +37,11 @@ import {
   type MockTrafficEvent,
   type TrafficDensity,
 } from '../monitor/studioMockOperations'
+import type { DeviceRuntimeParams } from '../devices/deviceSchema'
+import { hasDeviceRuntimeControls } from '../devices/deviceCatalog'
+import type { TunnelFacilityItem } from '../schema/tunnelSchema'
 import { formatChainage } from '../geometry/alignmentMath'
+import DeviceControlPanel from '../components/DeviceControlPanel.vue'
 import StudioIcon, { type StudioIconName } from '../components/StudioIcon.vue'
 import '../studio-theme.css'
 
@@ -68,7 +74,22 @@ const realtimeToastTarget = ref<RealtimeFocusTarget | null>(null)
 let realtimeToastTimer: number | null = null
 let realtimeClient: TunnelRealtimeClient | null = null
 
-const effectiveDoc = computed(() => resolveEffectiveSceneDocument(store.doc.value, runtimeState.value))
+function buildPreviewSceneDoc(
+  baseDoc = store.doc.value,
+  state: TunnelRuntimeState = runtimeState.value,
+) {
+  const doc = resolveEffectiveSceneDocument(baseDoc, state)
+  if (doc.wall.visible === wallsVisible.value) return doc
+  return {
+    ...doc,
+    wall: {
+      ...doc.wall,
+      visible: wallsVisible.value,
+    },
+  }
+}
+
+const effectiveDoc = computed(() => buildPreviewSceneDoc(store.doc.value, runtimeState.value))
 
 const activeAtmospherePreset = computed(
   () => STUDIO_ATMOSPHERE_PRESETS.find(p => p.value === atmosphereMode.value) ?? STUDIO_ATMOSPHERE_PRESETS[0]!,
@@ -80,13 +101,78 @@ const activeMonitorTab = ref<'events' | 'alerts' | 'vehicles'>('events')
 const alertFilter = ref<'all' | 'alarm' | 'fault'>('all')
 const trafficVisible = ref(true)
 const trafficPaused = ref(false)
-const trafficDensity = ref<TrafficDensity>('peak')
+const trafficDensity = ref<TrafficDensity>('normal')
+const trafficLodEnabled = ref(false)
+const trafficPerf = ref<LiveTrafficPerfStats>({
+  fps: 0,
+  glbCount: 0,
+  farCount: 0,
+  totalActive: 0,
+  lodEnabled: false,
+})
+const trafficDensityMenuOpen = ref(false)
+const trafficDensityMenuRef = ref<HTMLDivElement | null>(null)
+
+const trafficDensityOptions: readonly {
+  key: TrafficDensity
+  label: string
+  badge: string
+  hint: string
+}[] = [
+  { key: 'low', label: '低峰', badge: '~16车', hint: '低峰稀疏车流（约 16 辆，随机分布）' },
+  { key: 'normal', label: '正常', badge: '~36车', hint: '日常自然车流（约 36 辆，随机均匀分布）' },
+  { key: 'high', label: '高峰', badge: '~100车', hint: '高峰密集车流（约 100 辆）' },
+  { key: 'peak', label: '超高峰', badge: '~240车', hint: '节假日超高峰（约 240 辆）' },
+  { key: 'extreme', label: '500车', badge: '500车', hint: '500 车两级 LOD 极限压测' },
+]
+
+const activeTrafficDensityOption = computed(
+  () => trafficDensityOptions.find(opt => opt.key === trafficDensity.value) ?? trafficDensityOptions[1]!,
+)
 
 const deviceAlerts = ref<MockDeviceAlert[]>([])
 const trafficEvents = ref<MockTrafficEvent[]>([])
 const liveVehicles = ref<LiveVehicleSnapshot[]>([])
-/** 当前在 3D 视口中点击选中的设备/设施详情弹窗数据 */
-const selectedEntityDetail = ref<LiveEntityDetail | null>(null)
+/** 当前在 3D 视口中点击选中的设备/设施标识 */
+const selectedEntity = ref<{ entityType: 'device' | 'facility'; id: string } | null>(null)
+
+const selectedDevice = computed(() => {
+  if (selectedEntity.value?.entityType !== 'device') return null
+  return (effectiveDoc.value.devices ?? []).find(d => d.id === selectedEntity.value!.id) ?? null
+})
+
+const selectedFacility = computed(() => {
+  if (selectedEntity.value?.entityType !== 'facility') return null
+  return effectiveDoc.value.facilities.find(f => f.id === selectedEntity.value!.id) ?? null
+})
+
+const selectedDeviceHasControls = computed(() =>
+  selectedDevice.value ? hasDeviceRuntimeControls(selectedDevice.value.kind) : false,
+)
+
+const selectedEntityHasOverride = computed(() => {
+  if (!selectedEntity.value) return false
+  if (selectedEntity.value.entityType === 'device') {
+    const id = selectedEntity.value.id
+    return Boolean(
+      runtimeState.value.deviceOverrides[id] ||
+        runtimeState.value.deviceVisibility[id] !== undefined,
+    )
+  }
+  return Boolean(runtimeState.value.facilityOverrides[selectedEntity.value.id])
+})
+
+/** 当前在 3D 视口中点击选中的设备/设施实时详情（随运行态控制实时刷新） */
+const selectedEntityDetail = computed<LiveEntityDetail | null>(() => {
+  if (selectedDevice.value) {
+    const bore = effectiveDoc.value.tunnel.bores.find(b => b.id === selectedDevice.value!.boreId)
+    return buildDeviceLiveDetail(selectedDevice.value, bore, deviceAlerts.value)
+  }
+  if (selectedFacility.value) {
+    return buildFacilityLiveDetail(selectedFacility.value, effectiveDoc.value.tunnel.bores)
+  }
+  return null
+})
 
 let engine: StudioCesiumEngine | null = null
 
@@ -143,6 +229,9 @@ const filteredAlerts = computed(() => {
   return deviceAlerts.value.filter(a => a.severity === alertFilter.value)
 })
 
+const MAX_LISTED_VEHICLES = 60
+const displayedVehicles = computed(() => liveVehicles.value.slice(0, MAX_LISTED_VEHICLES))
+
 function initLiveOperations(): void {
   const doc = store.doc.value
   const vehicles = createMockVehiclesForDoc(doc)
@@ -150,12 +239,21 @@ function initLiveOperations(): void {
   const events = createMockTrafficEventsForDoc(doc)
   deviceAlerts.value = alerts
   trafficEvents.value = events
-  engine?.mountLiveOperations(vehicles, alerts, events, snapshots => {
-    liveVehicles.value = snapshots
-  })
+  engine?.mountLiveOperations(
+    vehicles,
+    alerts,
+    events,
+    snapshots => {
+      liveVehicles.value = snapshots
+    },
+    perf => {
+      trafficPerf.value = perf
+    },
+  )
   engine?.setLiveTrafficVisible(trafficVisible.value)
   engine?.setLiveTrafficPaused(trafficPaused.value)
   engine?.setLiveTrafficDensity(trafficDensity.value)
+  engine?.setLiveTrafficLodEnabled(trafficLodEnabled.value)
 }
 
 function selectPreset(preset: StudioCameraPreset): void {
@@ -243,10 +341,17 @@ function selectAtmosphere(mode: StudioAtmosphereMode): void {
 }
 
 function handleDocumentPointerDown(event: PointerEvent): void {
-  if (!atmosphereMenuOpen.value) return
-  const root = atmosphereMenuRef.value
-  if (root && event.target instanceof Node && !root.contains(event.target)) {
-    atmosphereMenuOpen.value = false
+  if (atmosphereMenuOpen.value) {
+    const root = atmosphereMenuRef.value
+    if (root && event.target instanceof Node && !root.contains(event.target)) {
+      atmosphereMenuOpen.value = false
+    }
+  }
+  if (trafficDensityMenuOpen.value) {
+    const root = trafficDensityMenuRef.value
+    if (root && event.target instanceof Node && !root.contains(event.target)) {
+      trafficDensityMenuOpen.value = false
+    }
   }
 }
 
@@ -262,20 +367,167 @@ function toggleTrafficPaused(): void {
 
 function setTrafficDensity(density: TrafficDensity): void {
   trafficDensity.value = density
+  trafficDensityMenuOpen.value = false
+  if (!trafficVisible.value) {
+    trafficVisible.value = true
+    engine?.setLiveTrafficVisible(true)
+  }
   engine?.setLiveTrafficDensity(density)
 }
 
+function toggleTrafficLod(): void {
+  trafficLodEnabled.value = !trafficLodEnabled.value
+  engine?.setLiveTrafficLodEnabled(trafficLodEnabled.value)
+}
+
 function openDeviceDetail(deviceId: string): void {
-  const device = (store.doc.value.devices ?? []).find(d => d.id === deviceId)
-  if (!device) return
-  const bore = store.doc.value.tunnel.bores.find(b => b.id === device.boreId)
-  selectedEntityDetail.value = buildDeviceLiveDetail(device, bore, deviceAlerts.value)
+  const exists = (effectiveDoc.value.devices ?? []).some(d => d.id === deviceId)
+  if (!exists) return
+  selectedEntity.value = { entityType: 'device', id: deviceId }
 }
 
 function openFacilityDetail(facilityId: string): void {
-  const facility = store.doc.value.facilities.find(f => f.id === facilityId)
-  if (!facility) return
-  selectedEntityDetail.value = buildFacilityLiveDetail(facility, store.doc.value.tunnel.bores)
+  const exists = effectiveDoc.value.facilities.some(f => f.id === facilityId)
+  if (!exists) return
+  selectedEntity.value = { entityType: 'facility', id: facilityId }
+}
+
+const entityDialogRef = ref<HTMLElement | null>(null)
+const dialogOffset = ref({ x: 0, y: 0 })
+const isDraggingDialog = ref(false)
+let dialogDragStartX = 0
+let dialogDragStartY = 0
+let dialogOriginX = 0
+let dialogOriginY = 0
+
+function clampDialogOffset(x: number, y: number): { x: number; y: number } {
+  if (typeof window === 'undefined') return { x, y }
+  const el = entityDialogRef.value
+  const halfW = (el?.offsetWidth ?? 420) / 2
+  const halfH = (el?.offsetHeight ?? 480) / 2
+  const maxX = Math.max(0, window.innerWidth / 2 - halfW - 12)
+  const maxY = Math.max(0, window.innerHeight / 2 - halfH - 12)
+  return {
+    x: Math.max(-maxX, Math.min(maxX, x)),
+    y: Math.max(-maxY, Math.min(maxY, y)),
+  }
+}
+
+function onDialogDragMove(event: PointerEvent): void {
+  if (!isDraggingDialog.value) return
+  const nextX = dialogOriginX + (event.clientX - dialogDragStartX)
+  const nextY = dialogOriginY + (event.clientY - dialogDragStartY)
+  dialogOffset.value = clampDialogOffset(nextX, nextY)
+}
+
+function stopDialogDrag(): void {
+  if (!isDraggingDialog.value) return
+  isDraggingDialog.value = false
+  window.removeEventListener('pointermove', onDialogDragMove)
+  window.removeEventListener('pointerup', stopDialogDrag)
+  window.removeEventListener('pointercancel', stopDialogDrag)
+}
+
+function startDialogDrag(event: PointerEvent): void {
+  if (event.button !== 0) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('button, input, textarea, select, a')) return
+  event.preventDefault()
+  isDraggingDialog.value = true
+  dialogDragStartX = event.clientX
+  dialogDragStartY = event.clientY
+  dialogOriginX = dialogOffset.value.x
+  dialogOriginY = dialogOffset.value.y
+  window.addEventListener('pointermove', onDialogDragMove)
+  window.addEventListener('pointerup', stopDialogDrag)
+  window.addEventListener('pointercancel', stopDialogDrag)
+}
+
+function resetDialogPosition(): void {
+  dialogOffset.value = { x: 0, y: 0 }
+}
+
+function closeEntityDetail(): void {
+  stopDialogDrag()
+  resetDialogPosition()
+  selectedEntity.value = null
+}
+
+function updateSelectedDeviceParams(patch: Partial<DeviceRuntimeParams>): void {
+  const dev = selectedDevice.value
+  if (!dev) return
+  const result = applyRealtimeCommand(store.doc.value, runtimeState.value, {
+    type: 'device.patch',
+    commandId: createCommandId('preview-dev'),
+    timestamp: Date.now(),
+    source: realtimeClient?.source ?? { clientId: 'preview-local', role: 'preview' },
+    deviceId: dev.id,
+    patch,
+  })
+  if (!result.ok) return
+  runtimeState.value = result.nextState
+  void engine?.syncScene(buildPreviewSceneDoc(store.doc.value, result.nextState))
+  broadcastSnapshot()
+}
+
+function updateSelectedDeviceVisibility(visible: boolean): void {
+  const dev = selectedDevice.value
+  if (!dev) return
+  const result = applyRealtimeCommand(store.doc.value, runtimeState.value, {
+    type: 'device.patch',
+    commandId: createCommandId('preview-vis'),
+    timestamp: Date.now(),
+    source: realtimeClient?.source ?? { clientId: 'preview-local', role: 'preview' },
+    deviceId: dev.id,
+    patch: {},
+    visible,
+  })
+  if (!result.ok) return
+  runtimeState.value = result.nextState
+  void engine?.syncScene(buildPreviewSceneDoc(store.doc.value, result.nextState))
+  broadcastSnapshot()
+}
+
+function updateSelectedFacility(patch: Partial<TunnelFacilityItem>): void {
+  const fac = selectedFacility.value
+  if (!fac) return
+  const result = applyRealtimeCommand(store.doc.value, runtimeState.value, {
+    type: 'facility.patch',
+    commandId: createCommandId('preview-fac'),
+    timestamp: Date.now(),
+    source: realtimeClient?.source ?? { clientId: 'preview-local', role: 'preview' },
+    facilityId: fac.id,
+    patch,
+  })
+  if (!result.ok) return
+  runtimeState.value = result.nextState
+  void engine?.syncScene(buildPreviewSceneDoc(store.doc.value, result.nextState))
+  broadcastSnapshot()
+}
+
+function resetSelectedEntityRuntime(): void {
+  if (!selectedEntity.value) return
+  const { entityType, id } = selectedEntity.value
+  if (entityType === 'device') {
+    const nextDeviceOverrides = { ...runtimeState.value.deviceOverrides }
+    const nextDeviceVisibility = { ...runtimeState.value.deviceVisibility }
+    delete nextDeviceOverrides[id]
+    delete nextDeviceVisibility[id]
+    runtimeState.value = {
+      ...runtimeState.value,
+      deviceOverrides: nextDeviceOverrides,
+      deviceVisibility: nextDeviceVisibility,
+    }
+  } else {
+    const nextFacilityOverrides = { ...runtimeState.value.facilityOverrides }
+    delete nextFacilityOverrides[id]
+    runtimeState.value = {
+      ...runtimeState.value,
+      facilityOverrides: nextFacilityOverrides,
+    }
+  }
+  void engine?.syncScene(buildPreviewSceneDoc(store.doc.value, runtimeState.value))
+  broadcastSnapshot()
 }
 
 function focusAlert(alert: MockDeviceAlert): void {
@@ -290,9 +542,6 @@ function toggleAlertResolved(alertId: string): void {
     a.id === alertId ? { ...a, resolved: !a.resolved } : a,
   )
   engine?.updateLiveAlerts(deviceAlerts.value)
-  if (selectedEntityDetail.value?.entityType === 'device') {
-    openDeviceDetail(selectedEntityDetail.value.id)
-  }
 }
 
 function simulateNewAlert(): void {
@@ -403,9 +652,16 @@ function handleKeydown(event: KeyboardEvent): void {
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
     return
   }
-  if (event.key === 'Escape' && atmosphereMenuOpen.value) {
-    atmosphereMenuOpen.value = false
-    return
+  if (event.key === 'Escape') {
+    if (atmosphereMenuOpen.value || trafficDensityMenuOpen.value) {
+      atmosphereMenuOpen.value = false
+      trafficDensityMenuOpen.value = false
+      return
+    }
+    if (selectedEntity.value) {
+      closeEntityDetail()
+      return
+    }
   }
   if (event.key === '1') selectPreset('overview')
   else if (event.key === '2') selectPreset('start_portal')
@@ -456,7 +712,7 @@ onMounted(async () => {
         engine?.setAtmosphereMode(result.nextState.atmosphere)
       }
       if (msg.type !== 'camera.focus') {
-        void engine?.syncScene(resolveEffectiveSceneDocument(store.doc.value, result.nextState))
+        void engine?.syncScene(buildPreviewSceneDoc(store.doc.value, result.nextState))
       }
       if (result.focusTarget) {
         const shouldFly = msg.type === 'camera.focus' || ('autoFocus' in msg && Boolean(msg.autoFocus))
@@ -523,13 +779,14 @@ watch(
   async nextDoc => {
     if (!engine) return
     wallsVisible.value = nextDoc.wall.visible
-    await engine.syncScene(resolveEffectiveSceneDocument(nextDoc, runtimeState.value))
+    await engine.syncScene(buildPreviewSceneDoc(nextDoc, runtimeState.value))
     initLiveOperations()
   },
   { deep: true },
 )
 
 onBeforeUnmount(() => {
+  stopDialogDrag()
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
   document.removeEventListener('pointerdown', handleDocumentPointerDown)
   window.removeEventListener('keydown', handleKeydown)
@@ -575,6 +832,23 @@ onBeforeUnmount(() => {
             <span>{{ statsSummary.devices }} 设备</span>
             <span class="hidden sm:inline text-[var(--ide-text-muted)]">·</span>
             <span class="hidden sm:inline text-[#7eb0ff]">在途 {{ liveVehicles.length }} 车 · 均速 {{ avgSpeedKmh }} km/h</span>
+            <span class="text-[var(--ide-text-muted)]">·</span>
+            <span
+              class="font-600 tabular"
+              :class="
+                trafficPerf.fps >= 45
+                  ? 'text-[#34c98e]'
+                  : trafficPerf.fps >= 25
+                    ? 'text-[#f0b15b]'
+                    : 'text-[#ff7b72]'
+              "
+              :title="`实时帧率：${trafficPerf.fps} FPS（GLB 3D 车模 ${trafficPerf.glbCount} 台 / 远景合批 ${trafficPerf.farCount} 台）`"
+            >
+              {{ trafficPerf.fps || '--' }} FPS
+              <span class="font-400 text-[var(--ide-text-muted)]">
+                (GLB {{ trafficPerf.glbCount }}<template v-if="trafficPerf.farCount > 0"> + 远景 {{ trafficPerf.farCount }}</template>)
+              </span>
+            </span>
             <span class="hidden md:inline text-[var(--ide-text-muted)]">·</span>
             <span class="hidden md:inline text-[#34c98e]">在线率 {{ deviceOnlineRate }}%</span>
           </div>
@@ -639,11 +913,16 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <!-- 左侧悬浮：点击 3D 设备/设施后弹出的实时遥测与状态详情卡片 -->
+    <!-- 屏幕正中央可拖动弹窗：点击 3D 设备/设施后弹出的实时遥测详情与共用控制面板 -->
     <section
       v-if="selectedEntityDetail && !isLoading && !errorMessage"
-      aria-label="设备与设施实时详情"
-      class="absolute top-[74px] left-3 z-20 w-[328px] max-w-[calc(100vw-24px)] rounded-[12px] bg-[#0e1420]/92 backdrop-blur-md border border-solid shadow-2xl overflow-hidden"
+      ref="entityDialogRef"
+      role="dialog"
+      aria-label="设备与设施实时详情与控制"
+      class="absolute top-1/2 left-1/2 z-30 w-[420px] max-w-[calc(100vw-32px)] max-h-[min(82vh,680px)] flex flex-col rounded-[12px] bg-[#0e1420]/94 backdrop-blur-md border border-solid shadow-2xl overflow-hidden"
+      :style="{
+        transform: `translate(calc(-50% + ${dialogOffset.x}px), calc(-50% + ${dialogOffset.y}px))`,
+      }"
       :class="
         selectedEntityDetail.status === 'alarm'
           ? 'border-[#f06e64]/65'
@@ -652,7 +931,13 @@ onBeforeUnmount(() => {
             : 'border-[#4ea8ff]/50'
       "
     >
-      <div class="px-3.5 py-2.5 bg-white/4 border-0 border-b border-solid border-white/10 flex items-start justify-between gap-2">
+      <div
+        class="px-3.5 py-2.5 bg-white/4 border-0 border-b border-solid border-white/10 flex items-start justify-between gap-2 shrink-0"
+        :class="isDraggingDialog ? 'cursor-grabbing' : 'cursor-grab'"
+        title="按住标题栏可拖动弹窗位置，双击恢复居中"
+        @pointerdown="startDialogDrag"
+        @dblclick="resetDialogPosition"
+      >
         <div class="min-w-0">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span
@@ -685,13 +970,13 @@ onBeforeUnmount(() => {
           type="button"
           class="studio-icon-btn shrink-0"
           aria-label="关闭详情弹窗"
-          @click="selectedEntityDetail = null"
+          @click="closeEntityDetail"
         >
           <StudioIcon name="x" :size="14" />
         </button>
       </div>
 
-      <div class="p-3 space-y-2.5">
+      <div class="flex-1 min-h-0 overflow-y-auto studio-scroll p-3 space-y-3">
         <!-- 若当前设备存在活跃告警/故障，醒目展示并支持一键处置 -->
         <div
           v-if="selectedEntityDetail.activeAlert"
@@ -748,27 +1033,123 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <!-- 设备实时控制（复用场景编辑器同款控制组件，仅作用于预览运行态） -->
+        <div
+          v-if="selectedDevice"
+          class="p-2.5 rounded-[9px] bg-white/4 border border-solid border-white/10 space-y-2.5"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div class="studio-section-head studio-section-head--inline">
+              <StudioIcon name="settings" :size="13" />
+              <h3 class="twin-section-title m-0">设备实时控制</h3>
+            </div>
+            <el-switch
+              size="small"
+              :model-value="selectedDevice.visible"
+              active-text="显示"
+              @update:model-value="(v: unknown) => updateSelectedDeviceVisibility(Boolean(v))"
+            />
+          </div>
+
+          <DeviceControlPanel
+            v-if="selectedDeviceHasControls"
+            :device="selectedDevice"
+            mode="preview"
+            @update-params="updateSelectedDeviceParams"
+          />
+          <p v-else class="m-0 text-[11px] text-[var(--ide-text-muted)]">
+            该设备为监测或被动类终端，支持控制显示状态与查看实时遥测。
+          </p>
+        </div>
+
+        <!-- 设施实时控制（仅作用于预览运行态） -->
+        <div
+          v-else-if="selectedFacility"
+          class="p-2.5 rounded-[9px] bg-white/4 border border-solid border-white/10 space-y-2.5"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div class="studio-section-head studio-section-head--inline">
+              <StudioIcon name="settings" :size="13" />
+              <h3 class="twin-section-title m-0">设施实时控制</h3>
+            </div>
+            <el-switch
+              size="small"
+              :model-value="selectedFacility.visible"
+              active-text="显示"
+              @update:model-value="(v: unknown) => updateSelectedFacility({ visible: Boolean(v) })"
+            />
+          </div>
+
+          <div
+            v-if="selectedFacility.type === 'connecting_passage'"
+            class="flex items-center justify-between"
+          >
+            <span class="text-[11.5px] text-twin-muted">显示导流标线</span>
+            <el-switch
+              size="small"
+              :model-value="selectedFacility.showMarkings"
+              @update:model-value="(v: unknown) => updateSelectedFacility({ showMarkings: Boolean(v) })"
+            />
+          </div>
+
+          <div
+            v-else-if="selectedFacility.type === 'parking_bay'"
+            class="flex items-center justify-between"
+          >
+            <span class="text-[11.5px] text-twin-muted">显示停车带标线与 P 标志</span>
+            <el-switch
+              size="small"
+              :model-value="selectedFacility.showSignage"
+              @update:model-value="(v: unknown) => updateSelectedFacility({ showSignage: Boolean(v) })"
+            />
+          </div>
+
+          <div v-else-if="selectedFacility.type === 'rain_canopy'" class="space-y-1">
+            <div class="flex justify-between text-[11.5px] text-twin-muted">
+              <span>顶棚透明度</span>
+              <span class="tabular">{{ Math.round(selectedFacility.roofOpacity * 100) }}%</span>
+            </div>
+            <el-slider
+              size="small"
+              :min="0.2"
+              :max="0.95"
+              :step="0.05"
+              :model-value="selectedFacility.roofOpacity"
+              @update:model-value="(v: unknown) => Number.isFinite(Number(v)) && updateSelectedFacility({ roofOpacity: Number(v) })"
+            />
+          </div>
+        </div>
+
         <p v-if="selectedEntityDetail.description" class="m-0 text-[11px] text-[var(--ide-text-muted)] leading-relaxed">
           {{ selectedEntityDetail.description }}
         </p>
+      </div>
 
-        <div class="flex items-center gap-1.5 pt-0.5">
-          <button
-            type="button"
-            class="flex-1 py-1.5 rounded-[7px] bg-[#2b74ff]/24 hover:bg-[#2b74ff]/38 border border-solid border-[#4ea8ff]/50 text-[#9bc5ff] text-[11.5px] font-500 cursor-pointer flex items-center justify-center gap-1"
-            @click="engine?.flyToTunnelPoint(selectedEntityDetail.boreId, selectedEntityDetail.station, selectedEntityDetail.lateralOffset, selectedEntityDetail.heightOffset, 18)"
-          >
-            <StudioIcon name="crosshair" :size="12" />
-            <span>近景定位</span>
-          </button>
-          <button
-            type="button"
-            class="px-3 py-1.5 rounded-[7px] bg-white/6 hover:bg-white/12 border border-solid border-white/12 text-[var(--ide-text-secondary)] text-[11.5px] cursor-pointer"
-            @click="selectedEntityDetail = null"
-          >
-            关闭
-          </button>
-        </div>
+      <div class="px-3 py-2.5 bg-white/3 border-0 border-t border-solid border-white/10 flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          class="flex-1 py-1.5 rounded-[7px] bg-[#2b74ff]/24 hover:bg-[#2b74ff]/38 border border-solid border-[#4ea8ff]/50 text-[#9bc5ff] text-[11.5px] font-500 cursor-pointer flex items-center justify-center gap-1"
+          @click="engine?.flyToTunnelPoint(selectedEntityDetail.boreId, selectedEntityDetail.station, selectedEntityDetail.lateralOffset, selectedEntityDetail.heightOffset, 18)"
+        >
+          <StudioIcon name="crosshair" :size="12" />
+          <span>近景定位</span>
+        </button>
+        <button
+          v-if="selectedEntityHasOverride"
+          type="button"
+          class="px-3 py-1.5 rounded-[7px] bg-white/6 hover:bg-white/12 border border-solid border-white/12 text-[#fbd49d] text-[11.5px] cursor-pointer"
+          title="清除当前设备/设施的预览运行态修改，恢复场景默认状态"
+          @click="resetSelectedEntityRuntime"
+        >
+          恢复默认
+        </button>
+        <button
+          type="button"
+          class="px-3 py-1.5 rounded-[7px] bg-white/6 hover:bg-white/12 border border-solid border-white/12 text-[var(--ide-text-secondary)] text-[11.5px] cursor-pointer"
+          @click="closeEntityDetail"
+        >
+          关闭
+        </button>
       </div>
     </section>
 
@@ -1007,17 +1388,13 @@ onBeforeUnmount(() => {
       <!-- Tab 3: 实时车辆清单 -->
       <div v-else class="flex-1 min-h-0 flex flex-col">
         <div class="px-2.5 py-1.5 flex items-center justify-between gap-1.5 border-0 border-b border-solid border-white/6 shrink-0">
-          <div class="flex items-center gap-1" role="group" aria-label="车流密度">
+          <div class="flex items-center gap-1 flex-wrap" role="group" aria-label="车流密度">
             <button
-              v-for="opt in [
-                { key: 'low', label: '低峰' },
-                { key: 'normal', label: '正常' },
-                { key: 'high', label: '高峰' },
-                { key: 'peak', label: '百车' },
-              ] as const"
+              v-for="opt in trafficDensityOptions"
               :key="opt.key"
               type="button"
-              class="px-2 py-0.5 rounded text-[10.5px] border-0 cursor-pointer"
+              :title="opt.hint"
+              class="px-1.5 py-0.5 rounded text-[10.5px] border-0 cursor-pointer"
               :class="
                 trafficDensity === opt.key
                   ? 'bg-[#2b74ff]/28 text-white font-600'
@@ -1033,13 +1410,21 @@ onBeforeUnmount(() => {
             class="px-2 py-0.5 rounded bg-white/6 hover:bg-white/14 border border-solid border-white/12 text-[10.5px] text-[var(--ide-text)] cursor-pointer shrink-0"
             @click="toggleTrafficPaused"
           >
-            {{ trafficPaused ? '继续车流' : '暂停车流' }}
+            {{ trafficPaused ? '继续' : '暂停' }}
           </button>
+        </div>
+
+        <div
+          v-if="liveVehicles.length > MAX_LISTED_VEHICLES"
+          class="px-2.5 py-1 bg-white/3 border-0 border-b border-solid border-white/6 text-[10.5px] text-[var(--ide-text-muted)] flex items-center justify-between tabular shrink-0"
+        >
+          <span>展示前 {{ MAX_LISTED_VEHICLES }} / 共 {{ liveVehicles.length }} 辆</span>
+          <span class="text-[#7eb0ff]">近景GLB + 远景合批</span>
         </div>
 
         <div class="flex-1 overflow-y-auto studio-scroll p-2 space-y-1.5">
           <button
-            v-for="veh in liveVehicles"
+            v-for="veh in displayedVehicles"
             :key="veh.id"
             type="button"
             class="w-full px-2.5 py-2 rounded-[8px] bg-white/4 hover:bg-white/9 border border-solid border-white/8 text-left cursor-pointer transition flex items-center justify-between gap-2"
@@ -1191,7 +1576,7 @@ onBeforeUnmount(() => {
 
         <span class="hidden md:inline-block w-[1px] h-5 bg-[var(--ide-border)]" aria-hidden="true" />
 
-        <!-- 车流显隐 + 墙体显隐 -->
+        <!-- 车流显隐 + 车流密度快捷切换 + 墙体显隐 -->
         <div class="flex items-center gap-1">
           <button
             type="button"
@@ -1202,6 +1587,75 @@ onBeforeUnmount(() => {
           >
             <StudioIcon name="vehicle-passage" :size="13" />
             <span>车流 {{ trafficVisible ? '开' : '关' }}</span>
+          </button>
+
+          <div ref="trafficDensityMenuRef" class="relative">
+            <button
+              type="button"
+              class="studio-tool-btn studio-tool-btn--outlined"
+              :class="{ 'studio-tool-btn--active': trafficDensityMenuOpen || trafficDensity === 'extreme' }"
+              aria-haspopup="menu"
+              :aria-expanded="trafficDensityMenuOpen"
+              :title="`当前车流档位：${activeTrafficDensityOption.hint}，点击切换车流密度`"
+              @click="trafficDensityMenuOpen = !trafficDensityMenuOpen"
+            >
+              <span class="tabular">{{ activeTrafficDensityOption.label }}</span>
+              <StudioIcon
+                name="chevron-down"
+                :size="12"
+                class="transition-transform duration-150 opacity-75"
+                :class="{ 'rotate-180': trafficDensityMenuOpen }"
+              />
+            </button>
+
+            <div
+              v-if="trafficDensityMenuOpen"
+              role="menu"
+              aria-label="选择车流密度档位"
+              class="absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 z-30 w-[212px] p-2 rounded-[11px] bg-[#0e1420]/96 backdrop-blur-md border border-solid border-[#2b3952]/90 shadow-2xl"
+            >
+              <div class="px-1.5 pb-1.5 mb-1.5 flex items-center justify-between border-0 border-b border-solid border-white/8 text-[11px] text-[var(--ide-text-muted)]">
+                <span>车流密度</span>
+                <span class="text-[10.5px] text-[#7eb0ff] tabular">在途 {{ liveVehicles.length }} 辆</span>
+              </div>
+              <div class="space-y-1">
+                <button
+                  v-for="opt in trafficDensityOptions"
+                  :key="opt.key"
+                  type="button"
+                  role="menuitemradio"
+                  :aria-checked="trafficDensity === opt.key"
+                  :title="opt.hint"
+                  class="w-full px-2.5 py-1.5 rounded-[7px] border border-solid text-[11.5px] cursor-pointer transition flex items-center justify-between"
+                  :class="
+                    trafficDensity === opt.key
+                      ? 'bg-[#2b74ff]/28 border-[#4ea8ff]/75 text-white font-600'
+                      : 'bg-white/4 border-white/8 text-[var(--ide-text-secondary)] hover:bg-white/10 hover:text-white'
+                  "
+                  @click="setTrafficDensity(opt.key)"
+                >
+                  <span>{{ opt.label }}</span>
+                  <span class="text-[10.5px] opacity-80 tabular">{{ opt.badge }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class="studio-tool-btn studio-tool-btn--outlined"
+            :class="{
+              'studio-tool-btn--active': trafficLodEnabled,
+              '!border-[#f06e64]/70 !bg-[#e5484d]/22 !text-[#ffb8b2]': !trafficLodEnabled,
+            }"
+            :title="
+              trafficLodEnabled
+                ? '当前已开启两级 LOD（近景 56 台 GLB + 远景单 DrawCall 合批），点击关闭以测试全量 500 台 GLB 帧率'
+                : '当前已关闭 LOD（全量 500 台独立 GLB 压测中），点击重新开启两级 LOD 加速'
+            "
+            @click="toggleTrafficLod"
+          >
+            <span>{{ trafficLodEnabled ? 'LOD 开' : 'LOD 关·全GLB' }}</span>
           </button>
 
           <button

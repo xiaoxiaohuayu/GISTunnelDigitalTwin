@@ -13,7 +13,7 @@ import { computeLaneCenters } from '../devices/devicePlacement'
 
 export type VehicleModelKind = 'car-audi' | 'car-van' | 'car-blue' | 'car-white' | 'car-orange'
 export type VehiclePlateColor = 'blue' | 'green' | 'yellow'
-export type TrafficDensity = 'low' | 'normal' | 'high' | 'peak'
+export type TrafficDensity = 'low' | 'normal' | 'high' | 'peak' | 'extreme'
 
 export interface MockVehicleConfig {
   id: string
@@ -144,32 +144,40 @@ export function pickRandomCruiseSpeed(
 }
 
 /**
- * 1. 按当前隧道的洞筒数、车道数与长度生成百车级实时行驶车辆池（支持低峰/正常/高峰/百车超高峰动态调度）
+ * 1. 按当前隧道的洞筒数、车道数与长度生成 500 车级实时行驶车辆池（支持低峰/正常/高峰/超高峰/500车五档动态调度）
  */
 export function createMockVehiclesForDoc(doc: TunnelSceneDocument): MockVehicleConfig[] {
+  const TARGET_POOL_SIZE = 500
   const length = Math.max(120, Math.round(computeAlignmentMetrics(doc.tunnel.startPoint, doc.tunnel.endPoint).horizontalLength))
   const visibleBores = doc.tunnel.bores.filter(b => b.visible)
   const bores = visibleBores.length > 0 ? visibleBores : doc.tunnel.bores
   const totalLanes = Math.max(1, bores.reduce((acc, b) => acc + Math.max(1, b.laneCount), 0))
-  // 保证车辆池总容量达到 104~128 辆，同时按单车道最小安全车距封顶防重叠
-  const maxSafePerLane = Math.max(12, Math.floor((length + 320) / 13))
-  const targetPerLane = Math.ceil(108 / totalLanes)
-  const perLane = Math.max(12, Math.min(maxSafePerLane, Math.max(targetPerLane, Math.round(length / 45))))
+
+  const basePerLane = Math.floor(TARGET_POOL_SIZE / totalLanes)
+  const remainder = TARGET_POOL_SIZE % totalLanes
+  const maxPerLane = basePerLane + (remainder > 0 ? 1 : 0)
+  // 动态延展洞口前后虚拟引道走廊，确保 500 辆车按 >=11.2m 安全间距均匀排布、绝不初始重叠
+  const span = Math.max(length + 340, maxPerLane * 11.2)
+  const halfExtra = (span - length) / 2
+  const minStation = -halfExtra
+  const maxStation = length + halfExtra
 
   const vehicles: MockVehicleConfig[] = []
-  const span = length + 320
   let seq = 1
+  let globalLaneIdx = 0
 
   bores.forEach((bore, tubeIndex) => {
     const centers = computeLaneCenters(bore)
-    const slotGap = span / perLane
 
     centers.forEach((lateralOffset, laneIndex) => {
+      const laneCount = basePerLane + (globalLaneIdx < remainder ? 1 : 0)
+      globalLaneIdx += 1
+      const slotGap = span / Math.max(1, laneCount)
       let direction: 1 | -1 = 1
       if (bore.direction === 'downbound') direction = -1
       else if (bore.direction === 'bidirectional') direction = laneIndex < centers.length / 2 ? -1 : 1
 
-      for (let slot = 0; slot < perLane; slot++) {
+      for (let slot = 0; slot < laneCount; slot++) {
         const idx = seq++
         const isVan = idx % 5 === 0
         const isAudi = idx % 8 === 0
@@ -190,10 +198,10 @@ export function createMockVehiclesForDoc(doc: TunnelSceneDocument): MockVehicleC
         const plateColorLabel: MockVehicleConfig['plateColorLabel'] =
           plateColor === 'green' ? '绿牌' : plateColor === 'yellow' ? '黄牌' : '蓝牌'
 
-        // 非均匀初始间距抖动，同时严控抖动幅度确保百车密度下不重叠
-        const jitterMeters = (Math.random() - 0.5) * Math.min(10, slotGap * 0.28)
-        const rawOffset = -160 + ((slot + (laneIndex * 0.37) % 1) % perLane) * slotGap + jitterMeters
-        const clampedOffset = Math.max(-165, Math.min(length + 165, rawOffset))
+        // 微幅非均匀间距抖动，同时严控幅度确保 500 车密度下不重叠
+        const jitterMeters = (Math.random() - 0.5) * Math.min(3.2, slotGap * 0.24)
+        const rawOffset = minStation + ((slot + ((laneIndex * 0.37) % 1)) % laneCount) * slotGap + jitterMeters
+        const clampedOffset = Math.max(minStation, Math.min(maxStation, rawOffset))
 
         vehicles.push({
           id: `mock-veh-${idx}`,
@@ -618,11 +626,13 @@ export function buildDeviceLiveDetail(
     }
     case 'jet_fan': {
       const running = status !== 'fault' && device.params?.enabled !== false
+      const fanDir = device.params?.fanDirection === 'reverse' ? '反转送风' : '正转排风'
+      const rpm = running ? Math.round(device.params?.fanSpeed ?? 1000) : 0
       metrics = [
-        { label: '运行状态', value: running ? '正转运行' : status === 'fault' ? '过流停机' : '待机停止', tone: status === 'fault' ? 'danger' : running ? 'accent' : 'normal' },
-        { label: '叶轮转速', value: running ? String(Math.round(1420 + seed * 60)) : '0', unit: 'rpm' },
-        { label: '工作电流', value: running ? (42.5 + seed * 6.5).toFixed(1) : '0.0', unit: 'A' },
-        { label: '振动烈度', value: running ? (1.4 + seed * 0.9).toFixed(1) : '0.0', unit: 'mm/s' },
+        { label: '运行状态', value: running ? fanDir : status === 'fault' ? '过流停机' : '待机停止', tone: status === 'fault' ? 'danger' : running ? 'accent' : 'normal' },
+        { label: '叶轮转速', value: String(rpm), unit: 'rpm' },
+        { label: '工作电流', value: running ? (22 + (rpm / 1800) * 28).toFixed(1) : '0.0', unit: 'A' },
+        { label: '振动烈度', value: running ? (1.1 + (rpm / 1800) * 1.1).toFixed(1) : '0.0', unit: 'mm/s' },
       ]
       break
     }
@@ -639,6 +649,18 @@ export function buildDeviceLiveDetail(
       ]
       break
     }
+    case 'streetlight': {
+      const on = status !== 'fault' && device.params?.enabled !== false
+      const brightness = Math.round((device.params?.lightIntensity ?? 1) * 100)
+      const powerW = on ? Math.round(240 * (brightness / 100)) : 0
+      metrics = [
+        { label: '路灯状态', value: status === 'fault' ? '离线' : on ? '亮灯' : '关闭', tone: status === 'fault' ? 'danger' : on ? 'accent' : 'normal' },
+        { label: '调光亮度', value: String(brightness), unit: '%' },
+        { label: '实时功率', value: String(powerW), unit: 'W' },
+        { label: '回路电压', value: status === 'fault' ? '0' : (220.8 + seed * 3.5).toFixed(1), unit: 'V' },
+      ]
+      break
+    }
     case 'lane_indicator': {
       const stateText = device.params?.laneState === 'closed' ? '红叉禁行' : device.params?.laneState === 'left' ? '左转引导' : '绿箭通行'
       metrics = [
@@ -650,11 +672,12 @@ export function buildDeviceLiveDetail(
       break
     }
     case 'vms': {
+      const vmsOn = device.params?.vmsEnabled !== false
       metrics = [
-        { label: '发布内容', value: device.params?.vmsText || '隧道畅通 请开灯减速行驶', tone: 'accent' },
+        { label: '发布内容', value: vmsOn ? (device.params?.vmsText || '隧道畅通 请开灯减速行驶') : '已息屏', tone: vmsOn ? 'accent' : 'normal' },
         { label: '通信状态', value: status === 'fault' ? '下发失败' : '同步正常', tone: status === 'fault' ? 'warn' : 'normal' },
         { label: '屏体温度', value: (34 + seed * 6).toFixed(1), unit: '℃' },
-        { label: '亮度级别', value: '自动 (75%)' },
+        { label: '显示状态', value: vmsOn ? (device.params?.vmsDots !== false ? '点阵亮屏' : '平滑亮屏') : '关闭' },
       ]
       break
     }
@@ -670,12 +693,22 @@ export function buildDeviceLiveDetail(
     }
     case 'pedestrian_shutter':
     case 'vehicle_shutter': {
-      const ratio = device.params?.shutterOpenRatio ?? 30
+      const ratio = device.params?.shutterOpenRatio ?? (device.params?.shutterOpen === false ? 0 : 50)
       metrics = [
         { label: '当前开合度', value: String(ratio), unit: '%', tone: 'accent' },
-        { label: '防火状态', value: ratio === 0 ? '已完全闭合' : '可联动降落' },
+        { label: '防火状态', value: ratio === 0 ? '已完全闭合' : ratio === 100 ? '已完全开启' : '部分开启' },
         { label: '卷门电机', value: '待命正常' },
         { label: '消防联动', value: '已接入 FAS' },
+      ]
+      break
+    }
+    case 'escape_sign': {
+      const dirMap: Record<string, string> = { left: '向左疏散', center: '双向指示', right: '向右疏散' }
+      metrics = [
+        { label: '疏散方向', value: dirMap[device.params?.escapeDirection ?? 'center'] ?? '双向指示', tone: 'accent' },
+        { label: '巡检状态', value: status === 'alarm' ? '触发告警' : '在线正常', tone: status === 'alarm' ? 'danger' : 'accent' },
+        { label: '供电回路', value: 'DC 24V 正常' },
+        { label: '联动分区', value: `${bore?.name ?? '主洞'}消防段` },
       ]
       break
     }
@@ -691,8 +724,7 @@ export function buildDeviceLiveDetail(
     case 'fire_cabinet':
     case 'manual_alarm':
     case 'emergency_phone':
-    case 'speaker':
-    case 'escape_sign': {
+    case 'speaker': {
       metrics = [
         { label: '巡检状态', value: status === 'alarm' ? '触发告警' : '在线正常', tone: status === 'alarm' ? 'danger' : 'accent' },
         { label: '消防水压 / 回路', value: device.kind === 'fire_cabinet' ? '0.64 MPa' : '24V 正常' },

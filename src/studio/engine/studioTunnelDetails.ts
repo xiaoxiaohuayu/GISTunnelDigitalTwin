@@ -31,6 +31,7 @@ import {
   PerInstanceColorAppearance,
   Primitive,
   PrimitiveType,
+  VerticalOrigin,
 } from 'cesium'
 import type { Entity, Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
@@ -307,7 +308,7 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
         viewer.entities.add({
           id: `studio-facility:${bay.id}:label`,
           name: bay.name,
-          position: tunnelPoint(survey, tube, bay.center, side * (4.8 + bay.width * 0.65), 2.3),
+          position: tunnelPoint(survey, tube, bay.center, side * (4.6 + bay.width * 0.55), 3.6),
           label: {
             text: `P ${bay.name}`,
             font: '13px sans-serif',
@@ -315,6 +316,9 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
             showBackground: true,
             backgroundColor: Color.fromCssColorString('#0d63c4'),
             backgroundPadding: new Cartesian2(8, 5),
+            verticalOrigin: VerticalOrigin.BOTTOM,
+            pixelOffset: new Cartesian2(0, -8),
+            eyeOffset: new Cartesian3(0, 0, -0.6),
             distanceDisplayCondition: new DistanceDisplayCondition(0, 140),
           },
         })
@@ -423,12 +427,16 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
       const labelText = kind === 'connecting' ? name : `${name} · ${kind === 'vehicle' ? '车行' : '人行'}`
       const labelColor = kind === 'connecting' ? '#1f5f9e' : kind === 'vehicle' ? '#b86d10' : '#08764f'
 
+      // 将文字标牌置于横洞拱顶与防火卷帘门卷轴箱正上方，避免穿插门体与衬砌模型
+      const minSignZ = kind === 'vehicle' ? 5.85 : 3.55
+      const signZ = Math.max(h + archRise + 0.45, minSignZ) + heightOffset
+      const signLateralAbs = kind === 'vehicle' ? 4.35 : 4.65
       for (const tube of boreIndices(survey)) {
         const signSide = studioBoreInnerSide(survey, tube)
         viewer.entities.add({
           id: `studio-facility:${id}:sign:${tube}`,
           name,
-          position: tunnelPoint(survey, tube, station, signSide * 5.1 + lateralOffset, 2.15 + heightOffset),
+          position: tunnelPoint(survey, tube, station, signSide * signLateralAbs + lateralOffset, signZ),
           label: {
             text: labelText,
             font: '13px sans-serif',
@@ -436,6 +444,9 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
             showBackground: true,
             backgroundColor: Color.fromCssColorString(labelColor),
             backgroundPadding: new Cartesian2(8, 5),
+            verticalOrigin: VerticalOrigin.BOTTOM,
+            pixelOffset: new Cartesian2(0, -8),
+            eyeOffset: new Cartesian3(0, 0, -0.6),
             distanceDisplayCondition: new DistanceDisplayCondition(0, 120),
           },
         })
@@ -486,8 +497,8 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
         id: `studio-facility:${cp.id}:label`,
         name: cp.name,
         position: Cartesian3.midpoint(
-          tunnelPoint(survey, 0, station, latOffset, 2.2 + hOffset),
-          tunnelPoint(survey, 1, station, latOffset, 2.2 + hOffset),
+          tunnelPoint(survey, 0, station, latOffset, 3.6 + hOffset),
+          tunnelPoint(survey, 1, station, latOffset, 3.6 + hOffset),
           new Cartesian3(),
         ),
         label: {
@@ -497,6 +508,9 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
           showBackground: true,
           backgroundColor: Color.fromCssColorString('#1f5f9e'),
           backgroundPadding: new Cartesian2(8, 5),
+          verticalOrigin: VerticalOrigin.BOTTOM,
+          pixelOffset: new Cartesian2(0, -8),
+          eyeOffset: new Cartesian3(0, 0, -0.6),
           distanceDisplayCondition: new DistanceDisplayCondition(0, 180),
         },
       })

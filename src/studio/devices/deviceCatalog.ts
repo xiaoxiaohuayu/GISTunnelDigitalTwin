@@ -489,6 +489,30 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
 
 export const DEVICE_CATALOG_LIST: readonly DeviceCatalogEntry[] = Object.values(DEVICE_CATALOG)
 
+/** 判断设备是否具备可交互的运行态控制能力（场景编辑器与实景预览共用） */
+export function hasDeviceRuntimeControls(kind: DeviceKind): boolean {
+  const caps = DEVICE_CATALOG[kind]?.capabilities
+  if (!caps) return false
+  return Boolean(
+    caps.vmsText ||
+      caps.laneState ||
+      caps.signalState ||
+      caps.shutterToggle ||
+      caps.escapeDirection ||
+      caps.powerToggle ||
+      caps.streetlightControl ||
+      caps.fanControl ||
+      caps.lightingControl,
+  )
+}
+
+/** 判断设备在编辑器属性面板中是否应展示专属参数区（包含编辑期车道对齐工具） */
+export function hasDeviceInspectorControls(kind: DeviceKind): boolean {
+  const caps = DEVICE_CATALOG[kind]?.capabilities
+  if (!caps) return false
+  return hasDeviceRuntimeControls(kind) || Boolean(caps.laneAligned)
+}
+
 function createDeviceId(prefix: string): string {
   const random = Math.random().toString(36).slice(2, 6)
   return `dev-${prefix.toLowerCase()}-${Date.now().toString(36)}-${random}`

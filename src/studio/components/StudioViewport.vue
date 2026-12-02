@@ -151,11 +151,22 @@ function getCameraPlacementHint(): { boreId: string; station: number } | null {
   return engine?.getCameraPlacementHint() ?? null
 }
 
+function samplePortalTerrainElevations(
+  startPoint: { longitude: number; latitude: number },
+  endPoint: { longitude: number; latitude: number },
+) {
+  return (
+    engine?.samplePortalTerrainElevations(startPoint, endPoint) ??
+    Promise.resolve({ ok: false as const, reason: '3D 视口尚未就绪，请稍后再试' })
+  )
+}
+
 defineExpose({
   focusPreset,
   focusFacility,
   focusDevice,
   getCameraPlacementHint,
+  samplePortalTerrainElevations,
 })
 </script>
 

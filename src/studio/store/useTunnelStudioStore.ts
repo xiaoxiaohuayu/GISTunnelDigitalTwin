@@ -207,6 +207,14 @@ export function useTunnelStudioStore() {
     })
   }
 
+  /** 一次性更新起终点高程（支持单步撤销） */
+  function updatePortalElevations(startElevation: number, endElevation: number): void {
+    commitMutation(draft => {
+      draft.tunnel.startPoint.elevation = startElevation
+      draft.tunnel.endPoint.elevation = endElevation
+    })
+  }
+
   /** 通过修改水平长度、方位角或纵坡，自动反算终点经纬度高程 */
   function applyAlignmentVector(next: { horizontalLength?: number; headingDeg?: number; gradePercent?: number }): void {
     const current = alignment.value
@@ -629,6 +637,7 @@ export function useTunnelStudioStore() {
     updateTunnelBody,
     updatePortalArch,
     updateGeoPoint,
+    updatePortalElevations,
     applyAlignmentVector,
     addBore,
     updateBore,
