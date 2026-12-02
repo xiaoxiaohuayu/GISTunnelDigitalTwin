@@ -261,7 +261,7 @@ export async function buildStudioTunnelModel(
       viewer.scene.globe.depthTestAgainstTerrain = true
       viewer.scene.globe.translucency.enabled = false
       viewer.scene.globe.clippingPolygons = new ClippingPolygonCollection({
-        polygons: sites.map(site => site.excavation),
+        polygons: sites.flatMap(site => site.excavations),
       })
     } else if (mode === 'translucent' || (mode === 'terrain' && !clippingSupported)) {
       viewer.scene.globe.depthTestAgainstTerrain = false

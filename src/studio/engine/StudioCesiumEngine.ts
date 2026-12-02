@@ -66,6 +66,17 @@ import {
   addStudioGridChainageRuler,
   type StudioGridChainageRulerHandle,
 } from './studioGridChainageRuler'
+import {
+  createStudioLiveOverlay,
+  type StudioLiveOverlayHandle,
+} from '../monitor/studioLiveOverlay'
+import type {
+  LiveVehicleSnapshot,
+  MockDeviceAlert,
+  MockTrafficEvent,
+  MockVehicleConfig,
+  TrafficDensity,
+} from '../monitor/studioMockOperations'
 
 export type { StudioEnvironmentMode }
 export type StudioCameraPreset = 'overview' | 'start_portal' | 'end_portal' | 'interior'
@@ -156,6 +167,7 @@ export class StudioCesiumEngine {
   private trafficSigns: StudioPortalTrafficSignsHandle | null = null
   private chainageMarkers: StudioChainageMarkersHandle | null = null
   private gridChainageRuler: StudioGridChainageRulerHandle | null = null
+  private liveOverlay: StudioLiveOverlayHandle | null = null
   private chainageMarkersVisible = true
   private chainageSpacing = 100
   private deviceRenderer: StudioDeviceRenderer | null = null
@@ -231,9 +243,7 @@ export class StudioCesiumEngine {
 
       this.viewer = viewer
       this.deviceRenderer = new StudioDeviceRenderer(viewer)
-      if (this.mode === 'editor') {
-        this.bindPicking()
-      }
+      this.bindPicking()
       this.resizeObserver = new ResizeObserver(() => {
         if (this.viewer && !this.viewer.isDestroyed()) {
           this.viewer.resize()
@@ -840,6 +850,83 @@ export class StudioCesiumEngine {
     viewer.scene.requestRender()
   }
 
+  /** 挂载实景运行监控 3D 实时图层（车流、设备告警标牌与交通事件现场） */
+  mountLiveOperations(
+    vehicles: readonly MockVehicleConfig[],
+    alerts: readonly MockDeviceAlert[],
+    events: readonly MockTrafficEvent[],
+    onSnapshots?: (snapshots: LiveVehicleSnapshot[]) => void,
+  ): void {
+    this.liveOverlay?.dispose()
+    this.liveOverlay = null
+    const viewer = this.viewer
+    const survey = this.currentSurvey
+    const doc = this.currentDoc
+    if (!viewer || viewer.isDestroyed() || !survey || !doc) return
+    this.liveOverlay = createStudioLiveOverlay(
+      viewer,
+      survey,
+      doc,
+      vehicles,
+      alerts,
+      events,
+      onSnapshots,
+    )
+  }
+
+  /** 切换实景运行车流显隐 */
+  setLiveTrafficVisible(visible: boolean): void {
+    this.liveOverlay?.setTrafficVisible(visible)
+  }
+
+  /** 暂停或恢复实景运行车流仿真 */
+  setLiveTrafficPaused(paused: boolean): void {
+    this.liveOverlay?.setTrafficPaused(paused)
+  }
+
+  /** 动态调节实景运行车流密度（低峰 / 正常 / 高峰） */
+  setLiveTrafficDensity(density: TrafficDensity): void {
+    this.liveOverlay?.setTrafficDensity(density)
+  }
+
+  /** 刷新 3D 场景中的设备告警/故障标牌 */
+  updateLiveAlerts(alerts: readonly MockDeviceAlert[]): void {
+    this.liveOverlay?.updateAlerts(alerts)
+  }
+
+  /** 刷新 3D 场景中的交通事件现场与阻断排队状态 */
+  updateLiveEvents(events: readonly MockTrafficEvent[]): void {
+    this.liveOverlay?.updateEvents(events)
+  }
+
+  /** 平滑飞镜定位到隧道内任意洞筒、桩号与横向位置（用于告警/事件/车辆追踪） */
+  flyToTunnelPoint(
+    boreId: string,
+    station: number,
+    lateralOffset = 0,
+    heightOffset = 2.0,
+    range = 26,
+  ): void {
+    const viewer = this.viewer
+    const survey = this.currentSurvey
+    if (!viewer || viewer.isDestroyed() || !survey) return
+
+    const tubeIdx = survey.project?.bores.findIndex(b => b.id === boreId) ?? -1
+    const tube = tubeIdx >= 0 ? tubeIdx : 0
+    const point = tunnelPoint(survey, tube, station, lateralOffset, heightOffset)
+    const heading = survey.heading ?? 90
+    viewer.camera.flyToBoundingSphere(new BoundingSphere(point, 1), {
+      duration: 0.85,
+      offset: new HeadingPitchRange(
+        CesiumMath.toRadians(heading - 20),
+        CesiumMath.toRadians(-16),
+        range,
+      ),
+    })
+    this.orbit?.setTarget(point)
+    viewer.scene.requestRender()
+  }
+
   private bindPicking(): void {
     const viewer = this.viewer
     if (!viewer) return
@@ -890,6 +977,8 @@ export class StudioCesiumEngine {
     this.disposed = true
     this.pendingDoc = null
     this.detachGizmo()
+    this.liveOverlay?.dispose()
+    this.liveOverlay = null
     this.deviceRenderer?.dispose()
     this.deviceRenderer = null
     this.orbit?.dispose()
