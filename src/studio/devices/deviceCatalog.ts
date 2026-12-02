@@ -25,6 +25,8 @@ export interface DeviceCapabilityFlags {
   escapeDirection?: boolean
   powerToggle?: boolean
   lightingControl?: boolean
+  streetlightControl?: boolean
+  fanControl?: boolean
 }
 
 export interface DeviceCatalogEntry {
@@ -242,7 +244,7 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     shortLabel: '情报板 VMS',
     codePrefix: 'VMS',
     category: 'traffic',
-    description: '洞内悬吊式 LED 可变信息情报板，支持自定义显示文字与颜色。',
+    description: '洞内悬吊式 LED 可变信息情报板，支持 LED 点阵灯光、板面尺寸、字体排版与滚动方式配置。',
     modelAsset: 'vms-body',
     defaultLateral: 0,
     defaultHeight: 0,
@@ -251,7 +253,20 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     gizmoSize: [0.65, 6.95, 1.24],
     gizmoOffset: [0, 0, 5.85],
     capabilities: { vmsText: true },
-    defaultParams: { vmsText: '隧道畅通 请开灯减速行驶', vmsColor: '#ffb703' },
+    defaultParams: {
+      vmsText: '隧道畅通 请开灯减速行驶',
+      vmsColor: '#ffb000',
+      vmsEnabled: true,
+      vmsDots: true,
+      vmsWidth: 6.6,
+      vmsHeight: 0.88,
+      vmsFontSize: 56,
+      vmsFont: 'sans',
+      vmsAlign: 'center',
+      vmsVertical: 'middle',
+      vmsScroll: 'none',
+      vmsSpeed: 60,
+    },
   },
   traffic_signal: {
     kind: 'traffic_signal',
@@ -341,7 +356,7 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     shortLabel: '射流风机',
     codePrefix: 'JF',
     category: 'ventilation',
-    description: '拱顶悬吊式纵向通风射流风机，支持启停与叶轮旋转动画。',
+    description: '拱顶悬吊式纵向通风射流风机，支持启停、转速调节及正反转控制。',
     modelAsset: 'fan',
     defaultLateral: -1.6,
     defaultHeight: 6.25,
@@ -350,8 +365,8 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     flipCeiling: true,
     gizmoSize: [3.8, 1.9, 1.9],
     gizmoOffset: [0, 0, 0.47],
-    capabilities: { powerToggle: true, laneAligned: true },
-    defaultParams: { enabled: true },
+    capabilities: { powerToggle: true, laneAligned: true, fanControl: true },
+    defaultParams: { enabled: true, fanDirection: 'forward', fanSpeed: 1000 },
   },
   streetlight: {
     kind: 'streetlight',
@@ -359,7 +374,7 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     shortLabel: '洞口路灯',
     codePrefix: 'SL',
     category: 'ventilation',
-    description: '洞口引道外侧高杆照明路灯。',
+    description: '洞口引道外侧高杆照明路灯，支持开关与亮度调节。',
     modelAsset: 'streetlight',
     defaultLateral: -5.4,
     defaultHeight: 0.2,
@@ -367,6 +382,8 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     baseScale: 1,
     gizmoSize: [0.8, 3.1, 8.2],
     gizmoOffset: [0, 0, 4.0],
+    capabilities: { powerToggle: true, streetlightControl: true },
+    defaultParams: { enabled: true, lightIntensity: 1.0 },
   },
 
   // ── 四、环境监测与供配电 ────────────────────────────────────────────────────

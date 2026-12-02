@@ -3,7 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAppRouter } from '../../router'
 import { useTunnelStudioStore } from '../store/useTunnelStudioStore'
 import {
+  STUDIO_ATMOSPHERE_PRESETS,
   StudioCesiumEngine,
+  type StudioAtmosphereMode,
   type StudioCameraPreset,
   type StudioEnvironmentMode,
 } from '../engine/StudioCesiumEngine'
@@ -34,8 +36,14 @@ const clippingNotice = ref('')
 const activePreset = ref<StudioCameraPreset>('overview')
 const environmentMode = ref<StudioEnvironmentMode>('terrain')
 const wallsVisible = ref(store.doc.value.wall.visible)
-const timeOfDay = ref<'day' | 'night'>('day')
+const atmosphereMode = ref<StudioAtmosphereMode>('sunny')
+const atmosphereMenuOpen = ref(false)
+const atmosphereMenuRef = ref<HTMLDivElement | null>(null)
 const isFullscreen = ref(false)
+
+const activeAtmospherePreset = computed(
+  () => STUDIO_ATMOSPHERE_PRESETS.find(p => p.value === atmosphereMode.value) ?? STUDIO_ATMOSPHERE_PRESETS[0]!,
+)
 
 // 实景运行监控业务状态
 const monitorPanelOpen = ref(true)
@@ -136,9 +144,18 @@ function toggleWalls(): void {
   engine?.setWallsVisible(wallsVisible.value)
 }
 
-function toggleTimeOfDay(): void {
-  timeOfDay.value = timeOfDay.value === 'day' ? 'night' : 'day'
-  engine?.setTimeOfDay(timeOfDay.value)
+function selectAtmosphere(mode: StudioAtmosphereMode): void {
+  atmosphereMode.value = mode
+  atmosphereMenuOpen.value = false
+  engine?.setAtmosphereMode(mode)
+}
+
+function handleDocumentPointerDown(event: PointerEvent): void {
+  if (!atmosphereMenuOpen.value) return
+  const root = atmosphereMenuRef.value
+  if (root && event.target instanceof Node && !root.contains(event.target)) {
+    atmosphereMenuOpen.value = false
+  }
 }
 
 function toggleTrafficVisible(): void {
@@ -294,6 +311,10 @@ function handleKeydown(event: KeyboardEvent): void {
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
     return
   }
+  if (event.key === 'Escape' && atmosphereMenuOpen.value) {
+    atmosphereMenuOpen.value = false
+    return
+  }
   if (event.key === '1') selectPreset('overview')
   else if (event.key === '2') selectPreset('start_portal')
   else if (event.key === '3') selectPreset('end_portal')
@@ -302,6 +323,7 @@ function handleKeydown(event: KeyboardEvent): void {
 
 onMounted(async () => {
   document.addEventListener('fullscreenchange', handleFullscreenChange)
+  document.addEventListener('pointerdown', handleDocumentPointerDown)
   window.addEventListener('keydown', handleKeydown)
 
   if (!containerRef.value) return
@@ -350,6 +372,7 @@ watch(
 
 onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
+  document.removeEventListener('pointerdown', handleDocumentPointerDown)
   window.removeEventListener('keydown', handleKeydown)
   engine?.dispose()
   engine = null
@@ -934,7 +957,63 @@ onBeforeUnmount(() => {
 
         <span class="hidden md:inline-block w-[1px] h-5 bg-[var(--ide-border)]" aria-hidden="true" />
 
-        <!-- 车流显隐 + 墙体显隐 + 昼夜光照 -->
+        <!-- 紧凑悬浮弹层：独立六态天气与时段环境（晴天 / 黄昏 / 夜间 / 大雾 / 下雨 / 下雪） -->
+        <div ref="atmosphereMenuRef" class="relative">
+          <button
+            type="button"
+            class="studio-tool-btn studio-tool-btn--outlined"
+            :class="{ 'studio-tool-btn--active': atmosphereMenuOpen || atmosphereMode !== 'sunny' }"
+            aria-haspopup="menu"
+            :aria-expanded="atmosphereMenuOpen"
+            :title="`当前环境：${activeAtmospherePreset.label}，点击切换天气与时段`"
+            @click="atmosphereMenuOpen = !atmosphereMenuOpen"
+          >
+            <StudioIcon :name="activeAtmospherePreset.icon" :size="13" />
+            <span>{{ activeAtmospherePreset.label }}</span>
+            <StudioIcon
+              name="chevron-down"
+              :size="12"
+              class="transition-transform duration-150 opacity-75"
+              :class="{ 'rotate-180': atmosphereMenuOpen }"
+            />
+          </button>
+
+          <div
+            v-if="atmosphereMenuOpen"
+            role="menu"
+            aria-label="选择环境天气与时段"
+            class="absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 z-30 w-[232px] p-2 rounded-[11px] bg-[#0e1420]/96 backdrop-blur-md border border-solid border-[#2b3952]/90 shadow-2xl"
+          >
+            <div class="px-1.5 pb-1.5 mb-1.5 flex items-center justify-between border-0 border-b border-solid border-white/8 text-[11px] text-[var(--ide-text-muted)]">
+              <span>天气与时段</span>
+              <span v-if="environmentMode !== 'terrain'" class="text-[10px] text-[#f0b15b]">实景山体下全效</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1">
+              <button
+                v-for="preset in STUDIO_ATMOSPHERE_PRESETS"
+                :key="preset.value"
+                type="button"
+                role="menuitemradio"
+                :aria-checked="atmosphereMode === preset.value"
+                :title="preset.title"
+                class="px-2 py-2 rounded-[8px] border border-solid text-[11.5px] cursor-pointer transition flex flex-col items-center justify-center gap-1"
+                :class="
+                  atmosphereMode === preset.value
+                    ? 'bg-[#2b74ff]/28 border-[#4ea8ff]/75 text-white font-600'
+                    : 'bg-white/4 border-white/8 text-[var(--ide-text-secondary)] hover:bg-white/10 hover:text-white'
+                "
+                @click="selectAtmosphere(preset.value)"
+              >
+                <StudioIcon :name="preset.icon" :size="15" />
+                <span>{{ preset.label }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <span class="hidden md:inline-block w-[1px] h-5 bg-[var(--ide-border)]" aria-hidden="true" />
+
+        <!-- 车流显隐 + 墙体显隐 -->
         <div class="flex items-center gap-1">
           <button
             type="button"
@@ -956,17 +1035,6 @@ onBeforeUnmount(() => {
           >
             <StudioIcon :name="wallsVisible ? 'wall' : 'eye-off'" :size="13" />
             <span>{{ wallsVisible ? '隐藏墙体' : '显示墙体' }}</span>
-          </button>
-
-          <button
-            type="button"
-            class="studio-tool-btn studio-tool-btn--outlined"
-            :class="{ 'studio-tool-btn--active': timeOfDay === 'night' }"
-            :title="timeOfDay === 'day' ? '切换为夜间光照预览灯具效果' : '切换为白天光照'"
-            @click="toggleTimeOfDay"
-          >
-            <StudioIcon :name="timeOfDay === 'day' ? 'sun' : 'moon'" :size="13" />
-            <span>{{ timeOfDay === 'day' ? '白天' : '夜间' }}</span>
           </button>
         </div>
       </div>

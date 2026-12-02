@@ -52,12 +52,47 @@ export type EscapeSignDirection = 'center' | 'left' | 'right'
 /** 交通信号灯显示状态 */
 export type TrafficSignalState = 'red' | 'yellow' | 'green' | 'all_on' | 'all_off'
 
+/** 情报板字体家族 */
+export type VmsFontFamily = 'sans' | 'serif' | 'kai'
+
+/** 情报板水平排版 */
+export type VmsHorizontalAlign = 'left' | 'center' | 'right'
+
+/** 情报板垂直排版 */
+export type VmsVerticalAlign = 'top' | 'middle' | 'bottom'
+
+/** 情报板文字滚动方式 */
+export type VmsScrollMode = 'none' | 'left' | 'right' | 'up' | 'down'
+
+/** 射流风机旋转方向 */
+export type JetFanDirection = 'forward' | 'reverse'
+
 /** 设备专属交互参数（按设备能力按需使用） */
 export interface DeviceRuntimeParams {
   /** 情报板显示文字 */
   vmsText?: string
   /** 情报板文字颜色 */
   vmsColor?: string
+  /** 情报板 LED 屏开关（默认 true） */
+  vmsEnabled?: boolean
+  /** 情报板 LED 点阵灯光效果（默认 false） */
+  vmsDots?: boolean
+  /** 情报板宽度（米，默认 6.6） */
+  vmsWidth?: number
+  /** 情报板高度（米，默认 0.88） */
+  vmsHeight?: number
+  /** 情报板字号（px，默认 56） */
+  vmsFontSize?: number
+  /** 情报板字体：黑体 / 宋体 / 楷体 */
+  vmsFont?: VmsFontFamily
+  /** 情报板水平对齐 */
+  vmsAlign?: VmsHorizontalAlign
+  /** 情报板垂直对齐 */
+  vmsVertical?: VmsVerticalAlign
+  /** 情报板滚动方式 */
+  vmsScroll?: VmsScrollMode
+  /** 情报板滚动速度（px/s，默认 60） */
+  vmsSpeed?: number
   /** 车道指示器状态：绿箭通行 / 红叉禁行 / 左转 */
   laneState?: LaneIndicatorState
   /** 防火门 / 防火卷帘门是否开启（兼容旧字段，优先使用 shutterOpenRatio） */
@@ -68,9 +103,13 @@ export interface DeviceRuntimeParams {
   escapeDirection?: EscapeSignDirection
   /** 交通信号灯状态（红灯 / 黄灯 / 绿灯 / 全开 / 全灭） */
   signalState?: TrafficSignalState
-  /** 射流风机 / 照明等设备启停状态 */
+  /** 射流风机 / 照明 / 路灯等设备启停状态 */
   enabled?: boolean
-  /** 照明灯具光照强度/亮度倍率（0.0 ~ 2.0，默认 1.0） */
+  /** 射流风机旋转方向（正转 / 反转，默认 forward） */
+  fanDirection?: JetFanDirection
+  /** 射流风机转速（RPM，300 ~ 1800，默认 1000） */
+  fanSpeed?: number
+  /** 照明灯具 / 路灯光照强度/亮度倍率（0.0 ~ 2.0，默认 1.0） */
   lightIntensity?: number
   /** 照明灯具沿隧道照射范围（米，4 ~ 30，默认 10 / 14） */
   lightRange?: number

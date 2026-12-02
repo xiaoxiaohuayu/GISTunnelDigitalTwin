@@ -49,6 +49,7 @@ export interface StudioTunnelModelHandle {
   setStudioLights: (devices: readonly TunnelDeviceItem[]) => void
   setEnvironmentMode: (mode: StudioEnvironmentMode) => void
   setDaylight: (isDay: boolean) => void
+  setAtmosphereLighting: (environment: 'day' | 'night' | 'fog', streetLightsOn: boolean) => void
   setUnderground: (enabled: boolean) => void
   applyPortalNames: (project: TunnelProject, textColor?: string) => void
   rebuildCanopies: (survey: TunnelSurvey, doc: TunnelSceneDocument) => void
@@ -301,6 +302,22 @@ export async function buildStudioTunnelModel(
     },
     setEnvironmentMode(mode: StudioEnvironmentMode) {
       applyEnvironmentMode(mode)
+    },
+    setAtmosphereLighting(environment: 'day' | 'night' | 'fog', streetLightsOn: boolean) {
+      sites.forEach(site =>
+        site.setLighting({
+          environment,
+          street: streetLightsOn,
+          basic: true,
+          enhanced: true,
+          fans: false,
+          fire: false,
+          incident: 'none',
+          incidentTube: 0,
+          devices: {},
+        } as unknown as Parameters<typeof site.setLighting>[0]),
+      )
+      viewer.scene.requestRender()
     },
     setDaylight(isDay: boolean) {
       sites.forEach(site =>

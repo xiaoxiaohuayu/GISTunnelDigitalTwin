@@ -25,6 +25,8 @@ import IconCamera from '~icons/lucide/camera'
 import IconCheck from '~icons/lucide/check'
 import IconChevronDown from '~icons/lucide/chevron-down'
 import IconChevronRight from '~icons/lucide/chevron-right'
+import IconCloudFog from '~icons/lucide/cloud-fog'
+import IconCloudRain from '~icons/lucide/cloud-rain'
 import IconCopy from '~icons/lucide/copy'
 import IconCpu from '~icons/lucide/cpu'
 import IconCrosshair from '~icons/lucide/crosshair'
@@ -42,7 +44,9 @@ import IconMinimize from '~icons/lucide/minimize-2'
 import IconMoon from '~icons/lucide/moon'
 import IconMountain from '~icons/lucide/mountain'
 import IconPackage from '~icons/lucide/package'
+import IconSnowflake from '~icons/lucide/snowflake'
 import IconSun from '~icons/lucide/sun'
+import IconSunset from '~icons/lucide/sunset'
 import IconPanelLeft from '~icons/lucide/panel-left'
 import IconPanelRight from '~icons/lucide/panel-right'
 import IconPlus from '~icons/lucide/plus'
@@ -131,7 +135,11 @@ export const STUDIO_ICONS = {
   globe: IconGlobe,
   mountain: IconMountain,
   sun: IconSun,
+  sunset: IconSunset,
   moon: IconMoon,
+  'cloud-fog': IconCloudFog,
+  'cloud-rain': IconCloudRain,
+  snowflake: IconSnowflake,
   maximize: IconMaximize,
   minimize: IconMinimize,
   ruler: IconRuler,

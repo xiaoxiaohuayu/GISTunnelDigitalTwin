@@ -4,9 +4,14 @@ import type { TunnelBoreConfig } from '../../schema/tunnelSchema'
 import type {
   DeviceRuntimeParams,
   EscapeSignDirection,
+  JetFanDirection,
   LaneIndicatorState,
   TrafficSignalState,
   TunnelDeviceItem,
+  VmsFontFamily,
+  VmsHorizontalAlign,
+  VmsScrollMode,
+  VmsVerticalAlign,
 } from '../../devices/deviceSchema'
 import { DEVICE_CATALOG } from '../../devices/deviceCatalog'
 import { computeLaneCenters, findFreeLaneSlot } from '../../devices/devicePlacement'
@@ -47,11 +52,39 @@ const trafficSignalOptions: readonly { value: TrafficSignalState; label: string;
   { value: 'all_off', label: '全灭', dot: '#475569' },
 ]
 
+const vmsColorPresets: readonly { label: string; color: string }[] = [
+  { label: '琥珀黄', color: '#ffb000' },
+  { label: '警示红', color: '#ff3b30' },
+  { label: '通行绿', color: '#22ff66' },
+  { label: '纯白', color: '#ffffff' },
+]
+
+const vmsFontOptions: readonly { value: VmsFontFamily; label: string }[] = [
+  { value: 'sans', label: '黑体' },
+  { value: 'serif', label: '宋体' },
+  { value: 'kai', label: '楷体' },
+]
+
+const vmsScrollOptions: readonly { value: VmsScrollMode; label: string }[] = [
+  { value: 'none', label: '静止' },
+  { value: 'left', label: '向左' },
+  { value: 'right', label: '向右' },
+  { value: 'up', label: '向上' },
+  { value: 'down', label: '向下' },
+]
+
+const fanSpeedPresets: readonly { label: string; rpm: number }[] = [
+  { label: '低速 600', rpm: 600 },
+  { label: '中速 1000', rpm: 1000 },
+  { label: '高速 1500', rpm: 1500 },
+]
+
 const spec = computed(() => DEVICE_CATALOG[props.device.kind])
 const caps = computed(() => spec.value?.capabilities ?? {})
 const isLightDevice = computed(
   () => props.device.kind === 'basic_light' || props.device.kind === 'enhanced_light',
 )
+const isStreetlightDevice = computed(() => props.device.kind === 'streetlight')
 
 const activeBore = computed(
   () => props.bores.find(b => b.id === props.device.boreId) ?? props.bores[0],
@@ -351,7 +384,7 @@ function submitBatchAdd(): void {
 
     <!-- 3. 设备专属交互参数（按设备能力动态展示） -->
     <section
-      v-if="caps.vmsText || caps.laneState || caps.laneAligned || caps.signalState || caps.shutterToggle || caps.escapeDirection || caps.powerToggle"
+      v-if="caps.vmsText || caps.laneState || caps.laneAligned || caps.signalState || caps.shutterToggle || caps.escapeDirection || caps.powerToggle || caps.streetlightControl || caps.fanControl"
       class="twin-card p-3 space-y-2.5"
     >
       <div class="studio-section-head">
@@ -359,23 +392,183 @@ function submitBatchAdd(): void {
         <h3 class="twin-section-title">设备专属参数</h3>
       </div>
 
-      <!-- 情报板文字与颜色 -->
+      <!-- 可变情报板完整专属参数：LED 开关与点阵、尺寸、内容、字体/字号/颜色、排版、滚动 -->
       <template v-if="caps.vmsText">
+        <div class="grid grid-cols-2 gap-2">
+          <div class="flex items-center justify-between px-2 py-1.5 rounded bg-white/4">
+            <span class="text-[11.5px] text-twin-muted">LED 亮屏</span>
+            <el-switch
+              size="small"
+              :model-value="device.params?.vmsEnabled !== false"
+              @update:model-value="(v: unknown) => updateParams({ vmsEnabled: Boolean(v) })"
+            />
+          </div>
+          <div class="flex items-center justify-between px-2 py-1.5 rounded bg-white/4">
+            <span class="text-[11.5px] text-twin-muted">LED 点阵光效</span>
+            <el-switch
+              size="small"
+              :model-value="device.params?.vmsDots !== false"
+              @update:model-value="(v: unknown) => updateParams({ vmsDots: Boolean(v) })"
+            />
+          </div>
+        </div>
+
         <div class="space-y-1">
-          <label class="text-[11px] text-twin-muted block">情报板显示文字</label>
+          <label class="text-[11px] text-twin-muted block">情报板显示文字（支持回车换行）</label>
           <el-input
+            type="textarea"
+            :rows="2"
             size="small"
             :model-value="device.params?.vmsText ?? ''"
             placeholder="输入 LED 显示内容"
             @update:model-value="(v: unknown) => updateParams({ vmsText: String(v ?? '') })"
           />
         </div>
-        <div class="flex items-center justify-between px-2 py-1 rounded bg-white/4">
-          <span class="text-[12px] text-twin-muted">LED 字体颜色</span>
-          <el-color-picker
+
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label class="text-[11px] text-twin-muted block">情报板宽度 (m)</label>
+            <el-input-number
+              size="small"
+              class="w-full"
+              :min="2.0"
+              :max="12.0"
+              :step="0.2"
+              :precision="2"
+              :model-value="device.params?.vmsWidth ?? 6.6"
+              @update:model-value="(v: unknown) => asNum(v, vmsWidth => updateParams({ vmsWidth }))"
+            />
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] text-twin-muted block">情报板高度 (m)</label>
+            <el-input-number
+              size="small"
+              class="w-full"
+              :min="0.4"
+              :max="2.4"
+              :step="0.08"
+              :precision="2"
+              :model-value="device.params?.vmsHeight ?? 0.88"
+              @update:model-value="(v: unknown) => asNum(v, vmsHeight => updateParams({ vmsHeight }))"
+            />
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[11.5px] text-twin-muted">LED 字体颜色</span>
+            <el-color-picker
+              size="small"
+              :model-value="device.params?.vmsColor ?? '#ffb000'"
+              @update:model-value="(v: unknown) => v && updateParams({ vmsColor: String(v) })"
+            />
+          </div>
+          <div class="grid grid-cols-4 gap-1">
+            <button
+              v-for="preset in vmsColorPresets"
+              :key="preset.color"
+              type="button"
+              class="px-1.5 py-1 text-[10.5px] rounded-[6px] border border-solid cursor-pointer transition flex items-center justify-center gap-1"
+              :class="
+                (device.params?.vmsColor ?? '#ffb000').toLowerCase() === preset.color.toLowerCase()
+                  ? 'bg-[#4ea8ff]/24 border-[#6cbaff]/60 text-twin-ink font-600'
+                  : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
+              "
+              @click="updateParams({ vmsColor: preset.color })"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: preset.color }" />
+              <span>{{ preset.label }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-[11.5px] text-twin-muted">
+            <span>字号大小</span>
+            <span class="tabular">{{ device.params?.vmsFontSize ?? 56 }} px</span>
+          </div>
+          <el-slider
             size="small"
-            :model-value="device.params?.vmsColor ?? '#ffb703'"
-            @update:model-value="(v: unknown) => v && updateParams({ vmsColor: String(v) })"
+            :min="20"
+            :max="96"
+            :step="2"
+            :model-value="device.params?.vmsFontSize ?? 56"
+            @update:model-value="(v: unknown) => asNum(v, vmsFontSize => updateParams({ vmsFontSize }))"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">字体样式</label>
+          <el-radio-group
+            size="small"
+            :model-value="device.params?.vmsFont ?? 'sans'"
+            @update:model-value="(v: unknown) => updateParams({ vmsFont: v as VmsFontFamily })"
+          >
+            <el-radio-button v-for="opt in vmsFontOptions" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </el-radio-button>
+          </el-radio-group>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label class="text-[11px] text-twin-muted block">水平排版</label>
+            <el-radio-group
+              size="small"
+              :model-value="device.params?.vmsAlign ?? 'center'"
+              @update:model-value="(v: unknown) => updateParams({ vmsAlign: v as VmsHorizontalAlign })"
+            >
+              <el-radio-button value="left">左</el-radio-button>
+              <el-radio-button value="center">中</el-radio-button>
+              <el-radio-button value="right">右</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] text-twin-muted block">垂直排版</label>
+            <el-radio-group
+              size="small"
+              :model-value="device.params?.vmsVertical ?? 'middle'"
+              @update:model-value="(v: unknown) => updateParams({ vmsVertical: v as VmsVerticalAlign })"
+            >
+              <el-radio-button value="top">顶</el-radio-button>
+              <el-radio-button value="middle">中</el-radio-button>
+              <el-radio-button value="bottom">底</el-radio-button>
+            </el-radio-group>
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">文字滚动方式</label>
+          <div class="grid grid-cols-5 gap-1">
+            <button
+              v-for="opt in vmsScrollOptions"
+              :key="opt.value"
+              type="button"
+              class="px-1 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition"
+              :class="
+                (device.params?.vmsScroll ?? 'none') === opt.value
+                  ? 'bg-[#4ea8ff]/26 border-[#6cbaff]/65 text-twin-ink font-600'
+                  : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
+              "
+              @click="updateParams({ vmsScroll: opt.value })"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="(device.params?.vmsScroll ?? 'none') !== 'none'" class="space-y-1">
+          <div class="flex justify-between text-[11.5px] text-twin-muted">
+            <span>滚动速度</span>
+            <span class="tabular">{{ device.params?.vmsSpeed ?? 60 }} px/s</span>
+          </div>
+          <el-slider
+            size="small"
+            :min="10"
+            :max="240"
+            :step="5"
+            :model-value="device.params?.vmsSpeed ?? 60"
+            @update:model-value="(v: unknown) => asNum(v, vmsSpeed => updateParams({ vmsSpeed }))"
           />
         </div>
       </template>
@@ -502,10 +695,10 @@ function submitBatchAdd(): void {
         </el-radio-group>
       </div>
 
-      <!-- 照明灯具 / 射流风机启停 -->
+      <!-- 照明灯具 / 洞口路灯 / 射流风机启停 -->
       <div v-if="caps.powerToggle" class="flex items-center justify-between">
         <span class="text-[12px] text-twin-muted">
-          {{ isLightDevice ? '照明开关' : '风机运行（叶轮旋转）' }}
+          {{ isLightDevice ? '照明开关' : isStreetlightDevice ? '路灯开关' : '风机运行（叶轮旋转）' }}
         </span>
         <el-switch
           size="small"
@@ -513,6 +706,72 @@ function submitBatchAdd(): void {
           @update:model-value="(v: unknown) => updateParams({ enabled: Boolean(v) })"
         />
       </div>
+
+      <!-- 洞口路灯亮度调节 -->
+      <div v-if="caps.streetlightControl" class="space-y-1">
+        <div class="flex justify-between text-[11.5px] text-twin-muted">
+          <span>路灯亮度</span>
+          <span class="tabular">{{ Math.round((device.params?.lightIntensity ?? 1) * 100) }}%</span>
+        </div>
+        <el-slider
+          size="small"
+          :min="0"
+          :max="2"
+          :step="0.05"
+          :disabled="device.params?.enabled === false"
+          :model-value="device.params?.lightIntensity ?? 1"
+          @update:model-value="(v: unknown) => asNum(v, lightIntensity => updateParams({ lightIntensity }))"
+        />
+      </div>
+
+      <!-- 射流风机专属参数：正转 / 反转 + 转速调节 -->
+      <template v-if="caps.fanControl">
+        <div class="space-y-1">
+          <label class="text-[11px] text-twin-muted block">旋转方向</label>
+          <el-radio-group
+            size="small"
+            :disabled="device.params?.enabled === false"
+            :model-value="device.params?.fanDirection ?? 'forward'"
+            @update:model-value="(v: unknown) => updateParams({ fanDirection: v as JetFanDirection })"
+          >
+            <el-radio-button value="forward">正转（排风）</el-radio-button>
+            <el-radio-button value="reverse">反转（送风）</el-radio-button>
+          </el-radio-group>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-[11.5px] text-twin-muted">
+            <span>风机转速</span>
+            <span class="tabular">{{ device.params?.fanSpeed ?? 1000 }} rpm</span>
+          </div>
+          <el-slider
+            size="small"
+            :min="300"
+            :max="1800"
+            :step="50"
+            :disabled="device.params?.enabled === false"
+            :model-value="device.params?.fanSpeed ?? 1000"
+            @update:model-value="(v: unknown) => asNum(v, fanSpeed => updateParams({ fanSpeed }))"
+          />
+          <div class="grid grid-cols-3 gap-1">
+            <button
+              v-for="preset in fanSpeedPresets"
+              :key="preset.rpm"
+              type="button"
+              :disabled="device.params?.enabled === false"
+              class="px-1.5 py-1 text-[10.5px] rounded-[6px] border border-solid cursor-pointer transition disabled:opacity-45 disabled:cursor-not-allowed"
+              :class="
+                (device.params?.fanSpeed ?? 1000) === preset.rpm
+                  ? 'bg-[#4ea8ff]/24 border-[#6cbaff]/60 text-twin-ink font-600'
+                  : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
+              "
+              @click="updateParams({ fanSpeed: preset.rpm })"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+        </div>
+      </template>
 
       <!-- 照明光学参数：光照强度/亮度、照射范围、色温预设与光色 -->
       <template v-if="caps.lightingControl">

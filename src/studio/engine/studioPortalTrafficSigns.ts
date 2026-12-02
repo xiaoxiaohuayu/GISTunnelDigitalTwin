@@ -4,6 +4,8 @@
  *
  * 保留原版立柱/悬臂/门架与圆形标志盘着色器几何，
  * 扩展为支持任意数量的标志牌组（限速、禁变道、限高、开灯、禁鸣笛、自定义文字）。
+ * 坐标统一基于 `tunnelPoint(survey, tube, station, lateralOffset, heightOffset)`，
+ * 与 3D Gizmo 锚点完全共用同一套位置基准，彻底消除起/终点洞口或任意洞筒间距下的偏移。
  */
 import {
   BoundingSphere,
@@ -25,7 +27,7 @@ import {
 } from 'cesium'
 import type { Entity, Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
-import { portalAlong, portalLateral } from '../../engines/portalGeometry'
+import { boreLength } from '../../engines/projectConfig'
 import { surveyFrame } from '../../engines/projectSurvey'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import type { PortalTrafficSignFacility, TunnelSceneDocument } from '../schema/tunnelSchema'
@@ -33,6 +35,36 @@ import { renderTrafficSignBadgeCanvas } from './signCanvasTextures'
 
 export interface StudioPortalTrafficSignsHandle {
   dispose: () => void
+}
+
+/** 计算洞口交通标志门架的统一定位参数（供渲染与 3D 拖拽 Gizmo 共用） */
+export function resolvePortalTrafficSignPlacement(
+  survey: TunnelSurvey,
+  facility: PortalTrafficSignFacility,
+): {
+  tube: number
+  end: 0 | 1
+  station: number
+  pivotWorld: Cartesian3
+  gizmoCenterWorld: Cartesian3
+  beamSpan: number
+} {
+  const matchedTube = survey.project?.bores.findIndex(b => b.id === facility.boreId) ?? -1
+  const tube = matchedTube >= 0 ? matchedTube : 0
+  const isStart = facility.portalEnd === 'start'
+  const end: 0 | 1 = isStart ? 0 : 1
+  const length = survey.project?.bores[tube] ? boreLength(survey.project.bores[tube]!) : survey.length
+  const station = isStart
+    ? -PORTAL_EXTENSION - facility.offsetFromPortal
+    : length + PORTAL_EXTENSION + facility.offsetFromPortal
+
+  const lateralOffset = facility.lateralOffset ?? 0
+  const heightOffset = facility.heightOffset ?? 0
+  const pivotWorld = tunnelPoint(survey, tube, station, lateralOffset, heightOffset)
+  const gizmoCenterWorld = tunnelPoint(survey, tube, station, lateralOffset, 3.8 + heightOffset)
+  const beamSpan = Math.max(8.9, facility.signs.length * 1.85 + 2.4)
+
+  return { tube, end, station, pivotWorld, gizmoCenterWorld, beamSpan }
 }
 
 export function addStudioPortalTrafficSigns(
@@ -50,64 +82,25 @@ export function addStudioPortalTrafficSigns(
   for (const facility of trafficFacilities) {
     if (facility.signs.length === 0) continue
 
-    const end: 0 | 1 = facility.portalEnd === 'start' ? 0 : 1
-    const origin = survey.actualPointAt
-      ? survey.actualPointAt(
-          0,
-          end === 0 ? -PORTAL_EXTENSION : survey.length + PORTAL_EXTENSION,
-          survey.project!.bores[0]!.offset,
-          0,
-        )
-      : tunnelPoint(survey, 0, end === 0 ? -PORTAL_EXTENSION : survey.length + PORTAL_EXTENSION, 12)
+    const { tube, end, pivotWorld, beamSpan } = resolvePortalTrafficSignPlacement(survey, facility)
+    if (!survey.tubes[tube]) continue
 
+    const headingRad = ((facility.heading ?? 0) * Math.PI) / 180
+    const baseFrame = surveyFrame(survey, pivotWorld)
     const rotation = Matrix3.multiply(
       Matrix3.fromRotationY(-Math.atan(survey.grade / 100)),
-      Matrix3.fromRotationZ(end * Math.PI),
+      Matrix3.fromRotationZ(end * Math.PI + headingRad),
       new Matrix3(),
     )
-    const frame = Matrix4.multiply(
-      surveyFrame(survey, origin),
+    const rotatedFrame = Matrix4.multiply(
+      baseFrame,
       Matrix4.fromRotationTranslation(rotation),
       new Matrix4(),
     )
-
-    const matchedTube = survey.project?.bores.findIndex(b => b.id === facility.boreId) ?? 0
-    const baseSourceY = matchedTube === 1 ? 12 : -12
-    const alongShift = survey.project ? portalAlong(survey.project, end, baseSourceY) : 0
-    const lateralShift = survey.project ? portalLateral(survey.project, end, baseSourceY) - baseSourceY : 0
-
-    const lateralOffset = facility.lateralOffset ?? 0
-    const heightOffset = facility.heightOffset ?? 0
-    const headingRad = ((facility.heading ?? 0) * Math.PI) / 180
-    const stationX = -facility.offsetFromPortal
-    const centerY = baseSourceY
-
-    // 围绕门架自身中心 (stationX, centerY) 应用水平朝向旋转
-    const pivotWorld = Matrix4.multiplyByPoint(
-      frame,
-      new Cartesian3(
-        stationX + alongShift,
-        centerY + lateralShift + (end === 0 ? lateralOffset : -lateralOffset),
-        heightOffset,
-      ),
-      new Cartesian3(),
-    )
-    const localRot =
-      headingRad !== 0
-        ? Matrix3.multiply(
-            Matrix4.getMatrix3(frame, new Matrix3()),
-            Matrix3.fromRotationZ(headingRad),
-            new Matrix3(),
-          )
-        : Matrix4.getMatrix3(frame, new Matrix3())
-    const rotatedFrame = Matrix4.fromRotationTranslation(localRot, pivotWorld)
+    const localRot = Matrix4.getMatrix3(rotatedFrame, new Matrix3())
 
     const world = (x: number, y: number, z: number) =>
-      Matrix4.multiplyByPoint(
-        rotatedFrame,
-        new Cartesian3(x - stationX, y - centerY, z),
-        new Cartesian3(),
-      )
+      Matrix4.multiplyByPoint(rotatedFrame, new Cartesian3(x, y, z), new Cartesian3())
 
     const orientation = (axis: Cartesian3, angle: number) =>
       Quaternion.fromRotationMatrix(
@@ -117,16 +110,16 @@ export function addStudioPortalTrafficSigns(
           new Matrix3(),
         ),
       )
-    const beamSpan = Math.max(8.9, facility.signs.length * 1.85 + 2.4)
-    const leftPoleY = centerY - beamSpan / 2 - 0.6
-    const rightPoleY = centerY + beamSpan / 2 + 0.6
+
+    const leftPoleY = -beamSpan / 2 - 0.6
+    const rightPoleY = beamSpan / 2 + 0.6
 
     // 立柱（门架模式绘制双立柱，悬臂模式绘制外侧单立柱）
     entities.push(
       viewer.entities.add({
         id: `studio-facility:${facility.id}:post`,
         name: facility.name,
-        position: world(stationX, leftPoleY, 3.8),
+        position: world(0, leftPoleY, 3.8),
         orientation: orientation(Cartesian3.UNIT_Z, 0),
         cylinder: { length: 7.4, topRadius: 0.095, bottomRadius: 0.095, material: Color.SILVER },
       }),
@@ -136,7 +129,7 @@ export function addStudioPortalTrafficSigns(
         viewer.entities.add({
           id: `studio-facility:${facility.id}:post2`,
           name: facility.name,
-          position: world(stationX, rightPoleY, 3.8),
+          position: world(0, rightPoleY, 3.8),
           orientation: orientation(Cartesian3.UNIT_Z, 0),
           cylinder: { length: 7.4, topRadius: 0.095, bottomRadius: 0.095, material: Color.SILVER },
         }),
@@ -148,7 +141,7 @@ export function addStudioPortalTrafficSigns(
       viewer.entities.add({
         id: `studio-facility:${facility.id}:beam`,
         name: facility.name,
-        position: world(stationX, centerY, 6.95),
+        position: world(0, 0, 6.95),
         orientation: orientation(Cartesian3.UNIT_X, Math.PI / 2),
         cylinder: {
           length: beamSpan + 1.2,
@@ -163,7 +156,7 @@ export function addStudioPortalTrafficSigns(
     const count = facility.signs.length
     const spacing = 1.65
     facility.signs.forEach((badge, idx) => {
-      const y = centerY + (idx - (count - 1) / 2) * spacing
+      const y = (idx - (count - 1) / 2) * spacing
       const badgeId = `studio-facility:${facility.id}:badge:${badge.id}`
 
       // 金属圆形背板
@@ -171,7 +164,7 @@ export function addStudioPortalTrafficSigns(
         viewer.entities.add({
           id: `${badgeId}:back`,
           name: `${facility.name}-${badge.label}`,
-          position: world(stationX - 0.15, y, 6.95),
+          position: world(-0.15, y, 6.95),
           orientation: orientation(Cartesian3.UNIT_Y, Math.PI / 2),
           cylinder: { length: 0.08, topRadius: 0.65, bottomRadius: 0.65, material: Color.SILVER },
         }),
@@ -204,7 +197,7 @@ export function addStudioPortalTrafficSigns(
         [y - 0.65, 7.6],
         [y + 0.65, 7.6],
       ].flatMap(([lateral, z]) => {
-        const p = world(stationX - 0.205, lateral!, z!)
+        const p = world(-0.205, lateral!, z!)
         return [p.x, p.y, p.z]
       })
 

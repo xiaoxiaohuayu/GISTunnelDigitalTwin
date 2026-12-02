@@ -5,12 +5,14 @@
  * 职责边界：
  * - 按设备列表做增量 diff：新增/移动/改属性/删设备均只操作对应设备实例，绝不触发隧道或洞口重建；
  * - 统一复用 src/assets/modelAssets/equipment/*.glb 资产；
- * - 封装特殊设备交互表现：车道指示器双面 LED、情报板文字屏、防火门/卷帘门开合、射流风机叶轮旋转；
+ * - 封装特殊设备交互表现：车道指示器双面 LED、情报板完整 LED 点阵/排版/尺寸/滚动动画、
+ *   防火门/卷帘门开合、交通信号灯三色灯芯、洞口路灯开关与亮度、射流风机转速与正反转动画；
  * - 统一导出设备世界坐标与姿态计算函数，供 3D 拖拽 Gizmo 和相机聚焦直接复用。
  */
 import {
   Axis,
   BoundingSphere,
+  Cartesian2,
   Cartesian3,
   Color,
   ComponentDatatype,
@@ -28,6 +30,7 @@ import {
   Model,
   Primitive,
   PrimitiveType,
+  UniformType,
 } from 'cesium'
 import type { Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
@@ -37,6 +40,13 @@ import { tunnelPoint } from '../../engines/tunnelDetails'
 import { ledPlane } from '../../engines/ledScreen'
 import { equipmentShader, setEquipmentLighting } from '../../engines/tunnelSystems'
 import { illuminationAt, initialSystems } from '../../engines/tunnelSystemsState'
+import {
+  createVmsText,
+  defaultVmsDisplay,
+  vmsOffset,
+  vmsSize,
+  type VmsDisplay,
+} from '../../engines/vmsDisplay'
 import { DEVICE_CATALOG } from './deviceCatalog'
 import type { LaneIndicatorState, TrafficSignalState, TunnelDeviceItem } from './deviceSchema'
 import { buildTunnelLightPrimitives } from './studioLightFixture'
@@ -54,13 +64,29 @@ interface TrafficSignalLensHandle {
   setState: (state: TrafficSignalState) => void
 }
 
+interface StreetlightLampHandle {
+  primitives: Primitive[]
+  shader: CustomShader
+  setState: (enabled: boolean, intensity: number) => void
+}
+
+interface VmsScreenHandle {
+  screen: ReturnType<typeof ledPlane>
+  applyDevice: (device: TunnelDeviceItem) => void
+  step: (elapsedSeconds: number) => boolean
+  dispose: () => void
+}
+
 interface MountedDeviceEntry {
   signature: string
   device: TunnelDeviceItem
+  modelMatrix: Matrix4
   model: Model | null
   primitives: Primitive[]
   shutterHandle: FireShutterHandle | null
   signalHandle: TrafficSignalLensHandle | null
+  streetlightHandle: StreetlightLampHandle | null
+  vmsHandle: VmsScreenHandle | null
   shader: CustomShader
   screens: ReturnType<typeof ledPlane>[]
   disposed: boolean
@@ -113,28 +139,107 @@ function renderLaneIndicatorTexture(state: LaneIndicatorState): string {
   return url
 }
 
-/** 动态绘制 1024x160 可变情报板 LED 文字贴图（字号随字符长度自动缩放防溢出） */
-function renderVmsCanvasTexture(text: string, color: string): string {
-  const canvas = document.createElement('canvas')
-  canvas.width = 1024
-  canvas.height = 160
-  const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#070b10'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-
-  const content = text.trim() || '隧道畅通 谨慎驾驶'
-  ctx.fillStyle = color || '#ffb703'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-
-  let size = 76
-  while (size > 24) {
-    ctx.font = `700 ${size}px "PingFang SC", "Microsoft YaHei", sans-serif`
-    if (ctx.measureText(content).width <= 960) break
-    size -= 4
+/** 从设备参数解析完整的 VmsDisplay 配置（兼容历史仅配置 vmsText/vmsColor 的旧记录） */
+export function resolveVmsDisplay(device: TunnelDeviceItem): VmsDisplay {
+  const p = device.params ?? {}
+  return {
+    width: Math.max(2.0, Math.min(12.0, p.vmsWidth ?? defaultVmsDisplay.width)),
+    height: Math.max(0.4, Math.min(2.4, p.vmsHeight ?? defaultVmsDisplay.height)),
+    enabled: p.vmsEnabled !== false,
+    color: p.vmsColor || defaultVmsDisplay.color,
+    fontSize: Math.max(20, Math.min(96, p.vmsFontSize ?? defaultVmsDisplay.fontSize)),
+    font: p.vmsFont ?? defaultVmsDisplay.font,
+    align: p.vmsAlign ?? defaultVmsDisplay.align,
+    vertical: p.vmsVertical ?? defaultVmsDisplay.vertical,
+    scroll: p.vmsScroll ?? defaultVmsDisplay.scroll,
+    speed: Math.max(10, Math.min(240, p.vmsSpeed ?? defaultVmsDisplay.speed)),
+    dots: p.vmsDots ?? true,
   }
-  ctx.fillText(content, canvas.width / 2, canvas.height / 2)
-  return canvas.toDataURL('image/png')
+}
+
+/** 创建支持 LED 点阵、尺寸缩放、排版与实时滚动的可变情报板屏面句柄 */
+function createVmsScreenHandle(
+  viewer: Viewer,
+  modelMatrix: Matrix4,
+  device: TunnelDeviceItem,
+  pickId: string,
+): VmsScreenHandle {
+  const scale = device.scale || 1
+  const baseWidth = 6.6 * scale
+  const baseHeight = 0.88 * scale
+  const screen = ledPlane(
+    viewer,
+    modelMatrix,
+    -0.201 * scale,
+    5.85 * scale,
+    baseWidth,
+    baseHeight,
+    '',
+    false,
+    pickId,
+    true,
+  )
+
+  let currentDisplay = resolveVmsDisplay(device)
+  let contentWidth = 768
+  let contentHeight = 102
+
+  const applyDevice = (nextDevice: TunnelDeviceItem) => {
+    currentDisplay = resolveVmsDisplay(nextDevice)
+    const text = nextDevice.params?.vmsText ?? '隧道畅通 请开灯减速行驶'
+    const canvas = createVmsText(text, currentDisplay)
+    contentWidth = canvas.width
+    contentHeight = canvas.height
+    const size = vmsSize(currentDisplay)
+
+    screen.material.uniforms.image = canvas.toDataURL('image/png')
+    screen.material.uniforms.contentSize = new Cartesian2(contentWidth, contentHeight)
+    screen.material.uniforms.screenSize = new Cartesian2(size.width, size.height)
+    screen.material.uniforms.dots = currentDisplay.dots ? 1 : 0
+    screen.material.uniforms.offset = new Cartesian2(0, 0)
+    screen.resize(currentDisplay.width * scale, currentDisplay.height * scale)
+  }
+
+  const step = (elapsedSeconds: number): boolean => {
+    if (!currentDisplay.enabled || currentDisplay.scroll === 'none') {
+      return false
+    }
+    const off = vmsOffset(currentDisplay, contentWidth, contentHeight, elapsedSeconds)
+    screen.material.uniforms.offset = new Cartesian2(off.x, off.y)
+    return true
+  }
+
+  applyDevice(device)
+
+  return {
+    screen,
+    applyDevice,
+    step,
+    dispose() {
+      screen.dispose()
+    },
+  }
+}
+
+/** 根据情报板自定义宽高同步调整 vms-body 箱体矩阵 */
+function buildVmsBodyModelMatrix(baseMatrix: Matrix4, device: TunnelDeviceItem): Matrix4 {
+  const display = resolveVmsDisplay(device)
+  const sx = display.width / 6.6
+  const sz = display.height / 0.88
+  if (Math.abs(sx - 1) < 1e-3 && Math.abs(sz - 1) < 1e-3) {
+    return Matrix4.clone(baseMatrix)
+  }
+  const scale = device.scale || 1
+  const pivotZ = 5.85 * scale
+  const toPivot = Matrix4.fromTranslation(new Cartesian3(0, 0, pivotZ))
+  const scaleMat = Matrix4.fromScale(new Cartesian3(1, sx, sz))
+  const fromPivot = Matrix4.fromTranslation(new Cartesian3(0, 0, -pivotZ))
+  const localAdjust = Matrix4.multiply(
+    Matrix4.multiply(toPivot, scaleMat, new Matrix4()),
+    fromPivot,
+    new Matrix4(),
+  )
+  return Matrix4.multiply(baseMatrix, localAdjust, new Matrix4())
 }
 
 /** 将设备所属的 boreId 解析为底层渲染管线使用的洞筒下标（未匹配时回退到 0 号洞筒） */
@@ -174,10 +279,13 @@ export function computeDeviceGizmoSize(device: TunnelDeviceItem): [number, numbe
   const rad = (device.heading * Math.PI) / 180
   const c = Math.abs(Math.cos(rad))
   const s = Math.abs(Math.sin(rad))
+  const widthScale = device.kind === 'vms' ? (device.params?.vmsWidth ?? 6.6) / 6.6 : 1
+  const heightScale = device.kind === 'vms' ? (device.params?.vmsHeight ?? 0.88) / 0.88 : 1
+  const adjY = sy * widthScale
   return [
-    (sx * c + sy * s) * scale,
-    (sx * s + sy * c) * scale,
-    sz * scale,
+    (sx * c + adjY * s) * scale,
+    (sx * s + adjY * c) * scale,
+    sz * heightScale * scale,
   ]
 }
 
@@ -228,8 +336,6 @@ function resolveModelAssetName(device: TunnelDeviceItem): string | null {
   return DEVICE_CATALOG[device.kind].modelAsset
 }
 
-
-
 /** 为交通信号灯构建红/黄/绿三色 LED 发光灯芯并支持实时切换状态 */
 function createTrafficSignalLensHandle(
   modelMatrix: Matrix4,
@@ -238,9 +344,8 @@ function createTrafficSignalLensHandle(
 ): TrafficSignalLensHandle {
   const scale = device.scale || 1
   const radius = 0.152 * scale
-  // 信号灯箱体灯孔底板实测位于 y = -0.345 m，灯芯置于 -0.358 m 确保贴合外露且位于遮阳罩内
   const faceY = -0.358 * scale
-  const lensOffsetsZ = [0.5, 0, -0.5] // 上红、中黄、下绿
+  const lensOffsetsZ = [0.5, 0, -0.5]
   const lensColors = ['#ff2b2b', '#ffb800', '#1ce64c'] as const
 
   const materials: Material[] = []
@@ -329,7 +434,105 @@ function createTrafficSignalLensHandle(
   return { primitives, setState }
 }
 
-/** 结构指纹：卷帘门开合度与信号灯亮灯状态均走轻量热更新，不销毁重建实例 */
+/** 为洞口路灯构建支持独立开关与亮度调节的 GLB 发光着色器及灯头光晕面 */
+function createStreetlightLampHandle(
+  modelMatrix: Matrix4,
+  device: TunnelDeviceItem,
+  pickId: string,
+): StreetlightLampHandle {
+  const scale = device.scale || 1
+  const shader = new CustomShader({
+    uniforms: {
+      u_lampPower: { type: UniformType.FLOAT, value: 1.0 },
+    },
+    fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+      vec3 pos = fsInput.attributes.positionMC;
+      bool nearLampHead = pos.y > 6.8;
+      float luma = dot(material.diffuse, vec3(0.299, 0.587, 0.114));
+      if (nearLampHead && (length(material.emissive) > 0.03 || luma > 0.52)) {
+        vec3 warm = vec3(1.0, 0.88, 0.62);
+        material.diffuse = mix(vec3(0.18, 0.2, 0.22), warm, clamp(u_lampPower, 0.0, 1.0));
+        material.emissive = warm * u_lampPower * 4.5;
+      }
+    }`,
+  })
+
+  // 在路灯悬臂灯头正下方绘制柔和向下发光灯盘，直观体现路灯开关与亮度强弱
+  const haloHalf = 0.68 * scale
+  const haloZ = 7.45 * scale
+  const haloY = 1.25 * scale
+  const pts = [
+    new Cartesian3(-haloHalf, haloY - haloHalf, haloZ),
+    new Cartesian3(haloHalf, haloY - haloHalf, haloZ),
+    new Cartesian3(haloHalf, haloY + haloHalf, haloZ),
+    new Cartesian3(-haloHalf, haloY + haloHalf, haloZ),
+  ].map(p => Matrix4.multiplyByPoint(modelMatrix, p, new Cartesian3()))
+  const posArr = pts.flatMap(p => [p.x, p.y, p.z])
+
+  const attrs = new GeometryAttributes()
+  attrs.position = new GeometryAttribute({
+    componentDatatype: ComponentDatatype.DOUBLE,
+    componentsPerAttribute: 3,
+    values: new Float64Array(posArr),
+  })
+  attrs.st = new GeometryAttribute({
+    componentDatatype: ComponentDatatype.FLOAT,
+    componentsPerAttribute: 2,
+    values: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+  })
+  const geometry = GeometryPipeline.computeNormal(
+    new Geometry({
+      attributes: attrs,
+      indices: new Uint16Array([0, 1, 2, 0, 2, 3]),
+      primitiveType: PrimitiveType.TRIANGLES,
+      boundingSphere: BoundingSphere.fromVertices(posArr),
+    }),
+  )
+
+  const haloMat = new Material({
+    fabric: {
+      type: 'StudioStreetlightHalo',
+      uniforms: {
+        u_power: 1.0,
+      },
+      source: `czm_material czm_getMaterial(czm_materialInput materialInput) {
+        czm_material m = czm_getDefaultMaterial(materialInput);
+        float d = distance(materialInput.st, vec2(0.5)) * 2.0;
+        float glow = pow(clamp(1.0 - d, 0.0, 1.0), 1.8) * clamp(u_power, 0.0, 2.0);
+        m.diffuse = vec3(0.0);
+        m.emission = vec3(1.0, 0.88, 0.60) * glow * 2.6;
+        m.alpha = clamp(glow * 0.85, 0.0, 0.92);
+        return m;
+      }`,
+    },
+    translucent: true,
+  })
+
+  const haloPrim = new Primitive({
+    asynchronous: false,
+    compressVertices: false,
+    geometryInstances: new GeometryInstance({ id: pickId, geometry }),
+    appearance: new MaterialAppearance({
+      material: haloMat,
+      materialSupport: MaterialAppearance.MaterialSupport.TEXTURED,
+      translucent: true,
+      faceForward: true,
+      closed: false,
+    }),
+  })
+
+  const setState = (enabled: boolean, intensity: number) => {
+    const power = enabled ? Math.max(0, Math.min(2, intensity)) : 0
+    shader.setUniform('u_lampPower', power)
+    haloMat.uniforms.u_power = power
+    haloPrim.show = power > 0.01
+  }
+
+  setState(device.params?.enabled !== false, device.params?.lightIntensity ?? 1.0)
+  return { primitives: [haloPrim], shader, setState }
+}
+
+/** 结构指纹：卷帘门开合度、信号灯、情报板显示/排版/滚动、路灯开关亮度、风机转速正反转均走轻量热更新 */
 function deviceSignature(device: TunnelDeviceItem): string {
   if (device.kind === 'pedestrian_shutter' || device.kind === 'vehicle_shutter') {
     const { params, ...rest } = device
@@ -341,6 +544,35 @@ function deviceSignature(device: TunnelDeviceItem): string {
     const { signalState: _s, ...otherParams } = params ?? {}
     return JSON.stringify({ ...rest, params: otherParams })
   }
+  if (device.kind === 'jet_fan') {
+    const { params, ...rest } = device
+    const { enabled: _e, fanDirection: _d, fanSpeed: _sp, ...otherParams } = params ?? {}
+    return JSON.stringify({ ...rest, params: otherParams })
+  }
+  if (device.kind === 'streetlight') {
+    const { params, ...rest } = device
+    const { enabled: _e, lightIntensity: _li, ...otherParams } = params ?? {}
+    return JSON.stringify({ ...rest, params: otherParams })
+  }
+  if (device.kind === 'vms') {
+    const { params, ...rest } = device
+    const {
+      vmsText: _t,
+      vmsColor: _c,
+      vmsEnabled: _en,
+      vmsDots: _do,
+      vmsWidth: _w,
+      vmsHeight: _h,
+      vmsFontSize: _fs,
+      vmsFont: _f,
+      vmsAlign: _al,
+      vmsVertical: _v,
+      vmsScroll: _sc,
+      vmsSpeed: _sp,
+      ...otherParams
+    } = params ?? {}
+    return JSON.stringify({ ...rest, params: otherParams })
+  }
   return JSON.stringify(device)
 }
 
@@ -350,6 +582,7 @@ export class StudioDeviceRenderer {
   private readonly fanAngles = new Map<string, number>()
   private stopAnimation: (() => void) | null = null
   private lastTick = performance.now()
+  private elapsedSeconds = 0
   private disposed = false
 
   constructor(viewer: Viewer) {
@@ -358,7 +591,7 @@ export class StudioDeviceRenderer {
   }
 
   /**
-   * 增量同步设备列表到 3D 场景（只更新发生变化的设备，卷帘门开合度走平滑动画）
+   * 增量同步设备列表到 3D 场景（只更新发生变化的设备，专属运行状态走热更新避免闪屏）
    */
   sync(survey: TunnelSurvey, devices: readonly TunnelDeviceItem[]): void {
     if (this.disposed || this.viewer.isDestroyed()) return
@@ -371,15 +604,24 @@ export class StudioDeviceRenderer {
       const sig = deviceSignature(device)
       const existing = this.entries.get(device.id)
       if (existing && existing.signature === sig) {
-        // 仅更新卷帘门目标开合度，驱动平滑电动升降动画
+        existing.device = device
         if (existing.shutterHandle) {
-          existing.device = device
           existing.shutterHandle.setTargetRatio(resolveShutterOpenRatio(device))
         }
-        // 仅更新交通信号灯亮灯状态，无需重载 GLB
         if (existing.signalHandle) {
-          existing.device = device
           existing.signalHandle.setState(device.params?.signalState ?? 'green')
+        }
+        if (existing.streetlightHandle) {
+          existing.streetlightHandle.setState(
+            device.params?.enabled !== false,
+            device.params?.lightIntensity ?? 1.0,
+          )
+        }
+        if (existing.vmsHandle) {
+          existing.vmsHandle.applyDevice(device)
+          if (existing.model && existing.model.ready) {
+            existing.model.modelMatrix = buildVmsBodyModelMatrix(existing.modelMatrix, device)
+          }
         }
         continue
       }
@@ -390,7 +632,6 @@ export class StudioDeviceRenderer {
       this.mountDevice(survey, device, sig)
     }
 
-    // 清理已删除或隐藏的设备
     for (const id of [...this.entries.keys()]) {
       if (!activeIds.has(id)) {
         this.unmountEntry(id)
@@ -415,15 +656,15 @@ export class StudioDeviceRenderer {
     this.clear()
   }
 
-  /** 挂载单台设备：同时装配辅助 LED 屏、程序化几何体（灯具/卷帘门/信号灯芯）与异步 GLB 模型 */
+  /** 挂载单台设备：同时装配辅助 LED 屏、程序化几何体（灯具/卷帘门/信号灯芯/路灯光晕）与异步 GLB 模型 */
   private mountDevice(survey: TunnelSurvey, device: TunnelDeviceItem, signature: string): void {
     const spec = DEVICE_CATALOG[device.kind]
     const pickId = `${STUDIO_DEVICE_PICK_PREFIX}${device.id}`
     const modelMatrix = buildDeviceModelMatrix(survey, device)
-    const shader = equipmentShader()
+    let shader = equipmentShader()
     const screens: ReturnType<typeof ledPlane>[] = []
+    let vmsHandle: VmsScreenHandle | null = null
 
-    // 车道指示器：双面 LED 指示灯牌
     if (device.kind === 'lane_indicator') {
       const state: LaneIndicatorState = device.params?.laneState ?? 'open'
       const frontImage = renderLaneIndicatorTexture(state)
@@ -432,17 +673,15 @@ export class StudioDeviceRenderer {
       screens.push(ledPlane(this.viewer, modelMatrix, 0.17, 5.85, 0.8, 0.84, backImage, true, pickId))
     }
 
-    // 情报板：正面动态 LED 文字屏
     if (device.kind === 'vms') {
-      const text = device.params?.vmsText ?? '隧道畅通 请开灯减速行驶'
-      const color = device.params?.vmsColor ?? '#ffb703'
-      const image = renderVmsCanvasTexture(text, color)
-      screens.push(ledPlane(this.viewer, modelMatrix, -0.201, 5.85, 6.6, 0.88, image, false, pickId, true))
+      vmsHandle = createVmsScreenHandle(this.viewer, modelMatrix, device, pickId)
     }
 
     const primitives: Primitive[] = []
     let shutterHandle: FireShutterHandle | null = null
     let signalHandle: TrafficSignalLensHandle | null = null
+    let streetlightHandle: StreetlightLampHandle | null = null
+
     if (device.kind === 'basic_light' || device.kind === 'enhanced_light') {
       const lightPrims = buildTunnelLightPrimitives(modelMatrix, device, pickId)
       for (const prim of lightPrims) {
@@ -461,15 +700,25 @@ export class StudioDeviceRenderer {
         this.viewer.scene.primitives.add(prim)
         primitives.push(prim)
       }
+    } else if (device.kind === 'streetlight') {
+      streetlightHandle = createStreetlightLampHandle(modelMatrix, device, pickId)
+      shader = streetlightHandle.shader
+      for (const prim of streetlightHandle.primitives) {
+        this.viewer.scene.primitives.add(prim)
+        primitives.push(prim)
+      }
     }
 
     const entry: MountedDeviceEntry = {
       signature,
       device,
+      modelMatrix,
       model: null,
       primitives,
       shutterHandle,
       signalHandle,
+      streetlightHandle,
+      vmsHandle,
       shader,
       screens,
       disposed: false,
@@ -482,10 +731,12 @@ export class StudioDeviceRenderer {
     const url = modelAssetUrl(assetName)
     const finalScale = spec.baseScale * (device.scale || 1)
     const tube = resolveTubeIndex(survey, device.boreId)
+    const initialModelMatrix =
+      device.kind === 'vms' ? buildVmsBodyModelMatrix(modelMatrix, device) : modelMatrix
 
     void Model.fromGltfAsync({
       url,
-      modelMatrix,
+      modelMatrix: initialModelMatrix,
       scale: finalScale,
       upAxis: Axis.Y,
       forwardAxis: Axis.X,
@@ -507,7 +758,6 @@ export class StudioDeviceRenderer {
       })
   }
 
-  /** 兼容旧版 GLB 卷帘门节点缩放（当前新卷帘门已改由 studioFireShutter.ts 独立驱动动画） */
   private applyShutterNodeState(entry: MountedDeviceEntry): void {
     const { device, model } = entry
     if (!model || !model.ready) return
@@ -522,7 +772,6 @@ export class StudioDeviceRenderer {
     )
   }
 
-  /** 卸载并销毁指定设备的所有 3D 资源（GLB 模型、程序化 Primitive 与 LED 贴图平面） */
   private unmountEntry(deviceId: string): void {
     const entry = this.entries.get(deviceId)
     if (!entry) return
@@ -542,32 +791,38 @@ export class StudioDeviceRenderer {
       for (const screen of entry.screens) {
         screen.dispose()
       }
+      entry.vmsHandle?.dispose()
     }
   }
 
-  /** 启动 Cesium 帧更新循环：驱动防火卷帘门平滑升降与射流风机叶轮旋转动画 */
+  /** 启动 Cesium 帧更新循环：驱动防火卷帘门升降、射流风机转速与正反转、情报板文字滚动 */
   private startAnimationLoop(): void {
     this.stopAnimation = this.viewer.scene.preUpdate.addEventListener(() => {
       if (this.disposed || this.viewer.isDestroyed()) return
       const now = performance.now()
       const delta = Math.min((now - this.lastTick) / 1000, 0.1)
       this.lastTick = now
+      this.elapsedSeconds += delta
 
       let needsRender = false
       for (const [id, entry] of this.entries) {
-        // 防火卷帘门平滑电动升降动画
         if (entry.shutterHandle && entry.shutterHandle.step(delta)) {
+          needsRender = true
+        }
+        if (entry.vmsHandle && entry.vmsHandle.step(this.elapsedSeconds)) {
           needsRender = true
         }
 
         const { device, model } = entry
         if (!model || !model.ready) continue
 
-        // 射流风机叶轮旋转动画
         if (device.kind === 'jet_fan' && device.params?.enabled !== false) {
           const rotor = model.getNode('fan_01_obj_00')
           if (rotor) {
-            const angle = (this.fanAngles.get(id) ?? 0) + delta * 10
+            const rpm = Math.max(100, Math.min(2400, device.params?.fanSpeed ?? 1000))
+            const dirSign = device.params?.fanDirection === 'reverse' ? -1 : 1
+            const angularSpeed = (rpm / 100) * dirSign
+            const angle = (this.fanAngles.get(id) ?? 0) + delta * angularSpeed
             this.fanAngles.set(id, angle)
             rotor.matrix = Matrix4.multiply(
               rotor.originalMatrix,

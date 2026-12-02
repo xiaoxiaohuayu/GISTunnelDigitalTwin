@@ -13,7 +13,6 @@ import {
   CesiumTerrainProvider,
   createWorldImageryAsync,
   createWorldTerrainAsync,
-  DirectionalLight,
   EllipsoidTerrainProvider,
   HeadingPitchRange,
   ImageryLayer,
@@ -23,7 +22,6 @@ import {
   ScreenSpaceEventHandler,
   ScreenSpaceEventType,
   SingleTileImageryProvider,
-  Transforms,
   UrlTemplateImageryProvider,
   Viewer,
   WebMapServiceImageryProvider,
@@ -36,6 +34,7 @@ import type { TunnelSurvey } from '../../types/tunnel'
 import { surveyFrame } from '../../engines/projectSurvey'
 import { boreIndices } from '../../engines/projectSurvey'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
+import { addCameraGuard } from '../../engines/cameraGuard'
 import { addTunnelOrbitController, type TunnelOrbitController } from '../../engines/tunnelOrbitController'
 import { createStudioTransformGizmo, type StudioGizmoMode } from './studioTransformGizmo'
 import type { TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
@@ -56,6 +55,7 @@ import {
 import { addStudioPortalBoards, type StudioPortalBoardsHandle } from './studioPortalBoards'
 import {
   addStudioPortalTrafficSigns,
+  resolvePortalTrafficSignPlacement,
   type StudioPortalTrafficSignsHandle,
 } from './studioPortalTrafficSigns'
 import {
@@ -77,8 +77,16 @@ import type {
   MockVehicleConfig,
   TrafficDensity,
 } from '../monitor/studioMockOperations'
+import {
+  createStudioAtmosphereController,
+  getAtmospherePreset,
+  STUDIO_ATMOSPHERE_PRESETS,
+  type StudioAtmosphereController,
+  type StudioAtmosphereMode,
+} from './studioAtmosphere'
 
-export type { StudioEnvironmentMode }
+export { STUDIO_ATMOSPHERE_PRESETS }
+export type { StudioAtmosphereMode, StudioEnvironmentMode }
 export type StudioCameraPreset = 'overview' | 'start_portal' | 'end_portal' | 'interior'
 
 export interface StudioEngineOptions {
@@ -161,6 +169,7 @@ export class StudioCesiumEngine {
   private viewer: Viewer | null = null
   private clickHandler: ScreenSpaceEventHandler | null = null
   private resizeObserver: ResizeObserver | null = null
+  private cameraGuard: ReturnType<typeof addCameraGuard> | null = null
   private orbit: TunnelOrbitController | null = null
   private tunnelModel: StudioTunnelModelHandle | null = null
   private portalBoards: StudioPortalBoardsHandle | null = null
@@ -168,6 +177,7 @@ export class StudioCesiumEngine {
   private chainageMarkers: StudioChainageMarkersHandle | null = null
   private gridChainageRuler: StudioGridChainageRulerHandle | null = null
   private liveOverlay: StudioLiveOverlayHandle | null = null
+  private atmosphere: StudioAtmosphereController | null = null
   private chainageMarkersVisible = true
   private chainageSpacing = 100
   private deviceRenderer: StudioDeviceRenderer | null = null
@@ -184,7 +194,8 @@ export class StudioCesiumEngine {
   private disposed = false
   private mode: 'editor' | 'preview' = 'editor'
   private environmentMode: StudioEnvironmentMode = 'grid'
-  private timeOfDay: 'day' | 'night' = 'day'
+  private atmosphereMode: StudioAtmosphereMode = 'sunny'
+  private wallsVisible = true
   private callbacks: StudioEngineCallbacks = {}
 
   async mount(
@@ -196,7 +207,7 @@ export class StudioCesiumEngine {
     this.callbacks = callbacks
     this.mode = options.mode ?? 'editor'
     this.environmentMode = options.initialEnvironment ?? (this.mode === 'preview' ? 'terrain' : 'grid')
-    this.timeOfDay = 'day'
+    this.atmosphereMode = 'sunny'
     try {
       window.CESIUM_BASE_URL = new URL(`${import.meta.env.BASE_URL}cesium/`, document.baseURI).href
       const runtimeConfig = await loadRuntimeConfig(
@@ -242,6 +253,9 @@ export class StudioCesiumEngine {
       viewer.scene.postProcessStages.fxaa.enabled = true
 
       this.viewer = viewer
+      this.atmosphere = createStudioAtmosphereController(viewer)
+      this.atmosphere.setEnvironmentMode(this.environmentMode)
+      this.atmosphere.setMode(this.atmosphereMode)
       this.deviceRenderer = new StudioDeviceRenderer(viewer)
       this.bindPicking()
       this.resizeObserver = new ResizeObserver(() => {
@@ -254,6 +268,16 @@ export class StudioCesiumEngine {
 
       await this.syncScene(initialDoc, true)
       if (this.disposed) return
+
+      // 接入原版相机防穿模守卫：实景山体下防止旋转穿透地形/洞壁，并限制近景放大最小安全距离
+      this.cameraGuard = addCameraGuard({
+        viewer,
+        getSurvey: () => this.currentSurvey!,
+        isIntroPlaying: () => false,
+        isRoaming: () => false,
+        isUnderground: () => this.environmentMode !== 'terrain',
+        isWallsVisible: () => this.wallsVisible,
+      })
 
       // 覆盖 Cesium 默认的“右键缩放”，统一为标准 3D 场景编辑器交互：左键平移、右键旋转、滚轮缩放
       this.orbit = addTunnelOrbitController({
@@ -292,6 +316,7 @@ export class StudioCesiumEngine {
     if (!isInitial && this.tunnelModel && nextPortalKey === this.lastPortalKey) {
       this.currentSurvey = adapted.survey
       this.currentDoc = doc
+      this.wallsVisible = doc.wall.visible
       this.tunnelModel.applyPortalNames(adapted.project, doc.tunnel.portalArch.textColor)
       this.tunnelModel.setWallsVisible(doc.wall.visible)
       this.tunnelModel.setWallOpacity(doc.wall.opacity)
@@ -309,7 +334,7 @@ export class StudioCesiumEngine {
       this.chainageMarkers?.dispose()
       this.chainageMarkers = addStudioChainageMarkers(viewer, adapted.survey, doc, {
         visible: this.chainageMarkersVisible,
-        isDay: this.timeOfDay === 'day',
+        isDay: getAtmospherePreset(this.atmosphereMode).markersDaylight,
         spacing: this.chainageSpacing,
       })
       this.gridChainageRuler?.dispose()
@@ -336,15 +361,7 @@ export class StudioCesiumEngine {
       this.disposeSceneHandles()
       if (this.disposed || viewer.isDestroyed()) return
 
-      const sunlight = Matrix4.multiplyByPointAsVector(
-        Transforms.eastNorthUpToFixedFrame(adapted.survey.center),
-        new Cartesian3(0.4, 0.25, -1),
-        new Cartesian3(),
-      )
-      viewer.scene.light = new DirectionalLight({
-        direction: Cartesian3.normalize(sunlight, sunlight),
-        intensity: this.timeOfDay === 'day' ? 2.4 : 0.35,
-      })
+      this.atmosphere?.setSurvey(adapted.survey)
 
       const builtModel = await buildStudioTunnelModel(viewer, adapted.survey, doc, this.environmentMode)
       if (this.disposed || viewer.isDestroyed()) {
@@ -352,19 +369,19 @@ export class StudioCesiumEngine {
         return
       }
 
+      const preset = getAtmospherePreset(this.atmosphereMode)
+      this.wallsVisible = doc.wall.visible
       builtModel.applyPortalNames(adapted.project, doc.tunnel.portalArch.textColor)
       builtModel.setWallsVisible(doc.wall.visible)
       builtModel.setWallOpacity(doc.wall.opacity)
       builtModel.setStudioLights(doc.devices ?? [])
-      if (this.timeOfDay === 'night') {
-        builtModel.setDaylight(false)
-      }
+      builtModel.setAtmosphereLighting(preset.portalEnvironment, preset.streetLightsOn)
       this.tunnelModel = builtModel
       this.portalBoards = addStudioPortalBoards(viewer, adapted.survey, doc)
       this.trafficSigns = addStudioPortalTrafficSigns(viewer, adapted.survey, doc)
       this.chainageMarkers = addStudioChainageMarkers(viewer, adapted.survey, doc, {
         visible: this.chainageMarkersVisible,
-        isDay: this.timeOfDay === 'day',
+        isDay: preset.markersDaylight,
         spacing: this.chainageSpacing,
       })
       this.gridChainageRuler = addStudioGridChainageRuler(viewer, adapted.survey, doc, {
@@ -427,12 +444,14 @@ export class StudioCesiumEngine {
   setEnvironmentMode(mode: StudioEnvironmentMode): void {
     this.environmentMode = mode
     this.tunnelModel?.setEnvironmentMode(mode)
+    this.atmosphere?.setEnvironmentMode(mode)
     this.gridChainageRuler?.setVisible(this.chainageMarkersVisible && mode === 'grid')
     this.viewer?.scene.requestRender()
   }
 
   /** 直接控制隧道墙体显隐（供只读预览页临时剖切观察，不修改编辑配置） */
   setWallsVisible(visible: boolean): void {
+    this.wallsVisible = visible
     this.tunnelModel?.setWallsVisible(visible)
   }
 
@@ -454,7 +473,7 @@ export class StudioCesiumEngine {
     this.chainageMarkers?.dispose()
     this.chainageMarkers = addStudioChainageMarkers(viewer, this.currentSurvey, this.currentDoc, {
       visible: this.chainageMarkersVisible,
-      isDay: this.timeOfDay === 'day',
+      isDay: getAtmospherePreset(this.atmosphereMode).markersDaylight,
       spacing: this.chainageSpacing,
     })
     this.gridChainageRuler?.dispose()
@@ -465,18 +484,21 @@ export class StudioCesiumEngine {
     viewer.scene.requestRender()
   }
 
-  /** 切换白天 / 夜间光照环境 */
-  setTimeOfDay(mode: 'day' | 'night'): void {
-    this.timeOfDay = mode
+  /** 切换独立四态环境氛围与天气（晴天 / 黄昏 / 夜间 / 大雾） */
+  setAtmosphereMode(mode: StudioAtmosphereMode): void {
+    this.atmosphereMode = mode
     const viewer = this.viewer
     if (!viewer || viewer.isDestroyed()) return
-    if (viewer.scene.light) {
-      viewer.scene.light.intensity = mode === 'day' ? 2.4 : 0.35
-    }
-    viewer.scene.fog.density = mode === 'day' ? 0.0002 : 0.00038
-    this.tunnelModel?.setDaylight(mode === 'day')
-    this.chainageMarkers?.setDaylight(mode === 'day')
+    const preset = getAtmospherePreset(mode)
+    this.atmosphere?.setMode(mode)
+    this.tunnelModel?.setAtmosphereLighting(preset.portalEnvironment, preset.streetLightsOn)
+    this.chainageMarkers?.setDaylight(preset.markersDaylight)
     viewer.scene.requestRender()
+  }
+
+  /** 兼容旧版白天 / 夜间切换接口 */
+  setTimeOfDay(mode: 'day' | 'night'): void {
+    this.setAtmosphereMode(mode === 'day' ? 'sunny' : 'night')
   }
 
   /** 当前浏览器/GPU 是否支持洞口地形裁切 */
@@ -538,13 +560,10 @@ export class StudioCesiumEngine {
       case 'portal_traffic_sign': {
         const isStart = facility.portalEnd === 'start'
         const outward: 1 | -1 = isStart ? -1 : 1
-        const station = isStart
-          ? -PORTAL_EXTENSION - facility.offsetFromPortal
-          : survey.length + PORTAL_EXTENSION + facility.offsetFromPortal
-        const beamSpan = Math.max(8.9, facility.signs.length * 1.85 + 2.4)
+        const placement = resolvePortalTrafficSignPlacement(survey, facility)
         return {
-          point: tunnelPoint(survey, tube, station, lateralOffset, 3.8 + heightOffset),
-          boxSize: [1.2, beamSpan + 1.4, 7.6],
+          point: placement.gizmoCenterWorld,
+          boxSize: [1.2, placement.beamSpan + 1.4, 7.6],
           outwardSign: outward,
           mode: 'offsetFromPortal',
         }
@@ -977,10 +996,14 @@ export class StudioCesiumEngine {
     this.disposed = true
     this.pendingDoc = null
     this.detachGizmo()
+    this.atmosphere?.dispose()
+    this.atmosphere = null
     this.liveOverlay?.dispose()
     this.liveOverlay = null
     this.deviceRenderer?.dispose()
     this.deviceRenderer = null
+    this.cameraGuard?.dispose()
+    this.cameraGuard = null
     this.orbit?.dispose()
     this.orbit = null
     this.clickHandler?.destroy()
