@@ -27,8 +27,11 @@ export interface DeviceCapabilityFlags {
   lightingControl?: boolean
   streetlightControl?: boolean
   fanControl?: boolean
+  liveStream?: boolean
 }
 
+export const DEFAULT_CAMERA_STREAM_URL =
+  'https://hlslive1-txy-21.live.cntv.cn/livechina/hsxksqj/index.m3u8'
 export interface DeviceCatalogEntry {
   kind: DeviceKind
   label: string
@@ -298,6 +301,8 @@ export const DEVICE_CATALOG: Record<DeviceKind, DeviceCatalogEntry> = {
     defaultHeading: 180,
     baseScale: 1,
     gizmoSize: [0.55, 1.1, 0.65],
+    capabilities: { liveStream: true },
+    defaultParams: { streamUrl: DEFAULT_CAMERA_STREAM_URL },
   },
   vehicle_detector: {
     kind: 'vehicle_detector',
@@ -510,7 +515,7 @@ export function hasDeviceRuntimeControls(kind: DeviceKind): boolean {
 export function hasDeviceInspectorControls(kind: DeviceKind): boolean {
   const caps = DEVICE_CATALOG[kind]?.capabilities
   if (!caps) return false
-  return hasDeviceRuntimeControls(kind) || Boolean(caps.laneAligned)
+  return hasDeviceRuntimeControls(kind) || Boolean(caps.laneAligned || caps.liveStream)
 }
 
 function createDeviceId(prefix: string): string {

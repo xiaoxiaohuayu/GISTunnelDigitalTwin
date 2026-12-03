@@ -38,7 +38,7 @@ import {
   type TrafficDensity,
 } from '../monitor/studioMockOperations'
 import type { DeviceRuntimeParams } from '../devices/deviceSchema'
-import { hasDeviceRuntimeControls } from '../devices/deviceCatalog'
+import { DEFAULT_CAMERA_STREAM_URL, hasDeviceRuntimeControls } from '../devices/deviceCatalog'
 import type { TunnelFacilityItem } from '../schema/tunnelSchema'
 import { formatChainage } from '../geometry/alignmentMath'
 import DeviceControlPanel from '../components/DeviceControlPanel.vue'
@@ -148,6 +148,98 @@ const selectedFacility = computed(() => {
 
 const selectedDeviceHasControls = computed(() =>
   selectedDevice.value ? hasDeviceRuntimeControls(selectedDevice.value.kind) : false,
+)
+
+const selectedCameraStreamUrl = computed(() => {
+  if (selectedDevice.value?.kind !== 'camera') return ''
+  return selectedDevice.value.params?.streamUrl?.trim() || DEFAULT_CAMERA_STREAM_URL
+})
+
+const cameraVideoRef = ref<HTMLVideoElement | null>(null)
+const cameraPlayerRef = ref<HTMLDivElement | null>(null)
+const cameraStreamStatus = ref<'loading' | 'playing' | 'error'>('loading')
+const cameraStreamError = ref('')
+const cameraStreamMuted = ref(true)
+let cameraStreamToken = 0
+
+function destroyCameraStream(): void {
+  const video = cameraVideoRef.value
+  if (video) {
+    video.onloadedmetadata = null
+    video.onplaying = null
+    video.onerror = null
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+  }
+}
+
+function initCameraStream(): void {
+  const token = ++cameraStreamToken
+  destroyCameraStream()
+  const url = selectedCameraStreamUrl.value
+  const video = cameraVideoRef.value
+  if (!url || !video) return
+
+  cameraStreamStatus.value = 'loading'
+  cameraStreamError.value = ''
+  video.muted = cameraStreamMuted.value
+
+  if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    video.src = url
+    video.onloadedmetadata = () => {
+      if (token !== cameraStreamToken) return
+      cameraStreamStatus.value = 'playing'
+      void video.play().catch(() => {})
+    }
+    video.onplaying = () => {
+      if (token !== cameraStreamToken) return
+      cameraStreamStatus.value = 'playing'
+    }
+    video.onerror = () => {
+      if (token !== cameraStreamToken) return
+      cameraStreamStatus.value = 'error'
+      cameraStreamError.value = 'HLS 直播流加载失败，请检查网络或流地址'
+    }
+    return
+  }
+
+  cameraStreamStatus.value = 'error'
+  cameraStreamError.value = '当前浏览器不支持原生播放 .m3u8，需安装 hls.js（Safari 可直接播放）'
+}
+
+function toggleCameraStreamMute(): void {
+  cameraStreamMuted.value = !cameraStreamMuted.value
+  if (cameraVideoRef.value) {
+    cameraVideoRef.value.muted = cameraStreamMuted.value
+  }
+}
+
+async function openCameraStreamFullscreen(): Promise<void> {
+  const target = cameraPlayerRef.value ?? cameraVideoRef.value
+  if (!target) return
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen()
+    } else {
+      await target.requestFullscreen()
+    }
+  } catch {
+    // 忽略浏览器全屏拒绝
+  }
+}
+
+watch(
+  [selectedCameraStreamUrl, cameraVideoRef],
+  ([url, video]) => {
+    if (!url || !video) {
+      cameraStreamToken += 1
+      destroyCameraStream()
+      return
+    }
+    initCameraStream()
+  },
+  { flush: 'post' },
 )
 
 const selectedEntityHasOverride = computed(() => {
@@ -286,7 +378,7 @@ function focusRealtimeTarget(target: RealtimeFocusTarget, openCard = true): void
         title: target.title,
         subtitle: target.subtitle,
       })
-      if (openCard) openDeviceDetail(dev.id)
+      if (openCard) openDeviceDetail(dev.id, true)
     }
     return
   }
@@ -300,7 +392,7 @@ function focusRealtimeTarget(target: RealtimeFocusTarget, openCard = true): void
         title: target.title,
         subtitle: target.subtitle,
       })
-      if (openCard) openFacilityDetail(fac.id)
+      if (openCard) openFacilityDetail(fac.id, true)
     }
   }
 }
@@ -380,19 +472,8 @@ function toggleTrafficLod(): void {
   engine?.setLiveTrafficLodEnabled(trafficLodEnabled.value)
 }
 
-function openDeviceDetail(deviceId: string): void {
-  const exists = (effectiveDoc.value.devices ?? []).some(d => d.id === deviceId)
-  if (!exists) return
-  selectedEntity.value = { entityType: 'device', id: deviceId }
-}
-
-function openFacilityDetail(facilityId: string): void {
-  const exists = effectiveDoc.value.facilities.some(f => f.id === facilityId)
-  if (!exists) return
-  selectedEntity.value = { entityType: 'facility', id: facilityId }
-}
-
 const entityDialogRef = ref<HTMLElement | null>(null)
+const dialogDockSide = ref<'left' | 'right'>('left')
 const dialogOffset = ref({ x: 0, y: 0 })
 const isDraggingDialog = ref(false)
 let dialogDragStartX = 0
@@ -400,16 +481,58 @@ let dialogDragStartY = 0
 let dialogOriginX = 0
 let dialogOriginY = 0
 
+function resolveDialogDockSide(
+  entityType: 'device' | 'facility',
+  id: string,
+  preferLeftWhenCentered = false,
+): 'left' | 'right' {
+  if (typeof window === 'undefined' || preferLeftWhenCentered) return 'left'
+  const pos = engine?.getEntityScreenPosition({ entityType, id })
+  if (!pos) return 'left'
+  const leftZoneLimit = Math.min(430, window.innerWidth * 0.42)
+  const canDockRight = !monitorPanelOpen.value || window.innerWidth >= 1160
+  return pos.x < leftZoneLimit && canDockRight ? 'right' : 'left'
+}
+
+function openDeviceDetail(deviceId: string, preferLeftWhenCentered = false): void {
+  const exists = (effectiveDoc.value.devices ?? []).some(d => d.id === deviceId)
+  if (!exists) return
+  dialogOffset.value = { x: 0, y: 0 }
+  dialogDockSide.value = resolveDialogDockSide('device', deviceId, preferLeftWhenCentered)
+  selectedEntity.value = { entityType: 'device', id: deviceId }
+}
+
+function openFacilityDetail(facilityId: string, preferLeftWhenCentered = false): void {
+  const exists = effectiveDoc.value.facilities.some(f => f.id === facilityId)
+  if (!exists) return
+  dialogOffset.value = { x: 0, y: 0 }
+  dialogDockSide.value = resolveDialogDockSide('facility', facilityId, preferLeftWhenCentered)
+  selectedEntity.value = { entityType: 'facility', id: facilityId }
+}
+
 function clampDialogOffset(x: number, y: number): { x: number; y: number } {
   if (typeof window === 'undefined') return { x, y }
   const el = entityDialogRef.value
-  const halfW = (el?.offsetWidth ?? 420) / 2
-  const halfH = (el?.offsetHeight ?? 480) / 2
-  const maxX = Math.max(0, window.innerWidth / 2 - halfW - 12)
-  const maxY = Math.max(0, window.innerHeight / 2 - halfH - 12)
+  const w = el?.offsetWidth ?? 380
+  const h = el?.offsetHeight ?? 480
+  const baseTop = 68
+  const minY = 12 - baseTop
+  const maxY = Math.max(minY, window.innerHeight - h - baseTop - 12)
+  if (dialogDockSide.value === 'left') {
+    const baseLeft = 12
+    const minX = 12 - baseLeft
+    const maxX = Math.max(minX, window.innerWidth - w - baseLeft - 12)
+    return {
+      x: Math.max(minX, Math.min(maxX, x)),
+      y: Math.max(minY, Math.min(maxY, y)),
+    }
+  }
+  const baseRight = monitorPanelOpen.value ? 360 : 12
+  const minX = -(window.innerWidth - w - baseRight - 12)
+  const maxX = Math.max(0, baseRight - 12)
   return {
-    x: Math.max(-maxX, Math.min(maxX, x)),
-    y: Math.max(-maxY, Math.min(maxY, y)),
+    x: Math.max(minX, Math.min(maxX, x)),
+    y: Math.max(minY, Math.min(maxY, y)),
   }
 }
 
@@ -533,7 +656,7 @@ function resetSelectedEntityRuntime(): void {
 function focusAlert(alert: MockDeviceAlert): void {
   engine?.flyToTunnelPoint(alert.boreId, alert.station, alert.lateralOffset, alert.heightOffset, 22)
   if (alert.deviceId) {
-    openDeviceDetail(alert.deviceId)
+    openDeviceDetail(alert.deviceId, true)
   }
 }
 
@@ -835,6 +958,23 @@ onMounted(async () => {
 })
 
 watch(
+  selectedEntityDetail,
+  detail => {
+    if (!engine) return
+    if (!detail) {
+      engine.setPreviewSelectionHighlight(null)
+      return
+    }
+    engine.setPreviewSelectionHighlight({
+      entityType: detail.entityType,
+      id: detail.id,
+      tone: detail.status,
+    })
+  },
+  { immediate: true },
+)
+
+watch(
   () => store.doc.value,
   async nextDoc => {
     if (!engine) return
@@ -846,6 +986,8 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  cameraStreamToken += 1
+  destroyCameraStream()
   stopDialogDrag()
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
   document.removeEventListener('pointerdown', handleDocumentPointerDown)
@@ -976,28 +1118,33 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <!-- 屏幕正中央可拖动弹窗：点击 3D 设备/设施后弹出的实时遥测详情与共用控制面板 -->
+    <!-- 侧边智能避让可拖动弹窗：点击 3D 设备/设施后弹出的实时遥测详情与共用控制面板（优先停靠左侧或右侧，避免遮挡目标） -->
     <section
       v-if="selectedEntityDetail && !isLoading && !errorMessage"
       ref="entityDialogRef"
       role="dialog"
       aria-label="设备与设施实时详情与控制"
-      class="absolute top-1/2 left-1/2 z-30 w-[420px] max-w-[calc(100vw-32px)] max-h-[min(82vh,680px)] flex flex-col rounded-[12px] bg-[#0e1420]/94 backdrop-blur-md border border-solid shadow-2xl overflow-hidden"
+      class="absolute top-[68px] z-30 w-[380px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-160px)] flex flex-col rounded-[12px] bg-[#0e1420]/94 backdrop-blur-md border border-solid shadow-2xl overflow-hidden"
       :style="{
-        transform: `translate(calc(-50% + ${dialogOffset.x}px), calc(-50% + ${dialogOffset.y}px))`,
+        transform: `translate(${dialogOffset.x}px, ${dialogOffset.y}px)`,
       }"
-      :class="
+      :class="[
+        dialogDockSide === 'left'
+          ? 'left-3'
+          : monitorPanelOpen
+            ? 'right-[360px]'
+            : 'right-3',
         selectedEntityDetail.status === 'alarm'
           ? 'border-[#f06e64]/65'
           : selectedEntityDetail.status === 'fault'
             ? 'border-[#f0b15b]/65'
-            : 'border-[#4ea8ff]/50'
-      "
+            : 'border-[#4ea8ff]/50',
+      ]"
     >
       <div
         class="px-3.5 py-2.5 bg-white/4 border-0 border-b border-solid border-white/10 flex items-start justify-between gap-2 shrink-0"
         :class="isDraggingDialog ? 'cursor-grabbing' : 'cursor-grab'"
-        title="按住标题栏可拖动弹窗位置，双击恢复居中"
+        title="按住标题栏可拖动弹窗位置，双击恢复默认停靠"
         @pointerdown="startDialogDrag"
         @dblclick="resetDialogPosition"
       >
@@ -1065,6 +1212,93 @@ onBeforeUnmount(() => {
           <p class="m-0 text-[11px] text-white/80 leading-relaxed">
             {{ selectedEntityDetail.activeAlert.detail }}
           </p>
+        </div>
+
+        <!-- 监控摄像机实时 HLS 直播流画面 -->
+        <div
+          v-if="selectedDevice?.kind === 'camera' && selectedCameraStreamUrl"
+          class="rounded-[9px] overflow-hidden border border-solid border-white/12 bg-[#070b13]"
+        >
+          <div
+            class="px-2.5 py-1.5 bg-white/4 border-0 border-b border-solid border-white/8 flex items-center justify-between gap-2"
+          >
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span
+                class="w-2 h-2 rounded-full shrink-0"
+                :class="
+                  cameraStreamStatus === 'playing'
+                    ? 'bg-[#34c98e] animate-pulse'
+                    : cameraStreamStatus === 'error'
+                      ? 'bg-[#ff7b72]'
+                      : 'bg-[#f0b15b] animate-pulse'
+                "
+              />
+              <span class="text-[11px] font-600 text-white/95 truncate">实时视频流</span>
+              <span class="px-1.5 py-0 rounded bg-[#2b74ff]/20 text-[#8bb8ff] text-[10px] font-500 shrink-0">HLS</span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border border-solid border-white/10 text-[10px] text-[var(--ide-text-secondary)] cursor-pointer"
+                :title="cameraStreamMuted ? '开启声音' : '静音'"
+                @click="toggleCameraStreamMute"
+              >
+                {{ cameraStreamMuted ? '静音' : '有声' }}
+              </button>
+              <button
+                type="button"
+                class="p-1 rounded bg-white/6 hover:bg-white/14 border border-solid border-white/10 text-[var(--ide-text-secondary)] cursor-pointer flex items-center justify-center"
+                title="重新连接直播流"
+                aria-label="重新连接直播流"
+                @click="initCameraStream()"
+              >
+                <StudioIcon name="reset" :size="11" />
+              </button>
+              <button
+                type="button"
+                class="p-1 rounded bg-white/6 hover:bg-white/14 border border-solid border-white/10 text-[var(--ide-text-secondary)] cursor-pointer flex items-center justify-center"
+                title="全屏查看监控画面"
+                aria-label="全屏查看监控画面"
+                @click="openCameraStreamFullscreen"
+              >
+                <StudioIcon name="maximize" :size="11" />
+              </button>
+            </div>
+          </div>
+
+          <div ref="cameraPlayerRef" class="relative w-full aspect-video bg-black flex items-center justify-center">
+            <video
+              ref="cameraVideoRef"
+              class="w-full h-full object-contain"
+              playsinline
+              autoplay
+              controls
+              :muted="cameraStreamMuted"
+            />
+            <div
+              v-if="cameraStreamStatus === 'loading'"
+              class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#070b13]/78 text-[11.5px] text-[var(--ide-text-secondary)]"
+            >
+              <span class="studio-spinner" aria-hidden="true" />
+              <span>正在连接 HLS 直播流…</span>
+            </div>
+            <div
+              v-else-if="cameraStreamStatus === 'error'"
+              class="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center bg-[#0b101b]/92"
+            >
+              <StudioIcon name="alert" :size="18" class="text-[#f0b15b]" />
+              <div class="text-[11.5px] text-[#ffd28f] leading-relaxed">
+                {{ cameraStreamError }}
+              </div>
+              <button
+                type="button"
+                class="px-2.5 py-1 rounded-[6px] bg-[#2b74ff]/28 hover:bg-[#2b74ff]/42 border border-solid border-[#4ea8ff]/55 text-[#b8d7ff] text-[11px] cursor-pointer"
+                @click="initCameraStream()"
+              >
+                重新连接
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- 实时遥测数值网格 -->

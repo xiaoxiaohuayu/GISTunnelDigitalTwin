@@ -568,5 +568,16 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
         </div>
       </div>
     </template>
+
+    <!-- 监控摄像机直播流地址（仅编辑态配置，实景预览弹窗中直接播放） -->
+    <div v-if="isEditorMode && caps.liveStream" class="space-y-1">
+      <label class="text-[11px] text-twin-muted block">HLS 直播流地址 (.m3u8)</label>
+      <el-input
+        size="small"
+        :model-value="device.params?.streamUrl ?? ''"
+        placeholder="https://.../index.m3u8"
+        @update:model-value="(v: unknown) => updateParams({ streamUrl: String(v ?? '').trim() })"
+      />
+    </div>
   </div>
 </template>

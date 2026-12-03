@@ -516,6 +516,7 @@ function createStreetlightLampHandle(
   const haloPrim = new Primitive({
     asynchronous: false,
     compressVertices: false,
+    allowPicking: false,
     geometryInstances: new GeometryInstance({ id: pickId, geometry }),
     appearance: new MaterialAppearance({
       material: haloMat,

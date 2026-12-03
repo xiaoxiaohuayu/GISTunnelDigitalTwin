@@ -497,10 +497,14 @@ export function createStudioLiveOverlay(
   const alertLabels = viewer.scene.primitives.add(new LabelCollection())
   const eventLabels = viewer.scene.primitives.add(new LabelCollection())
   let markerPrimitives: Primitive[] = []
+  let eventModels: Model[] = []
+  let eventGeneration = 0
 
   function clearMarkerPrimitives(): void {
+    eventGeneration += 1
     if (viewer.isDestroyed()) {
       markerPrimitives = []
+      eventModels = []
       return
     }
     for (const p of markerPrimitives) {
@@ -508,12 +512,369 @@ export function createStudioLiveOverlay(
         viewer.scene.primitives.remove(p)
       }
     }
+    for (const m of eventModels) {
+      if (viewer.scene.primitives.contains(m)) {
+        viewer.scene.primitives.remove(m)
+      }
+    }
     markerPrimitives = []
+    eventModels = []
   }
 
   function resolveTube(boreId: string): number {
     const idx = survey.project?.bores.findIndex(b => b.id === boreId) ?? -1
     return idx >= 0 ? idx : 0
+  }
+
+  function resolveTrafficDir(boreId: string, laneIndex: number): 1 | -1 {
+    const boreInfo = boreInfoMap.get(boreId)
+    if (boreInfo?.direction === 'downbound') return -1
+    if (boreInfo?.direction === 'bidirectional') {
+      return laneIndex <= Math.ceil(boreInfo.laneCenters.length / 2) ? -1 : 1
+    }
+    return 1
+  }
+
+  function mountEventGlb(
+    gen: number,
+    assetName: string,
+    tube: number,
+    station: number,
+    lateral: number,
+    zOffset: number,
+    yawRad: number,
+    scale = 1,
+  ): void {
+    const pos = tunnelPoint(survey, tube, station, lateral, zOffset)
+    const rot = Matrix3.multiply(gradeRot, Matrix3.fromRotationZ(yawRad), new Matrix3())
+    const modelMatrix = Matrix4.multiply(
+      surveyFrame(survey, pos),
+      Matrix4.fromRotationTranslation(rot),
+      new Matrix4(),
+    )
+    const shader = equipmentShader()
+    void Model.fromGltfAsync({
+      url: modelAssetUrl(assetName),
+      upAxis: Axis.Y,
+      forwardAxis: Axis.X,
+      modelMatrix,
+      scale,
+      customShader: shader,
+      distanceDisplayCondition: new DistanceDisplayCondition(0, 800),
+    })
+      .then(model => {
+        if (disposed || viewer.isDestroyed() || gen !== eventGeneration) return
+        const lightLevel = Math.max(0.55, illuminationAt(station, survey.length, initialSystems, tube))
+        setEquipmentLighting(model, lightLevel)
+        viewer.scene.primitives.add(model)
+        eventModels.push(model)
+        viewer.scene.requestRender()
+      })
+      .catch(() => {
+        // 单个事件模型加载失败时静默跳过
+      })
+  }
+
+  /** 添加精细反光交通锥桶（重型橡胶底座 + 橙红/银白双反光带分段锥身 + 可选顶部警示灯） */
+  function appendDetailedTrafficCone(
+    instances: GeometryInstance[],
+    tube: number,
+    station: number,
+    lateral: number,
+    idPrefix: string,
+    withBeacon = false,
+  ): void {
+    const basePos = tunnelPoint(survey, tube, station, lateral, 0.25)
+    const baseFrame = surveyFrame(survey, basePos)
+    const rubberColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#1a1f28'))
+    const orangeColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#ff4518'))
+    const stripeColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#f8fafc'))
+    const beaconColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#ffbe0b'))
+
+    // 1. 重型方形橡胶底座 (0.38m x 0.38m x 0.04m)
+    instances.push(
+      new GeometryInstance({
+        id: `${idPrefix}:base`,
+        geometry: new BoxGeometry({
+          minimum: new Cartesian3(-0.19, -0.19, 0.0),
+          maximum: new Cartesian3(0.19, 0.19, 0.04),
+          vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+        }),
+        modelMatrix: baseFrame,
+        attributes: { color: rubberColor },
+      }),
+    )
+
+    // 2. 五段式锥身（橙红 - 银白反光带 - 橙红 - 银白反光带 - 橙红帽尖）
+    const totalH = 0.68
+    const rBottom = 0.165
+    const rTop = 0.032
+    const segments: Array<{ z0: number; z1: number; attr: ColorGeometryInstanceAttribute }> = [
+      { z0: 0.04, z1: 0.24, attr: orangeColor },
+      { z0: 0.24, z1: 0.35, attr: stripeColor },
+      { z0: 0.35, z1: 0.44, attr: orangeColor },
+      { z0: 0.44, z1: 0.54, attr: stripeColor },
+      { z0: 0.54, z1: 0.72, attr: orangeColor },
+    ]
+    for (let s = 0; s < segments.length; s++) {
+      const seg = segments[s]!
+      const t0 = (seg.z0 - 0.04) / totalH
+      const t1 = (seg.z1 - 0.04) / totalH
+      const segBottomR = rBottom + (rTop - rBottom) * t0
+      const segTopR = rBottom + (rTop - rBottom) * t1
+      const midZ = (seg.z0 + seg.z1) * 0.5
+      const segMat = Matrix4.multiply(
+        baseFrame,
+        Matrix4.fromTranslation(new Cartesian3(0, 0, midZ)),
+        new Matrix4(),
+      )
+      instances.push(
+        new GeometryInstance({
+          id: `${idPrefix}:seg-${s}`,
+          geometry: new CylinderGeometry({
+            length: seg.z1 - seg.z0,
+            topRadius: segTopR,
+            bottomRadius: segBottomR,
+            slices: 18,
+            vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+          }),
+          modelMatrix: segMat,
+          attributes: { color: seg.attr },
+        }),
+      )
+    }
+
+    // 3. 顶部警示灯帽（首尾关键锥桶）
+    if (withBeacon) {
+      const capMat = Matrix4.multiply(
+        baseFrame,
+        Matrix4.fromTranslation(new Cartesian3(0, 0, 0.755)),
+        new Matrix4(),
+      )
+      instances.push(
+        new GeometryInstance({
+          id: `${idPrefix}:beacon`,
+          geometry: new CylinderGeometry({
+            length: 0.07,
+            topRadius: 0.038,
+            bottomRadius: 0.044,
+            slices: 14,
+            vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+          }),
+          modelMatrix: capMat,
+          attributes: { color: beaconColor },
+        }),
+      )
+    }
+  }
+
+  /** 添加精细反光三角警示架（金属三脚底座 + 橡胶脚垫 + 镂空红白双框三角牌 + 感叹号标志） */
+  function appendDetailedWarningTripod(
+    instances: GeometryInstance[],
+    tube: number,
+    station: number,
+    lateral: number,
+    trafficDir: 1 | -1,
+    idPrefix: string,
+  ): void {
+    const basePos = tunnelPoint(survey, tube, station, lateral, 0.25)
+    const yaw = trafficDir === 1 ? 0 : Math.PI
+    const rotZ = Matrix3.fromRotationZ(yaw)
+    const tripodFrame = Matrix4.multiply(
+      surveyFrame(survey, basePos),
+      Matrix4.fromRotationTranslation(rotZ),
+      new Matrix4(),
+    )
+
+    const metalColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#9aa5b4'))
+    const hubColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#242c38'))
+    const footColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#141820'))
+    const redReflectColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#ff2a1f'))
+    const innerReflectColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#f8fafc'))
+    const amberColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#ffbe0b'))
+    const haloColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#ff3b30').withAlpha(0.32))
+
+    // 1. 地面柔和警示光圈
+    instances.push(
+      new GeometryInstance({
+        id: `${idPrefix}:halo`,
+        geometry: new CylinderGeometry({
+          length: 0.02,
+          topRadius: 0.44,
+          bottomRadius: 0.44,
+          slices: 24,
+          vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+        }),
+        modelMatrix: Matrix4.multiply(tripodFrame, Matrix4.fromTranslation(new Cartesian3(0, 0, 0.01)), new Matrix4()),
+        attributes: { color: haloColor },
+      }),
+    )
+
+    // 2. 中心金属轮毂与立杆
+    instances.push(
+      new GeometryInstance({
+        id: `${idPrefix}:hub`,
+        geometry: new CylinderGeometry({
+          length: 0.07,
+          topRadius: 0.036,
+          bottomRadius: 0.042,
+          slices: 12,
+          vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+        }),
+        modelMatrix: Matrix4.multiply(tripodFrame, Matrix4.fromTranslation(new Cartesian3(0, 0, 0.25)), new Matrix4()),
+        attributes: { color: hubColor },
+      }),
+    )
+    instances.push(
+      new GeometryInstance({
+        id: `${idPrefix}:mast`,
+        geometry: new CylinderGeometry({
+          length: 0.34,
+          topRadius: 0.016,
+          bottomRadius: 0.018,
+          slices: 10,
+          vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+        }),
+        modelMatrix: Matrix4.multiply(tripodFrame, Matrix4.fromTranslation(new Cartesian3(0, 0, 0.41)), new Matrix4()),
+        attributes: { color: metalColor },
+      }),
+    )
+
+    // 3. 三根外八字金属支腿 + 橡胶脚垫
+    const legAngles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3]
+    for (let l = 0; l < legAngles.length; l++) {
+      const a = legAngles[l]!
+      const tilt = 0.62
+      const legLen = 0.34
+      const dirY = Math.cos(a)
+      const dirX = Math.sin(a)
+      const legCenter = new Cartesian3(
+        dirX * Math.sin(tilt) * (legLen * 0.5),
+        dirY * Math.sin(tilt) * (legLen * 0.5),
+        0.25 - Math.cos(tilt) * (legLen * 0.5),
+      )
+      const legRot = Matrix3.multiply(Matrix3.fromRotationZ(a), Matrix3.fromRotationX(-tilt), new Matrix3())
+      instances.push(
+        new GeometryInstance({
+          id: `${idPrefix}:leg-${l}`,
+          geometry: new CylinderGeometry({
+            length: legLen,
+            topRadius: 0.013,
+            bottomRadius: 0.013,
+            slices: 10,
+            vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+          }),
+          modelMatrix: Matrix4.multiply(
+            tripodFrame,
+            Matrix4.fromRotationTranslation(legRot, legCenter),
+            new Matrix4(),
+          ),
+          attributes: { color: metalColor },
+        }),
+      )
+      const footPos = new Cartesian3(dirX * Math.sin(tilt) * legLen, dirY * Math.sin(tilt) * legLen, 0.015)
+      instances.push(
+        new GeometryInstance({
+          id: `${idPrefix}:foot-${l}`,
+          geometry: new CylinderGeometry({
+            length: 0.03,
+            topRadius: 0.024,
+            bottomRadius: 0.028,
+            slices: 10,
+            vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+          }),
+          modelMatrix: Matrix4.multiply(tripodFrame, Matrix4.fromTranslation(footPos), new Matrix4()),
+          attributes: { color: footColor },
+        }),
+      )
+    }
+
+    // 4. 镂空反光三角形外框（红橙外框 + 白色内框 + 中央警示感叹号）
+    const outerBars: Array<{ dy: number; dz: number; len: number; rotX: number }> = [
+      { dy: 0, dz: 0.48, len: 0.68, rotX: 0 },
+      { dy: -0.17, dz: 0.77, len: 0.68, rotX: Math.PI / 3 },
+      { dy: 0.17, dz: 0.77, len: 0.68, rotX: -Math.PI / 3 },
+    ]
+    for (let b = 0; b < outerBars.length; b++) {
+      const spec = outerBars[b]!
+      instances.push(
+        new GeometryInstance({
+          id: `${idPrefix}:outer-${b}`,
+          geometry: new BoxGeometry({
+            minimum: new Cartesian3(-0.02, -spec.len * 0.5, -0.028),
+            maximum: new Cartesian3(0.02, spec.len * 0.5, 0.028),
+            vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+          }),
+          modelMatrix: Matrix4.multiply(
+            tripodFrame,
+            Matrix4.fromRotationTranslation(Matrix3.fromRotationX(spec.rotX), new Cartesian3(0, spec.dy, spec.dz)),
+            new Matrix4(),
+          ),
+          attributes: { color: redReflectColor },
+        }),
+      )
+    }
+
+    const innerBars: Array<{ dy: number; dz: number; len: number; rotX: number }> = [
+      { dy: 0, dz: 0.535, len: 0.50, rotX: 0 },
+      { dy: -0.125, dz: 0.75, len: 0.50, rotX: Math.PI / 3 },
+      { dy: 0.125, dz: 0.75, len: 0.50, rotX: -Math.PI / 3 },
+    ]
+    for (let b = 0; b < innerBars.length; b++) {
+      const spec = innerBars[b]!
+      instances.push(
+        new GeometryInstance({
+          id: `${idPrefix}:inner-${b}`,
+          geometry: new BoxGeometry({
+            minimum: new Cartesian3(-0.022, -spec.len * 0.5, -0.015),
+            maximum: new Cartesian3(0.022, spec.len * 0.5, 0.015),
+            vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+          }),
+          modelMatrix: Matrix4.multiply(
+            tripodFrame,
+            Matrix4.fromRotationTranslation(Matrix3.fromRotationX(spec.rotX), new Cartesian3(0, spec.dy, spec.dz)),
+            new Matrix4(),
+          ),
+          attributes: { color: innerReflectColor },
+        }),
+      )
+    }
+
+    // 中心感叹号与顶端警示灯
+    instances.push(
+      new GeometryInstance({
+        id: `${idPrefix}:excl-bar`,
+        geometry: new BoxGeometry({
+          minimum: new Cartesian3(-0.018, -0.018, -0.09),
+          maximum: new Cartesian3(0.018, 0.018, 0.09),
+          vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+        }),
+        modelMatrix: Matrix4.multiply(tripodFrame, Matrix4.fromTranslation(new Cartesian3(0, 0, 0.75)), new Matrix4()),
+        attributes: { color: redReflectColor },
+      }),
+      new GeometryInstance({
+        id: `${idPrefix}:excl-dot`,
+        geometry: new BoxGeometry({
+          minimum: new Cartesian3(-0.018, -0.018, -0.018),
+          maximum: new Cartesian3(0.018, 0.018, 0.018),
+          vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+        }),
+        modelMatrix: Matrix4.multiply(tripodFrame, Matrix4.fromTranslation(new Cartesian3(0, 0, 0.61)), new Matrix4()),
+        attributes: { color: redReflectColor },
+      }),
+      new GeometryInstance({
+        id: `${idPrefix}:apex-cap`,
+        geometry: new CylinderGeometry({
+          length: 0.055,
+          topRadius: 0.026,
+          bottomRadius: 0.032,
+          slices: 12,
+          vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+        }),
+        modelMatrix: Matrix4.multiply(tripodFrame, Matrix4.fromTranslation(new Cartesian3(0, 0, 1.09)), new Matrix4()),
+        attributes: { color: amberColor },
+      }),
+    )
   }
 
   function rebuildAlerts(alerts: readonly MockDeviceAlert[]): void {
@@ -551,6 +912,7 @@ export function createStudioLiveOverlay(
     if (disposed || viewer.isDestroyed()) return
     eventLabels.removeAll()
     clearMarkerPrimitives()
+    const gen = eventGeneration
 
     const instances: GeometryInstance[] = []
 
@@ -558,142 +920,58 @@ export function createStudioLiveOverlay(
       if (ev.resolved) continue
       const tube = resolveTube(ev.boreId)
       const isHigh = ev.level === 'high'
-      const basePos = tunnelPoint(survey, tube, ev.station, ev.lateralOffset, 0.25)
+      const trafficDir = resolveTrafficDir(ev.boreId, ev.laneIndex)
+      const yaw = trafficDir === 1 ? 0 : Math.PI
 
-      const coneMatrix = Matrix4.multiply(
-        surveyFrame(survey, tunnelPoint(survey, tube, ev.station, ev.lateralOffset, 0.85)),
-        Matrix4.IDENTITY,
-        new Matrix4(),
-      )
-      instances.push(
-        new GeometryInstance({
-          id: `studio-live-event:${ev.id}:cone`,
-          geometry: new CylinderGeometry({
-            length: 1.2,
-            topRadius: 0.06,
-            bottomRadius: 0.42,
-            slices: 16,
-            vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
-          }),
-          modelMatrix: coneMatrix,
-          attributes: {
-            color: ColorGeometryInstanceAttribute.fromColor(
-              Color.fromCssColorString(isHigh ? '#ff3b30' : '#ff9f0a'),
-            ),
-          },
-        }),
-      )
-
-      const ringMatrix = Matrix4.multiply(
-        surveyFrame(survey, basePos),
-        Matrix4.IDENTITY,
-        new Matrix4(),
-      )
-      instances.push(
-        new GeometryInstance({
-          id: `studio-live-event:${ev.id}:base`,
-          geometry: new CylinderGeometry({
-            length: 0.08,
-            topRadius: 1.45,
-            bottomRadius: 1.45,
-            slices: 24,
-            vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
-          }),
-          modelMatrix: ringMatrix,
-          attributes: {
-            color: ColorGeometryInstanceAttribute.fromColor(
-              Color.fromCssColorString(isHigh ? '#ff3b30' : '#ffb800').withAlpha(0.55),
-            ),
-          },
-        }),
-      )
-
-      eventLabels.add({
-        position: tunnelPoint(survey, tube, ev.station, ev.lateralOffset, 2.3),
-        text: `⚡ ${ev.title} (${ev.chainageLabel})`,
-        font: '700 12.5px "PingFang SC", "Microsoft YaHei", sans-serif',
-        style: LabelStyle.FILL_AND_OUTLINE,
-        fillColor: Color.WHITE,
-        outlineColor: Color.fromCssColorString('#1a0808'),
-        outlineWidth: 3,
-        showBackground: true,
-        backgroundColor: Color.fromCssColorString(isHigh ? '#c92a2a' : '#b86e00').withAlpha(0.92),
-        backgroundPadding: new Cartesian2(9, 5),
-        horizontalOrigin: HorizontalOrigin.CENTER,
-        verticalOrigin: VerticalOrigin.BOTTOM,
-        pixelOffset: new Cartesian2(0, -8),
-        scaleByDistance: new NearFarScalar(30, 1.0, 1100, 0.68),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
-      })
-
-      // 异常停车占道事件：在车后 100m 来车方向放置 3D 警示三脚架
       if (ev.type === 'stopped_vehicle') {
-        const boreInfo = boreInfoMap.get(ev.boreId)
-        let trafficDir: 1 | -1 = 1
-        if (boreInfo?.direction === 'downbound') {
-          trafficDir = -1
-        } else if (boreInfo?.direction === 'bidirectional') {
-          trafficDir = ev.laneIndex <= Math.ceil(boreInfo.laneCenters.length / 2) ? -1 : 1
+        // 1. 现场滞留故障车辆 3D GLB 模型 + 地面警示光圈
+        mountEventGlb(gen, 'car-white', tube, ev.station, ev.lateralOffset, 0.25, yaw, 1)
+        instances.push(
+          new GeometryInstance({
+            id: `studio-live-event:${ev.id}:car-halo`,
+            geometry: new CylinderGeometry({
+              length: 0.03,
+              topRadius: 1.55,
+              bottomRadius: 1.55,
+              slices: 28,
+              vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+            }),
+            modelMatrix: surveyFrame(survey, tunnelPoint(survey, tube, ev.station, ev.lateralOffset, 0.26)),
+            attributes: {
+              color: ColorGeometryInstanceAttribute.fromColor(
+                Color.fromCssColorString('#ff3b30').withAlpha(0.28),
+              ),
+            },
+          }),
+        )
+
+        // 2. 车后渐进式防护锥桶阵（5 个带反光条精细锥桶）+ 防撞警示围挡
+        for (let c = 0; c < 5; c++) {
+          const coneStation = ev.station - (4.2 + c * 3.2) * trafficDir
+          const coneLateral = ev.lateralOffset + (c % 2 === 0 ? -0.65 : 0.65) * (1 - c * 0.14)
+          appendDetailedTrafficCone(
+            instances,
+            tube,
+            coneStation,
+            coneLateral,
+            `studio-live-event:${ev.id}:cone-${c}`,
+            c === 0 || c === 4,
+          )
         }
+        mountEventGlb(gen, 'work-barrier', tube, ev.station - 18.5 * trafficDir, ev.lateralOffset, 0.25, yaw + Math.PI * 0.5, 0.85)
+
+        // 3. 来车方向车后 100m 处布设精细 3D 反光三角警示架
         const tripodStation = ev.station - 100 * trafficDir
-        const tripodBasePos = tunnelPoint(survey, tube, tripodStation, ev.lateralOffset, 0.25)
-        const tripodColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#ff2d20'))
-        const standColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#d0d7e2'))
-        const legAngles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3]
-        for (let l = 0; l < legAngles.length; l++) {
-          const a = legAngles[l]!
-          const legRot = Matrix3.multiply(
-            Matrix3.fromRotationZ(a),
-            Matrix3.fromRotationX(0.38),
-            new Matrix3(),
-          )
-          const legMat = Matrix4.multiply(
-            surveyFrame(survey, tunnelPoint(survey, tube, tripodStation, ev.lateralOffset, 0.48)),
-            Matrix4.fromRotationTranslation(legRot),
-            new Matrix4(),
-          )
-          instances.push(
-            new GeometryInstance({
-              id: `studio-live-event:${ev.id}:tripod-leg-${l}`,
-              geometry: new CylinderGeometry({
-                length: 0.56,
-                topRadius: 0.022,
-                bottomRadius: 0.022,
-                slices: 8,
-                vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
-              }),
-              modelMatrix: legMat,
-              attributes: { color: standColor },
-            }),
-          )
-        }
-        const barSpecs: Array<{ dy: number; dz: number; rotX: number }> = [
-          { dy: 0, dz: 0.72, rotX: 0 },
-          { dy: -0.21, dz: 1.06, rotX: Math.PI / 3 },
-          { dy: 0.21, dz: 1.06, rotX: -Math.PI / 3 },
-        ]
-        for (let b = 0; b < barSpecs.length; b++) {
-          const spec = barSpecs[b]!
-          const barMat = Matrix4.multiply(
-            surveyFrame(survey, tunnelPoint(survey, tube, tripodStation, ev.lateralOffset + spec.dy, spec.dz)),
-            Matrix4.fromRotationTranslation(Matrix3.fromRotationX(spec.rotX)),
-            new Matrix4(),
-          )
-          instances.push(
-            new GeometryInstance({
-              id: `studio-live-event:${ev.id}:tripod-bar-${b}`,
-              geometry: new BoxGeometry({
-                minimum: new Cartesian3(-0.03, -0.44, -0.045),
-                maximum: new Cartesian3(0.03, 0.44, 0.045),
-                vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
-              }),
-              modelMatrix: barMat,
-              attributes: { color: tripodColor },
-            }),
-          )
-        }
+        appendDetailedWarningTripod(
+          instances,
+          tube,
+          tripodStation,
+          ev.lateralOffset,
+          trafficDir,
+          `studio-live-event:${ev.id}:tripod`,
+        )
         eventLabels.add({
-          position: Matrix4.multiplyByPoint(surveyFrame(survey, tripodBasePos), new Cartesian3(0, 0, 1.45), new Cartesian3()),
+          position: tunnelPoint(survey, tube, tripodStation, ev.lateralOffset, 1.5),
           text: '⚠ 警示三脚架 (车后100m)',
           font: '600 11.5px "PingFang SC", "Microsoft YaHei", sans-serif',
           style: LabelStyle.FILL_AND_OUTLINE,
@@ -709,7 +987,65 @@ export function createStudioLiveOverlay(
           scaleByDistance: new NearFarScalar(20, 1.0, 600, 0.65),
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
         })
+      } else if (ev.type === 'debris') {
+        // 抛洒物现场：真实碎石/散落物 GLB 模型 + 防护锥桶阵 + 防撞围挡
+        mountEventGlb(gen, 'incident-rock-0', tube, ev.station, ev.lateralOffset - 0.35, 0.25, yaw + 0.4, 0.85)
+        mountEventGlb(gen, 'incident-rock-1', tube, ev.station + 1.1 * trafficDir, ev.lateralOffset + 0.45, 0.25, yaw - 0.8, 0.72)
+
+        for (let c = 0; c < 5; c++) {
+          const coneStation = ev.station - (3.0 + c * 3.0) * trafficDir
+          const coneLateral = ev.lateralOffset + (c - 2) * 0.28
+          appendDetailedTrafficCone(
+            instances,
+            tube,
+            coneStation,
+            coneLateral,
+            `studio-live-event:${ev.id}:cone-${c}`,
+            c === 0 || c === 4,
+          )
+        }
+        mountEventGlb(gen, 'work-barrier', tube, ev.station - 16.5 * trafficDir, ev.lateralOffset, 0.25, yaw + Math.PI * 0.5, 0.85)
+      } else {
+        // 拥堵缓行区段：地面琥珀色警示带 + 路侧警示锥桶，不占用车道中央挡车
+        const stripFrame = surveyFrame(survey, tunnelPoint(survey, tube, ev.station, ev.lateralOffset, 0.26))
+        instances.push(
+          new GeometryInstance({
+            id: `studio-live-event:${ev.id}:congestion-strip`,
+            geometry: new BoxGeometry({
+              minimum: new Cartesian3(-8.0, -1.35, 0.0),
+              maximum: new Cartesian3(8.0, 1.35, 0.025),
+              vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+            }),
+            modelMatrix: stripFrame,
+            attributes: {
+              color: ColorGeometryInstanceAttribute.fromColor(
+                Color.fromCssColorString('#ffb800').withAlpha(0.32),
+              ),
+            },
+          }),
+        )
+        const edgeOffset = ev.lateralOffset >= 0 ? ev.lateralOffset + 1.35 : ev.lateralOffset - 1.35
+        appendDetailedTrafficCone(instances, tube, ev.station - 6, edgeOffset, `studio-live-event:${ev.id}:edge-0`, true)
+        appendDetailedTrafficCone(instances, tube, ev.station + 6, edgeOffset, `studio-live-event:${ev.id}:edge-1`, true)
       }
+
+      eventLabels.add({
+        position: tunnelPoint(survey, tube, ev.station, ev.lateralOffset, 2.35),
+        text: `⚡ ${ev.title} (${ev.chainageLabel})`,
+        font: '700 12.5px "PingFang SC", "Microsoft YaHei", sans-serif',
+        style: LabelStyle.FILL_AND_OUTLINE,
+        fillColor: Color.WHITE,
+        outlineColor: Color.fromCssColorString('#1a0808'),
+        outlineWidth: 3,
+        showBackground: true,
+        backgroundColor: Color.fromCssColorString(isHigh ? '#c92a2a' : '#b86e00').withAlpha(0.92),
+        backgroundPadding: new Cartesian2(9, 5),
+        horizontalOrigin: HorizontalOrigin.CENTER,
+        verticalOrigin: VerticalOrigin.BOTTOM,
+        pixelOffset: new Cartesian2(0, -8),
+        scaleByDistance: new NearFarScalar(30, 1.0, 1100, 0.68),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      })
     }
 
     if (instances.length > 0) {

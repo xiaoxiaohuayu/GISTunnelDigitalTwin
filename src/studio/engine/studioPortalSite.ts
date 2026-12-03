@@ -229,27 +229,8 @@ export async function addStudioPortalSite(viewer: Viewer, survey: TunnelSurvey, 
     }),
   )
 
-  // 精确逐洞口开挖裁切：仅在每个洞筒拱门内侧 [0.5m, 18m] 净宽范围内开小口，引道区域完全保留 Cesium 真实卫星地表，杜绝黑洞挖空感
-  const bores = survey.project?.bores ?? []
-  const excavations: ClippingPolygon[] = (
-    bores.length > 0
-      ? bores.map(b => {
-          const centerY = end === 0 ? -b.offset : b.offset
-          const halfW = Math.max(5.0, (b.lanes.length * b.laneWidth) / 2 + 1.1)
-          return { minY: centerY - halfW, maxY: centerY + halfW }
-        })
-      : [{ minY: -5.2, maxY: 5.2 }]
-  ).map(
-    ({ minY, maxY }) =>
-      new ClippingPolygon({
-        positions: [
-          world(new Cartesian3(0.5, minY, 0)),
-          world(new Cartesian3(18, minY, 0)),
-          world(new Cartesian3(18, maxY, 0)),
-          world(new Cartesian3(0.5, maxY, 0)),
-        ],
-      }),
-  )
+  // 暂时禁用洞口地形 ClippingPolygon 裁切：直接挖穿地球表面会透出 #0b1220 背景导致地形上出现黑色矩形空洞，后续地形调整时再统一处理
+  const excavations: ClippingPolygon[] = []
 
   return {
     setNames,

@@ -117,6 +117,8 @@ export interface DeviceRuntimeParams {
   lightBeamAngle?: number
   /** 照明灯具色温/光色（CSS 十六进制颜色） */
   lightColor?: string
+  /** 监控摄像机 HLS 直播流地址（.m3u8） */
+  streamUrl?: string
 }
 
 /** 单个隧道机电设备实例（纯 JSON 可序列化） */

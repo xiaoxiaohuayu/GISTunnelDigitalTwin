@@ -349,6 +349,7 @@ export function buildTunnelLightPrimitives(
       new Primitive({
         asynchronous: false,
         compressVertices: false,
+        allowPicking: false,
         geometryInstances: new GeometryInstance({ geometry: coneGeometry }),
         appearance: new MaterialAppearance({
           material: coneMaterial,

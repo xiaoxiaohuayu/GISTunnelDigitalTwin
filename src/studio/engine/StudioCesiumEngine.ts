@@ -23,6 +23,7 @@ import {
   IonWorldImageryStyle,
   Matrix4,
   sampleTerrainMostDetailed,
+  SceneTransforms,
   ScreenSpaceEventHandler,
   ScreenSpaceEventType,
   SingleTileImageryProvider,
@@ -43,6 +44,11 @@ import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import { addCameraGuard } from '../../engines/cameraGuard'
 import { addTunnelOrbitController, type TunnelOrbitController } from '../../engines/tunnelOrbitController'
 import { createStudioTransformGizmo, type StudioGizmoMode } from './studioTransformGizmo'
+import {
+  createStudioSelectionHighlight,
+  type SelectionHighlightTone,
+  type StudioSelectionHighlightHandle,
+} from './studioSelectionHighlight'
 import type { TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
 import {
@@ -189,6 +195,12 @@ export class StudioCesiumEngine {
   private chainageSpacing = 100
   private deviceRenderer: StudioDeviceRenderer | null = null
   private activeGizmo: { targetId: string; gizmo: ReturnType<typeof createStudioTransformGizmo> } | null = null
+  private previewHighlight: {
+    targetType: 'device' | 'facility'
+    targetId: string
+    tone: SelectionHighlightTone
+    handle: StudioSelectionHighlightHandle
+  } | null = null
   private highlightEntities: Entity[] = []
   private highlightTimer: number | null = null
   private gizmoMode: StudioGizmoMode = 'all'
@@ -354,6 +366,7 @@ export class StudioCesiumEngine {
       this.deviceRenderer?.sync(adapted.survey, doc.devices ?? [])
       this.tunnelModel.setStudioLights(doc.devices ?? [])
       this.refreshActiveGizmo()
+      this.refreshPreviewHighlight()
       viewer.scene.requestRender()
       return
     }
@@ -404,6 +417,7 @@ export class StudioCesiumEngine {
       this.lastPortalKey = nextPortalKey
       this.lastInteriorKey = nextInteriorKey
       this.refreshActiveGizmo()
+      this.refreshPreviewHighlight()
 
       if (savedPos && savedDir && savedUp) {
         viewer.camera.setView({
@@ -441,6 +455,106 @@ export class StudioCesiumEngine {
     this.selectedDeviceId = deviceId
     if (deviceId) this.selectedFacilityId = null
     this.refreshActiveGizmo()
+  }
+
+  /**
+   * 实景预览模式下高亮选中的设备或设施（3D 投影边框，无编辑拖拽手柄）
+   */
+  setPreviewSelectionHighlight(
+    target: { entityType: 'device' | 'facility'; id: string; tone?: SelectionHighlightTone } | null,
+  ): void {
+    if (!target) {
+      this.clearPreviewSelectionHighlight()
+      return
+    }
+    const tone = target.tone ?? 'normal'
+    if (
+      this.previewHighlight &&
+      this.previewHighlight.targetType === target.entityType &&
+      this.previewHighlight.targetId === target.id
+    ) {
+      this.previewHighlight.tone = tone
+      this.previewHighlight.handle.setTone(tone)
+      this.refreshPreviewHighlight()
+      return
+    }
+    this.clearPreviewSelectionHighlight()
+    const resolved = this.resolveSelectionFrame(target.entityType, target.id)
+    if (!resolved || !this.viewer || this.viewer.isDestroyed()) return
+    const handle = createStudioSelectionHighlight(
+      this.viewer,
+      resolved.frame,
+      resolved.boxSize,
+      { tone },
+    )
+    this.previewHighlight = {
+      targetType: target.entityType,
+      targetId: target.id,
+      tone,
+      handle,
+    }
+  }
+
+  /** 获取设备/设施中心点在画布中的屏幕坐标（用于智能避让弹窗位置） */
+  getEntityScreenPosition(target: { entityType: 'device' | 'facility'; id: string }): { x: number; y: number } | null {
+    const viewer = this.viewer
+    const survey = this.currentSurvey
+    const doc = this.currentDoc
+    if (!viewer || viewer.isDestroyed() || !survey || !doc) return null
+
+    let point: Cartesian3 | null = null
+    if (target.entityType === 'device') {
+      const dev = (doc.devices ?? []).find(d => d.id === target.id)
+      if (dev) point = computeDeviceAnchorPoint(survey, dev)
+    } else {
+      const fac = doc.facilities.find(f => f.id === target.id)
+      if (fac) point = this.computeFacilityAnchor(fac)?.point ?? null
+    }
+    if (!point) return null
+    const win = SceneTransforms.worldToWindowCoordinates(viewer.scene, point)
+    if (!win || !Number.isFinite(win.x) || !Number.isFinite(win.y)) return null
+    return { x: win.x, y: win.y }
+  }
+
+  private resolveSelectionFrame(
+    entityType: 'device' | 'facility',
+    id: string,
+  ): { frame: Matrix4; boxSize: [number, number, number] } | null {
+    const survey = this.currentSurvey
+    const doc = this.currentDoc
+    if (!survey || !doc) return null
+    if (entityType === 'device') {
+      const dev = (doc.devices ?? []).find(d => d.id === id && d.visible)
+      if (!dev) return null
+      const anchor = computeDeviceAnchorPoint(survey, dev)
+      const boxSize = computeDeviceGizmoSize(dev)
+      return { frame: surveyFrame(survey, anchor), boxSize }
+    }
+    const fac = doc.facilities.find(f => f.id === id && f.visible)
+    if (!fac) return null
+    const anchor = this.computeFacilityAnchor(fac)
+    if (!anchor) return null
+    return { frame: surveyFrame(survey, anchor.point), boxSize: anchor.boxSize }
+  }
+
+  private refreshPreviewHighlight(): void {
+    if (!this.previewHighlight) return
+    const resolved = this.resolveSelectionFrame(
+      this.previewHighlight.targetType,
+      this.previewHighlight.targetId,
+    )
+    if (!resolved) {
+      this.clearPreviewSelectionHighlight()
+      return
+    }
+    this.previewHighlight.handle.update(resolved.frame, resolved.boxSize)
+  }
+
+  private clearPreviewSelectionHighlight(): void {
+    if (this.previewHighlight) {
+      this.previewHighlight.handle.dispose()
+      this.previewHighlight = null
+    }
   }
 
   /** 切换 3D 变换控制器显示模式（一体化平移+旋转 / 仅平移 / 仅旋转 / 缩放） */
@@ -1151,35 +1265,120 @@ export class StudioCesiumEngine {
     viewer.scene.requestRender()
   }
 
+  private pickDeviceByRay(position: Cartesian2): string | null {
+    const viewer = this.viewer
+    const survey = this.currentSurvey
+    const doc = this.currentDoc
+    if (!viewer || viewer.isDestroyed() || !survey || !doc) return null
+
+    const ray = viewer.camera.getPickRay(position)
+    if (!ray) return null
+
+    const inv = new Matrix4()
+    const localOrigin = new Cartesian3()
+    const localDir = new Cartesian3()
+    let bestId: string | null = null
+    let bestDist = 450
+
+    for (const dev of doc.devices ?? []) {
+      if (!dev.visible) continue
+      const anchor = computeDeviceAnchorPoint(survey, dev)
+      const boxSize = computeDeviceGizmoSize(dev)
+      const frame = surveyFrame(survey, anchor)
+      Matrix4.inverse(frame, inv)
+      Matrix4.multiplyByPoint(inv, ray.origin, localOrigin)
+      Matrix4.multiplyByPointAsVector(inv, ray.direction, localDir)
+
+      const hx = boxSize[0] * 0.5 + 0.08
+      const hy = boxSize[1] * 0.5 + 0.08
+      const hz = boxSize[2] * 0.5 + 0.08
+
+      let tMin = 0
+      let tMax = bestDist
+      const axes: readonly [number, number, number][] = [
+        [localOrigin.x, localDir.x, hx],
+        [localOrigin.y, localDir.y, hy],
+        [localOrigin.z, localDir.z, hz],
+      ]
+      let missed = false
+      for (const [o, d, h] of axes) {
+        if (Math.abs(d) < 1e-8) {
+          if (o < -h || o > h) {
+            missed = true
+            break
+          }
+        } else {
+          let t1 = (-h - o) / d
+          let t2 = (h - o) / d
+          if (t1 > t2) {
+            const tmp = t1
+            t1 = t2
+            t2 = tmp
+          }
+          if (t1 > tMin) tMin = t1
+          if (t2 < tMax) tMax = t2
+          if (tMin > tMax) {
+            missed = true
+            break
+          }
+        }
+      }
+      if (!missed && tMax >= Math.max(0, tMin)) {
+        const hitDist = tMin >= 0 ? tMin : tMax
+        if (hitDist < bestDist) {
+          bestDist = hitDist
+          bestId = dev.id
+        }
+      }
+    }
+    return bestId
+  }
+
   private bindPicking(): void {
     const viewer = this.viewer
     if (!viewer) return
 
     this.clickHandler = new ScreenSpaceEventHandler(viewer.scene.canvas)
     this.clickHandler.setInputAction((movement: { position: import('cesium').Cartesian2 }) => {
-      const picked = viewer.scene.pick(movement.position)
-      const rawId: unknown =
-        typeof picked?.id === 'string'
-          ? picked.id
-          : typeof picked?.id?.id === 'string'
-            ? picked.id.id
-            : typeof picked?.primitive?.id === 'string'
-              ? picked.primitive.id
-              : undefined
-      if (typeof rawId !== 'string') return
+      // 1. 优先使用 drillPick 穿透前方的半透明光锥/光晕等纯视觉图元
+      const picks = viewer.scene.drillPick(movement.position, 16)
+      let pickedDeviceId: string | null = null
+      let pickedFacilityId: string | null = null
 
-      if (rawId.startsWith(STUDIO_DEVICE_PICK_PREFIX)) {
-        const deviceId = rawId.slice(STUDIO_DEVICE_PICK_PREFIX.length)
-        if (deviceId) {
-          this.callbacks.onSelectDevice?.(deviceId)
+      for (const picked of picks) {
+        const rawId: unknown =
+          typeof picked?.id === 'string'
+            ? picked.id
+            : typeof picked?.id?.id === 'string'
+              ? picked.id.id
+              : typeof picked?.primitive?.id === 'string'
+                ? picked.primitive.id
+                : undefined
+        if (typeof rawId !== 'string') continue
+
+        if (!pickedDeviceId && rawId.startsWith(STUDIO_DEVICE_PICK_PREFIX)) {
+          pickedDeviceId = rawId.slice(STUDIO_DEVICE_PICK_PREFIX.length) || null
+          break
         }
+        if (!pickedFacilityId && rawId.startsWith('studio-facility:')) {
+          pickedFacilityId = rawId.split(':')[1] || null
+        }
+      }
+
+      if (pickedDeviceId) {
+        this.callbacks.onSelectDevice?.(pickedDeviceId)
         return
       }
-      if (rawId.startsWith('studio-facility:')) {
-        const facilityId = rawId.split(':')[1]
-        if (facilityId) {
-          this.callbacks.onSelectFacility?.(facilityId)
-        }
+
+      // 2. 兜底：若被半透明地形/光束或细小模型边缘遮挡导致 drillPick 未命中设备，用 3D 射线-包围盒精确拾取最近设备
+      const rayDeviceId = this.pickDeviceByRay(movement.position)
+      if (rayDeviceId) {
+        this.callbacks.onSelectDevice?.(rayDeviceId)
+        return
+      }
+
+      if (pickedFacilityId) {
+        this.callbacks.onSelectFacility?.(pickedFacilityId)
       }
     }, ScreenSpaceEventType.LEFT_CLICK)
   }
@@ -1201,6 +1400,7 @@ export class StudioCesiumEngine {
     this.disposed = true
     this.pendingDoc = null
     this.clearHighlightBeacon()
+    this.clearPreviewSelectionHighlight()
     this.detachGizmo()
     this.atmosphere?.dispose()
     this.atmosphere = null
