@@ -1056,12 +1056,12 @@ function buildConnectorPrimitives(
           if (idx > 1 && idx % 6 === 0) {
             pushSegBox(0, 0, -2.05, 2.6, deckHalf * 1.65, 1.1, pierColor)
             for (const pSide of [-1, 1] as const) {
-              const pierWorld = boreCurve.pointAtSample(idx, pSide * (deckHalf * 0.55), -12.0)
+              const pierWorld = boreCurve.pointAtSample(idx, pSide * (deckHalf * 0.55), -26.0)
               boxInstances.push(
                 new GeometryInstance({
                   id: pickId,
                   geometry: BoxGeometry.fromDimensions({
-                    dimensions: new Cartesian3(2.2, 1.9, 20),
+                    dimensions: new Cartesian3(2.2, 1.9, 48),
                     vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
                   }),
                   modelMatrix: makeEnuHeadingFrame(

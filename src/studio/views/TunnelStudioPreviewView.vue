@@ -65,6 +65,8 @@ const atmosphereMenuOpen = ref(false)
 const atmosphereMenuRef = ref<HTMLDivElement | null>(null)
 const isFullscreen = ref(false)
 const roamingState = ref<RoamingStateSnapshot | null>(null)
+const terrainExposureNotice = ref<{ worstExposure: number; summary: string } | null>(null)
+const isCalibratingTerrain = ref(false)
 
 // 实时联动运行态（WebSocket / 本地 BroadcastChannel，不污染编辑器基准配置）
 const runtimeState = ref<TunnelRuntimeState>(createInitialRuntimeState())
@@ -411,6 +413,42 @@ function handleRoamingViewHeightMode(mode: RoamingViewHeightMode): void {
 
 function handleRoamingLoop(loop: boolean): void {
   engine?.setRoamingLoop(loop)
+}
+
+async function runSilentTerrainCheck(): Promise<void> {
+  if (!engine || environmentMode.value !== 'terrain') return
+  const report = await engine.inspectTerrainProfile()
+  if (!report || !report.terrainAvailable || !report.hasAnyExposure) {
+    terrainExposureNotice.value = null
+    return
+  }
+  const exposedNames = report.reports
+    .filter(r => r.maxExposureMeters > 0.05)
+    .map(r => `${r.tunnelName}(露头 ${r.maxExposureMeters}m)`)
+  terrainExposureNotice.value = {
+    worstExposure: report.worstExposureMeters,
+    summary: exposedNames.join('、'),
+  }
+}
+
+async function handlePreviewAutoBuryTerrain(): Promise<void> {
+  if (!engine || isCalibratingTerrain.value) return
+  isCalibratingTerrain.value = true
+  try {
+    const calibrated = await engine.calibrateTerrainElevations({
+      minSafeCoverMeters: 6,
+      maxGradePercent: 3.0,
+    })
+    if (calibrated) {
+      store.applyCalibratedGroupVerticalProfile(calibrated.tunnels, calibrated.connectors)
+      terrainExposureNotice.value = null
+      showRealtimeToast(
+        `已按实测地形埋入山体（统一纵坡 ${calibrated.gradePercent}%，最小覆土 ${calibrated.afterMinCover}m）`,
+      )
+    }
+  } finally {
+    isCalibratingTerrain.value = false
+  }
 }
 
 function selectPreset(preset: StudioCameraPreset): void {
@@ -1017,6 +1055,7 @@ onMounted(async () => {
         }
         roamingState.value = engine?.getRoamingState() ?? null
         initLiveOperations()
+        void runSilentTerrainCheck()
       },
       onError: message => {
         isLoading.value = false
@@ -2123,6 +2162,34 @@ onBeforeUnmount(() => {
       >
         <StudioIcon name="crosshair" :size="11" />
         <span>立即定位</span>
+      </button>
+    </div>
+
+    <!-- 实景地形检测到隧道破土穿模时的一键防穿模提示条 -->
+    <div
+      v-if="terrainExposureNotice && environmentMode === 'terrain' && !isLoading"
+      role="status"
+      class="absolute top-[74px] left-1/2 -translate-x-1/2 z-20 px-3.5 py-2 rounded-[10px] bg-[#2e1a12]/94 backdrop-blur-md border border-solid border-[#f59e0b]/60 text-[12px] text-[#fde68a] flex items-center gap-2.5 shadow-2xl max-w-[calc(100vw-24px)]"
+    >
+      <StudioIcon name="alert" :size="14" class="text-[#f59e0b] shrink-0" />
+      <span class="truncate">
+        检测到隧道穿出地形：{{ terrainExposureNotice.summary }}
+      </span>
+      <button
+        type="button"
+        class="px-2.5 py-1 rounded-[6px] bg-[#f59e0b]/25 hover:bg-[#f59e0b]/40 border border-solid border-[#f59e0b]/70 text-[#fffbeb] text-[11px] font-600 cursor-pointer shrink-0 transition disabled:opacity-50"
+        :disabled="isCalibratingTerrain"
+        @click="handlePreviewAutoBuryTerrain"
+      >
+        {{ isCalibratingTerrain ? '标定中…' : '一键埋入山体防穿模' }}
+      </button>
+      <button
+        type="button"
+        class="studio-icon-btn"
+        aria-label="关闭穿模提示"
+        @click="terrainExposureNotice = null"
+      >
+        <StudioIcon name="x" :size="13" />
       </button>
     </div>
 

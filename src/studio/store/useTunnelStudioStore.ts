@@ -99,6 +99,50 @@ function hydrateActiveTunnelFromGroup(draft: TunnelSceneDocument, targetId: stri
   return true
 }
 
+/** 识别旧版默认演示存档（103.56 平地版或 3 号隧道东端露头过渡版），自动迁移到最新实测山峰-山谷走廊选址，保留用户设施与设备 */
+function migrateLegacyFlatDefaultElevations(doc: TunnelSceneDocument): boolean {
+  const tunnels = doc.group?.tunnels
+  if (doc.id !== 'studio-tunnel-group-01' || !tunnels || tunnels.length === 0) return false
+  const first = tunnels[0]!
+  const isLegacyDefaultOrigin =
+    Math.abs(first.tunnel.startPoint.longitude - 103.56) < 0.001 &&
+    Math.abs(first.tunnel.startPoint.latitude - 30.91) < 0.001
+  const third = tunnels.find(u => u.id === 'tunnel-c')
+  const bridgeConn = (doc.group?.connectors ?? []).find(c => c.id === 'conn-a-b')
+  const isTransitionGoldenDraft =
+    Math.abs(first.tunnel.startPoint.longitude - 103.545) < 0.002 &&
+    Math.abs(first.tunnel.startPoint.latitude - 30.941) < 0.002 &&
+    (third?.tunnel.endApproachLength === 240 ||
+      bridgeConn?.gapMeters === 330 ||
+      bridgeConn?.gapMeters === 375 ||
+      bridgeConn?.gapMeters === 410)
+  if (!isLegacyDefaultOrigin && !isTransitionGoldenDraft) return false
+
+  const fresh = createDefaultSceneDocument()
+  const freshMap = new Map((fresh.group?.tunnels ?? []).map(u => [u.id, u]))
+  for (const unit of tunnels) {
+    const template = freshMap.get(unit.id)
+    if (!template) continue
+    unit.tunnel.verticalProfileMode = 'linear'
+    unit.tunnel.startPoint = { ...template.tunnel.startPoint }
+    unit.tunnel.endPoint = { ...template.tunnel.endPoint }
+    unit.tunnel.controlPoints = JSON.parse(JSON.stringify(template.tunnel.controlPoints ?? []))
+    unit.tunnel.startApproachLength = template.tunnel.startApproachLength
+    unit.tunnel.endApproachLength = template.tunnel.endApproachLength
+  }
+  const freshConnMap = new Map((fresh.group?.connectors ?? []).map(c => [c.id, c]))
+  for (const conn of doc.group?.connectors ?? []) {
+    const templateConn = freshConnMap.get(conn.id)
+    if (!templateConn) continue
+    conn.name = templateConn.name
+    conn.gapMeters = templateConn.gapMeters
+    conn.structureType = templateConn.structureType
+    conn.controlPoints = []
+  }
+  hydrateActiveTunnelFromGroup(doc, doc.group!.activeTunnelId)
+  return true
+}
+
 function loadInitialDocument(): TunnelSceneDocument {
   if (typeof window === 'undefined') return createDefaultSceneDocument()
   try {
@@ -108,6 +152,9 @@ function loadInitialDocument(): TunnelSceneDocument {
     if (parsed && parsed.schemaVersion === STUDIO_SCHEMA_VERSION && parsed.tunnel && parsed.wall && Array.isArray(parsed.facilities)) {
       const normalized = ensureTunnelGroup(parsed as TunnelSceneDocument)
       syncActiveTunnelIntoGroup(normalized)
+      if (migrateLegacyFlatDefaultElevations(normalized)) {
+        persistDocument(normalized)
+      }
       return normalized
     }
   } catch {

@@ -5,7 +5,6 @@ import {
   type TunnelUnitDocument,
   type WallMaterialPreset,
 } from './tunnelSchema'
-import { DEMO_HEADING, DEMO_LATITUDE, DEMO_LONGITUDE } from '../../engines/sceneFrame'
 import { computeEndPointFromVector, computeTunnelAlignmentMetrics } from '../geometry/alignmentMath'
 import { generatePresetControlPoints } from '../geometry/centerlineMath'
 import { computeContinuedTunnelGeometry } from '../geometry/tunnelGroupMath'
@@ -43,17 +42,23 @@ export const WALL_MATERIAL_PRESETS: Record<
 
 /**
  * 创建默认隧道场景配置：
- * 默认坐落于原版验证过的山地隧道坐标（103.56, 30.91, 700m），
- * 并预置全部 7 类隧道设施，确保打开新路由即可获得与原版一致的高保真 3D 效果。
+ * 基于都江堰紫坪铺真实山脉高程剖面选址（103.544186, 30.940233, 方位 60°, 纵坡 -1.5%）：
+ * - 青山 1 号隧道穿过第一座高山（覆土最高 124m），起止洞口均自然贴合山坡脚；
+ * - 1号–2号连接段（330m 跨谷高架桥）实景凌空跨越两山之间 26m 深的天然山谷；
+ * - 青山 2 号与 3 号隧道穿过第二座主峰（覆土最高 343m），终点洞口从东侧山脚自然穿出。
  */
 export function createDefaultSceneDocument(): TunnelSceneDocument {
-  const startPoint = {
-    longitude: DEMO_LONGITUDE,
-    latitude: DEMO_LATITUDE,
-    elevation: 725,
+  const corridorHeading = 60
+  const corridorGrade = -1.5
+  const anchorOrigin = {
+    longitude: 103.544186,
+    latitude: 30.940233,
+    elevation: 863,
   }
-  // 默认按实测山地地形走势配置 -3.0% 顺坡，避免东段隧道破土穿模，同时符合山区高速纵坡规范
-  const endPoint = computeEndPointFromVector(startPoint, 1200, DEMO_HEADING, -3.0)
+  // 起点沿走廊前推 90m，使 -60m 起点洞门正好落在山坡脚（覆土约 10~15m）；
+  // 洞身长 1000m，使东端双洞洞门左右两侧均稳稳嵌进第一座山东坡正面，门后零露管，门外无缝接跨谷高架桥
+  const startPoint = computeEndPointFromVector(anchorOrigin, 90, corridorHeading, corridorGrade)
+  const endPoint = computeEndPointFromVector(startPoint, 1000, corridorHeading, corridorGrade)
   // 默认配置符合山区高速线形规范的平缓 S 形弯道控制点，开箱即呈现自然弯曲隧道
   const controlPoints = generatePresetControlPoints(startPoint, endPoint, 's_curve')
 
@@ -253,11 +258,12 @@ export function createDefaultSceneDocument(): TunnelSceneDocument {
     devices: [],
   }
 
-  // B 隧道：距离 A 隧道出口 400m（露天路基连接段，不属于隧道）
+  // B 隧道：距离 A 隧道出口 475m（跨谷双幅高架桥连接段，跨过深谷后精准落于第二座山西山坡脚）
   const geomB = computeContinuedTunnelGeometry(unitA.tunnel, {
-    gapMeters: 400,
-    lengthMeters: 920,
-    turnAngleDeg: -10,
+    gapMeters: 475,
+    lengthMeters: 755,
+    turnAngleDeg: 0,
+    gradePercent: corridorGrade,
     curvePreset: 'gentle_arc',
   })
   const unitB: TunnelUnitDocument = {
@@ -302,11 +308,12 @@ export function createDefaultSceneDocument(): TunnelSceneDocument {
     devices: [],
   }
 
-  // C 隧道：紧邻 B 隧道出口 0m（保留分界门头/明洞棚架，业务归属 2 号隧道）
+  // C 隧道：紧邻 B 隧道出口 0m（保留分界门头/明洞棚架，终点洞口刚好从东侧山脚自然穿出）
   const geomC = computeContinuedTunnelGeometry(unitB.tunnel, {
     gapMeters: 0,
-    lengthMeters: 860,
-    turnAngleDeg: 8,
+    lengthMeters: 660,
+    turnAngleDeg: 0,
+    gradePercent: corridorGrade,
     curvePreset: 'gentle_arc',
   })
   const unitC: TunnelUnitDocument = {
@@ -318,9 +325,9 @@ export function createDefaultSceneDocument(): TunnelSceneDocument {
       endPoint: geomC.endPoint,
       controlPoints: geomC.controlPoints,
       startApproachLength: 120,
-      endApproachLength: 240,
+      endApproachLength: 140,
       portalArch: { ...unitA.tunnel.portalArch },
-      bores: unitA.tunnel.bores.map(b => ({ ...b, startChainage: 2800 })),
+      bores: unitA.tunnel.bores.map(b => ({ ...b, startChainage: 2680 })),
     },
     wall: { ...unitA.wall },
     facilities: [
@@ -342,11 +349,11 @@ export function createDefaultSceneDocument(): TunnelSceneDocument {
   const connectors: TunnelConnectorConfig[] = [
     {
       id: 'conn-a-b',
-      name: '1号–2号隧道连接段',
+      name: '1号–2号跨谷大桥连接段',
       fromTunnelId: unitA.id,
       toTunnelId: unitB.id,
-      gapMeters: 400,
-      structureType: 'open_road',
+      gapMeters: 475,
+      structureType: 'bridge',
       ownership: 'none',
       visible: true,
       controlPoints: [],

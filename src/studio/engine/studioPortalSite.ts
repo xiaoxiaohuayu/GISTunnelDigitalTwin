@@ -188,7 +188,7 @@ export async function addStudioPortalSite(
     const along = tube < 2 && survey.project ? studioPortalAlong(survey.project, end, (tube ^ end) === 0 ? -12 : 12) : 0
     return viewer.entities.add({
       show: false,
-      position: world(new Cartesian3(-1.59 + along, y, 9.45)),
+      position: world(new Cartesian3(-1.68 + along, y, 9.45)),
       orientation: Quaternion.fromRotationMatrix(Matrix4.getMatrix3(frame, new Matrix3())),
       plane: {
         plane: new Plane(new Cartesian3(-1, 0, 0), 0),

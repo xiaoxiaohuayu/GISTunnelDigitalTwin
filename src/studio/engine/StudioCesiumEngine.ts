@@ -11,6 +11,7 @@ import {
   BoundingSphere,
   Cartesian2,
   Cartesian3,
+  Cartographic,
   CesiumTerrainProvider,
   ClippingPolygonCollection,
   Color,
@@ -56,6 +57,15 @@ import {
   type CalibratedGroupTerrainResult,
   type GroupTerrainInspectionResult,
 } from './studioTerrainProfile'
+import { createFlattenedTerrainProvider } from './studioTerrainFlattener'
+import {
+  createStudioPortalWindowController,
+  type StudioPortalWindowController,
+} from './studioPortalWindow'
+import {
+  buildCorridorsSignature,
+  extractTunnelGroupFlattenCorridors,
+} from '../geometry/terrainFlattenMath'
 import {
   createStudioRoamingController,
   type RoamingScope,
@@ -292,6 +302,8 @@ function groupContextKey(doc: TunnelSceneDocument): string {
 
 export class StudioCesiumEngine {
   private viewer: Viewer | null = null
+  private rawTerrainProvider: TerrainProvider | null = null
+  private lastFlattenCorridorsSig = ''
   private clickHandler: ScreenSpaceEventHandler | null = null
   private resizeObserver: ResizeObserver | null = null
   private cameraGuard: ReturnType<typeof addCameraGuard> | null = null
@@ -327,6 +339,7 @@ export class StudioCesiumEngine {
   private selectedControlPointKey: CenterlinePointKey | null = null
   private editingConnectorId: string | null = null
   private groupContext: StudioTunnelGroupHandle | null = null
+  private portalWindows: StudioPortalWindowController | null = null
   private groupContextVisible = true
   private groupEnvelopeCache: Array<{
     alignment: CenterlineAlignment
@@ -369,12 +382,20 @@ export class StudioCesiumEngine {
         Ion.defaultAccessToken = runtimeConfig.cesium.ionToken
       }
 
-      const [imageryProvider, terrainProvider] = await Promise.all([
+      const [imageryProvider, rawTerrainProvider] = await Promise.all([
         buildImageryProvider(runtimeConfig.cesium.imagery),
         buildTerrainProvider(runtimeConfig.cesium.terrain),
       ])
 
       if (this.disposed) return
+
+      this.rawTerrainProvider = rawTerrainProvider
+      const initialCorridors = extractTunnelGroupFlattenCorridors(initialDoc)
+      this.lastFlattenCorridorsSig = buildCorridorsSignature(initialCorridors)
+      const terrainProvider =
+        initialCorridors.length > 0
+          ? createFlattenedTerrainProvider(rawTerrainProvider, initialCorridors)
+          : rawTerrainProvider
 
       const viewer = new Viewer(container, {
         baseLayer: new ImageryLayer(imageryProvider),
@@ -404,6 +425,7 @@ export class StudioCesiumEngine {
       viewer.scene.postProcessStages.fxaa.enabled = true
 
       this.viewer = viewer
+      this.portalWindows = createStudioPortalWindowController(viewer)
       this.atmosphere = createStudioAtmosphereController(viewer)
       this.atmosphere.setEnvironmentMode(this.environmentMode)
       this.atmosphere.setMode(this.atmosphereMode)
@@ -441,13 +463,13 @@ export class StudioCesiumEngine {
 
       // 接入相机防穿山与洞内防穿墙守卫：
       // - 室外山体启用地表防穿透；
-      // - 洞口开挖路堑与隧道内部放行，确保相机能从洞口顺畅进洞漫游而不被山顶顶飞
+      // - 洞口开挖路堑、深埋洞口观察与隧道内部放行，确保相机能顺畅看洞口与进洞漫游
       this.cameraGuard = addCameraGuard({
         viewer,
         getSurvey: () => this.currentSurvey!,
         isIntroPlaying: () => false,
         isRoaming: () => this.roaming?.isPlaying() ?? false,
-        isUnderground: () => this.environmentMode !== 'terrain',
+        isUnderground: () => this.environmentMode !== 'terrain' || this.cameraInsideTunnel,
         isWallsVisible: () => this.wallsVisible,
         isInsidePortalExcavation: pos => this.isCameraInPortalExcavation(pos),
         isInsideAnyTunnel: pos => this.isPositionInsideAnyTunnel(pos),
@@ -506,6 +528,9 @@ export class StudioCesiumEngine {
     const nextInteriorKey = interiorStructureKey(doc)
     const nextGroupKey = groupContextKey(doc)
 
+    // 0. 同步通用地形实时压平走廊（路线/引道/连接段变更时自动重塑露天道路路槽，保持原生卫星山体）
+    this.syncTerrainFlattening(doc)
+
     // 1. 洞口 GLB 未变：走秒级局部刷新（防雨棚/标牌/交通标志/停车带/横洞/洞口题字/墙体透明度均可即时生效）
     if (!isInitial && this.tunnelModel && nextPortalKey === this.lastPortalKey) {
       this.currentSurvey = adapted.survey
@@ -556,6 +581,7 @@ export class StudioCesiumEngine {
       this.refreshCenterlineEditor()
       this.rebuildGroupEnvelopeCache(doc)
       this.roaming?.setDocument(doc)
+      this.portalWindows?.sync(doc, this.environmentMode === 'terrain')
       this.syncGroupClippingPolygons()
       this.updateInteriorTerrainState()
       viewer.scene.requestRender()
@@ -625,6 +651,7 @@ export class StudioCesiumEngine {
       this.refreshCenterlineEditor()
       this.rebuildGroupEnvelopeCache(doc)
       this.roaming?.setDocument(doc)
+      this.portalWindows?.sync(doc, this.environmentMode === 'terrain')
       this.syncGroupClippingPolygons()
       this.updateInteriorTerrainState()
 
@@ -861,6 +888,7 @@ export class StudioCesiumEngine {
     this.cameraInsideTunnel = false
     this.tunnelModel?.setEnvironmentMode(mode)
     this.groupContext?.setUnderground(mode !== 'terrain')
+    this.portalWindows?.setEnabled(mode === 'terrain')
     this.atmosphere?.setEnvironmentMode(mode)
     this.gridChainageRuler?.setVisible(this.chainageMarkersVisible && mode === 'grid')
     this.syncGroupClippingPolygons()
@@ -887,6 +915,7 @@ export class StudioCesiumEngine {
       ...(this.groupContext?.getExcavations() ?? []),
     ]
     viewer.scene.globe.clippingPolygons = new ClippingPolygonCollection({ polygons })
+    this.portalWindows?.ensureBottomOrder()
     viewer.scene.requestRender()
   }
 
@@ -947,12 +976,13 @@ export class StudioCesiumEngine {
     })
   }
 
-  /** 判断指定世界坐标是否真正进入隧道群中任意一座隧道的洞身内部 */
+  /** 判断指定世界坐标是否真正进入隧道洞身内部，或位于未开挖的深埋洞口观察区（山体地表以下） */
   private isPositionInsideAnyTunnel(pos: Cartesian3): boolean {
     if (this.groupEnvelopeCache.length === 0) return false
     const ecef = { x: pos.x, y: pos.y, z: pos.z }
     for (const item of this.groupEnvelopeCache) {
       const proj = item.alignment.projectEcefPoint(ecef)
+      // 1. 严格位于洞身内部
       if (
         proj.station >= -PORTAL_EXTENSION + 0.5 &&
         proj.station <= item.alignment.horizontalLength + PORTAL_EXTENSION - 0.5 &&
@@ -962,6 +992,24 @@ export class StudioCesiumEngine {
         proj.height <= item.archCrownHeight + 0.8
       ) {
         return true
+      }
+      // 2. 若相机位于深埋山腹的洞口近景（未挖穿山顶且相机高度已低于地表），隐藏地表避免山皮糊脸
+      const nearPortal =
+        ((proj.station >= -PORTAL_EXTENSION - 60 && proj.station < -PORTAL_EXTENSION + 1) ||
+          (proj.station > item.alignment.horizontalLength + PORTAL_EXTENSION - 1 &&
+            proj.station <= item.alignment.horizontalLength + PORTAL_EXTENSION + 60)) &&
+        proj.centerLateral >= item.minLat - 18 &&
+        proj.centerLateral <= item.maxLat + 18 &&
+        proj.height >= -2 &&
+        proj.height <= item.archCrownHeight + 24
+      if (nearPortal && !this.isCameraInPortalExcavation(pos) && this.viewer && !this.viewer.isDestroyed()) {
+        const camCarto = Cartographic.fromCartesian(pos)
+        if (camCarto) {
+          const groundH = this.viewer.scene.globe.getHeight(camCarto)
+          if (groundH !== undefined && Number.isFinite(groundH) && camCarto.height < groundH - 3.0) {
+            return true
+          }
+        }
       }
     }
     return false
@@ -988,6 +1036,20 @@ export class StudioCesiumEngine {
       viewer.scene.globe.depthTestAgainstTerrain = !inside
       viewer.scene.requestRender()
     }
+  }
+
+  /** 同步整组隧道群露天引道与连接段的实时地形压平包装器（签名不变时零重载） */
+  private syncTerrainFlattening(doc: TunnelSceneDocument): void {
+    const viewer = this.viewer
+    const raw = this.rawTerrainProvider
+    if (!viewer || viewer.isDestroyed() || !raw) return
+    const corridors = extractTunnelGroupFlattenCorridors(doc)
+    const sig = buildCorridorsSignature(corridors)
+    if (sig === this.lastFlattenCorridorsSig) return
+    this.lastFlattenCorridorsSig = sig
+    viewer.terrainProvider =
+      corridors.length > 0 ? createFlattenedTerrainProvider(raw, corridors) : raw
+    viewer.scene.requestRender()
   }
 
   /** 沿整组隧道群批量采样 Cesium 真实地形并输出埋深体检报告 */
@@ -2093,6 +2155,8 @@ export class StudioCesiumEngine {
     this.resizeObserver?.disconnect()
     this.resizeObserver = null
     this.disposeSceneHandles()
+    this.portalWindows?.dispose()
+    this.portalWindows = null
     if (this.viewer && !this.viewer.isDestroyed()) {
       this.viewer.destroy()
     }
