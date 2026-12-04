@@ -1,11 +1,11 @@
 html.dark {
-  --el-color-primary: #4ca6ff;
-  --el-color-primary-light-3: #78c4ff;
-  --el-color-primary-light-5: #3678b8;
-  --el-color-primary-light-7: #1f4b7a;
-  --el-color-primary-light-8: #17375b;
-  --el-color-primary-light-9: #102642;
-  --el-color-primary-dark-2: #8fd0ff;
+  --el-color-primary: #5fa9f0;
+  --el-color-primary-light-3: #7cbbf7;
+  --el-color-primary-light-5: #4a89c4;
+  --el-color-primary-light-7: #24496e;
+  --el-color-primary-light-8: #1b3a5c;
+  --el-color-primary-light-9: #142840;
+  --el-color-primary-dark-2: #8cc5f5;
   --el-color-success: #45d19e;
   --el-color-warning: #f0b15b;
   --el-color-danger: #f07b6b;

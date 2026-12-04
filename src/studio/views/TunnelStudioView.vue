@@ -732,19 +732,19 @@ function handleOpenControl(): void {
           <div class="flex-1 min-h-0 flex flex-col">
             <div class="px-3.5 py-2 bg-[var(--ide-subbar)] border-0 border-b border-solid border-[var(--ide-border-subtle)] flex items-center justify-between gap-2 shrink-0">
               <div class="flex items-center gap-1.5 min-w-0">
-                <StudioIcon :name="inspectorMeta.icon" :size="13" class="text-[#6ca4ff]" />
+                <StudioIcon :name="inspectorMeta.icon" :size="13" class="text-atlas-accent" />
                 <h2
                   class="m-0 text-[12px] font-600 text-[var(--ide-text)] truncate"
                   :title="inspectorMeta.title"
                 >
                   {{ inspectorMeta.title }}
                 </h2>
-                <span class="px-1.5 py-0.2 rounded bg-[#2b74ff]/16 text-[#7eb0ff] text-[10px] font-500 shrink-0">
+                <span class="px-1.5 py-0.2 rounded bg-atlas-accent/16 text-atlas-accent text-[11px] font-500 shrink-0">
                   {{ inspectorMeta.badge }}
                 </span>
               </div>
-              <span class="inline-flex items-center gap-1 text-[10.5px] text-[#34c98e] shrink-0">
-                <span class="w-1.5 h-1.5 rounded-full bg-[#34c98e]" aria-hidden="true" />
+              <span class="inline-flex items-center gap-1 text-[11px] text-atlas-ok shrink-0">
+                <span class="w-1.5 h-1.5 rounded-full bg-atlas-ok" aria-hidden="true" />
                 实时
               </span>
             </div>
@@ -753,7 +753,7 @@ function handleOpenControl(): void {
               <div
                 v-if="store.validationErrors.value.length > 0"
                 role="alert"
-                class="m-3 p-2.5 rounded-[7px] bg-[#2e1419] border border-solid border-[#f06e64]/45 text-[11.5px] text-[#ffc4be] space-y-1"
+                class="m-3 p-2.5 rounded-[6px] bg-atlas-danger/12 border border-solid border-atlas-danger/45 text-[12px] text-atlas-danger space-y-1"
               >
                 <div class="font-600 flex items-center gap-1.5">
                   <StudioIcon name="alert" :size="12" />
@@ -825,7 +825,7 @@ function handleOpenControl(): void {
                 <div class="px-3 pt-2.5">
                   <button
                     type="button"
-                    class="w-full px-2.5 py-1.5 rounded-[7px] border border-solid border-white/15 bg-white/5 hover:bg-white/10 text-[11.5px] text-[#9cc8ff] cursor-pointer text-left"
+                    class="w-full px-2.5 py-1.5 rounded-[6px] border border-solid border-white/15 bg-white/5 hover:bg-white/10 text-[12px] text-atlas-accent cursor-pointer text-left"
                     @click="store.select({ kind: 'connector', id: store.selectedConnector.value!.id })"
                   >
                     ← 返回连接段「{{ store.selectedConnector.value.name }}」
@@ -859,7 +859,7 @@ function handleOpenControl(): void {
                 <div class="px-3 pt-2.5">
                   <button
                     type="button"
-                    class="w-full px-2.5 py-1.5 rounded-[7px] border border-solid border-white/15 bg-white/5 hover:bg-white/10 text-[11.5px] text-[#9cc8ff] cursor-pointer text-left"
+                    class="w-full px-2.5 py-1.5 rounded-[6px] border border-solid border-white/15 bg-white/5 hover:bg-white/10 text-[12px] text-atlas-accent cursor-pointer text-left"
                     @click="store.select({ kind: 'connector', id: store.selectedConnector.value!.id })"
                   >
                     ← 返回连接段「{{ store.selectedConnector.value.name }}」
@@ -973,11 +973,11 @@ function handleOpenControl(): void {
           role="dialog"
           aria-modal="true"
           aria-label="向隧道群新增隧道"
-          class="w-[460px] max-w-full rounded-[12px] bg-[#121928] border border-solid border-[#2d3c57] shadow-2xl overflow-hidden text-[var(--ide-text)]"
+          class="w-[460px] max-w-full rounded-[10px] bg-[#121928] border border-solid border-[#2d3c57] shadow-2xl overflow-hidden text-[var(--ide-text)]"
         >
           <div class="px-4 py-3 bg-[#172033] border-0 border-b border-solid border-white/10 flex items-center justify-between">
-            <div class="flex items-center gap-2 text-[13.5px] font-600">
-              <StudioIcon name="tunnel" :size="15" class="text-[#52b8ff]" />
+            <div class="flex items-center gap-2 text-[13px] font-600">
+              <StudioIcon name="tunnel" :size="15" class="text-atlas-accent" />
               <span>向隧道群新增隧道</span>
             </div>
             <button
@@ -1001,10 +1001,10 @@ function handleOpenControl(): void {
               <div class="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  class="px-2.5 py-1.5 rounded-[7px] border border-solid text-[11.5px] font-600 cursor-pointer transition"
+                  class="px-2.5 py-1.5 rounded-[6px] border border-solid text-[12px] font-600 cursor-pointer transition-colors"
                   :class="
                     newTunnelForm.mode === 'continue'
-                      ? 'border-[#4ea8ff]/65 bg-[#2b74ff]/24 text-white'
+                      ? 'border-atlas-accent/65 bg-atlas-accent/24 text-white'
                       : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10'
                   "
                   @click="newTunnelForm.mode = 'continue'"
@@ -1013,10 +1013,10 @@ function handleOpenControl(): void {
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1.5 rounded-[7px] border border-solid text-[11.5px] font-600 cursor-pointer transition"
+                  class="px-2.5 py-1.5 rounded-[6px] border border-solid text-[12px] font-600 cursor-pointer transition-colors"
                   :class="
                     newTunnelForm.mode === 'coordinates'
-                      ? 'border-[#4ea8ff]/65 bg-[#2b74ff]/24 text-white'
+                      ? 'border-atlas-accent/65 bg-atlas-accent/24 text-white'
                       : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10'
                   "
                   @click="newTunnelForm.mode = 'coordinates'"
@@ -1034,10 +1034,10 @@ function handleOpenControl(): void {
                     v-for="gap in [0, 400, 800]"
                     :key="gap"
                     type="button"
-                    class="px-2.5 py-1 rounded-[6px] border border-solid text-[11.5px] font-500 cursor-pointer transition tabular"
+                    class="px-2.5 py-1 rounded-[6px] border border-solid text-[12px] font-500 cursor-pointer transition-colors tabular"
                     :class="
                       newTunnelForm.gapMeters === gap
-                        ? 'border-[#38e8c6]/65 bg-[#0f3a2c] text-[#9bf6ea]'
+                        ? 'border-atlas-ok/65 bg-atlas-ok/12 text-atlas-ok'
                         : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10'
                     "
                     @click="handleQuickGapSelect(gap)"
@@ -1086,7 +1086,7 @@ function handleOpenControl(): void {
 
             <template v-else>
               <div class="space-y-1">
-                <div class="text-twin-accent font-600 text-[11.5px]">起点坐标（经度 / 纬度 / 高程）</div>
+                <div class="text-twin-accent font-600 text-[12px]">起点坐标（经度 / 纬度 / 高程）</div>
                 <div class="grid grid-cols-3 gap-2">
                   <el-input-number v-model="newTunnelForm.startLon" size="small" :precision="6" :controls="false" />
                   <el-input-number v-model="newTunnelForm.startLat" size="small" :precision="6" :controls="false" />
@@ -1094,7 +1094,7 @@ function handleOpenControl(): void {
                 </div>
               </div>
               <div class="space-y-1">
-                <div class="text-twin-accent font-600 text-[11.5px]">终点坐标（经度 / 纬度 / 高程）</div>
+                <div class="text-twin-accent font-600 text-[12px]">终点坐标（经度 / 纬度 / 高程）</div>
                 <div class="grid grid-cols-3 gap-2">
                   <el-input-number v-model="newTunnelForm.endLon" size="small" :precision="6" :controls="false" />
                   <el-input-number v-model="newTunnelForm.endLat" size="small" :precision="6" :controls="false" />
@@ -1137,23 +1137,23 @@ function handleOpenControl(): void {
       v-if="toast"
       role="status"
       aria-live="polite"
-      class="studio-toast fixed bottom-5 left-1/2 -translate-x-1/2 px-3.5 py-2 rounded-[8px] border border-solid text-[12px] shadow-xl z-50 flex items-center gap-2.5 max-w-[calc(100vw-32px)]"
+      class="studio-toast fixed bottom-5 left-1/2 -translate-x-1/2 px-3.5 py-2 rounded-[6px] border border-solid text-[12px] shadow-xl z-50 flex items-center gap-2.5 max-w-[calc(100vw-32px)]"
       :class="
         toast.tone === 'error'
-          ? 'bg-[#2e1419] border-[#f06e64]/55 text-[#ffc4be]'
+          ? 'bg-atlas-danger/12 border-atlas-danger/55 text-atlas-danger'
           : 'bg-[#1a2233] border-[#334361] text-[var(--ide-text)]'
       "
     >
       <StudioIcon
         :name="toast.tone === 'error' ? 'alert' : 'check'"
         :size="14"
-        :class="toast.tone === 'error' ? 'text-[#f06e64]' : 'text-[#34c98e]'"
+        :class="toast.tone === 'error' ? 'text-atlas-danger' : 'text-atlas-ok'"
       />
       <span class="truncate">{{ toast.message }}</span>
       <button
         v-if="toast.canUndo && store.canUndo.value"
         type="button"
-        class="px-2 py-0.5 rounded bg-[#2b74ff]/20 hover:bg-[#2b74ff]/35 border border-solid border-[#2b74ff]/45 text-[#7eb0ff] text-[11.5px] font-600 cursor-pointer shrink-0"
+        class="px-2 py-0.5 rounded bg-atlas-accent/20 hover:bg-atlas-accent/35 border border-solid border-atlas-accent/45 text-atlas-accent text-[12px] font-600 cursor-pointer shrink-0"
         @click="handleToastUndo"
       >
         撤销

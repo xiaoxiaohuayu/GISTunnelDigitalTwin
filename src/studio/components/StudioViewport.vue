@@ -240,35 +240,35 @@ defineExpose({
 </script>
 
 <template>
-  <section class="relative flex-1 min-w-0 min-h-0 rounded-[14px] overflow-hidden border border-solid border-[var(--twin-border)] bg-[#0b1322]">
+  <section class="relative flex-1 min-w-0 min-h-0 rounded-[10px] overflow-hidden border border-solid border-[var(--twin-border)] bg-atlas-shell">
     <div ref="containerRef" class="w-full h-full" />
 
     <!-- 选中机电设备或设施时的浮动变换模式工具条 -->
     <div
       v-if="(selectedDeviceId || selectedFacilityId) && !isLoading"
-      class="absolute top-3 left-3 z-20 flex items-center gap-1 p-1 rounded-[10px] bg-[#091326]/86 backdrop-blur-md border border-solid border-[#78b6fc]/30 shadow-twin"
+      class="absolute top-3 left-3 z-20 flex items-center gap-1 p-1 rounded-[10px] bg-atlas-shell/86 backdrop-blur-md border border-solid border-atlas-accent/30 shadow-twin"
     >
       <button
         v-for="opt in gizmoModeOptions"
         :key="opt.value"
         v-show="selectedDeviceId || opt.value !== 'scale'"
         type="button"
-        class="px-2.5 py-1 text-[11.5px] rounded-[7px] border-0 cursor-pointer transition flex items-center gap-1"
+        class="px-2.5 py-1 text-[12px] rounded-[6px] border-0 cursor-pointer transition-colors flex items-center gap-1"
         :class="
           gizmoMode === opt.value
-            ? 'bg-[#4ea8ff]/32 text-twin-ink font-600'
+            ? 'bg-atlas-accent/32 text-twin-ink font-600'
             : 'bg-transparent text-twin-muted hover:bg-white/8 hover:text-twin-text'
         "
         @click="setGizmoMode(opt.value)"
       >
         <span>{{ opt.label }}</span>
-        <span class="text-[10px] opacity-65">{{ opt.key }}</span>
+        <span class="text-[11px] opacity-65">{{ opt.key }}</span>
       </button>
     </div>
 
     <div
       v-if="isLoading"
-      class="absolute inset-0 flex items-center justify-center bg-[#0b1322]/85 backdrop-blur-sm z-10"
+      class="absolute inset-0 flex items-center justify-center bg-atlas-shell/85 backdrop-blur-sm z-10"
     >
       <div class="px-5 py-3 rounded-[10px] twin-card text-[13px] text-twin-ink">
         正在加载原版高保真洞口与隧道 3D 场景…
@@ -282,17 +282,17 @@ defineExpose({
     >
       <div
         v-if="isRebuilding"
-        class="px-3 py-1.5 rounded-[8px] bg-[#0d1c38]/88 border border-solid border-[#6cbaff]/45 text-[12px] text-twin-ink"
+        class="px-3 py-1.5 rounded-[6px] bg-[#0d1c38]/88 border border-solid border-atlas-accent/45 text-[12px] text-twin-ink"
       >
         正在同步更新 3D 隧道结构…
       </div>
       <div
         v-if="hasTunnelGroup"
-        class="flex items-center gap-1 p-1 rounded-[9px] bg-[#091326]/86 backdrop-blur-md border border-solid border-[#78b6fc]/28 shadow-twin"
+        class="flex items-center gap-1 p-1 rounded-[10px] bg-atlas-shell/86 backdrop-blur-md border border-solid border-atlas-accent/28 shadow-twin"
       >
         <button
           type="button"
-          class="px-2 py-1 rounded-[6px] border-0 bg-transparent hover:bg-white/10 text-[#9cc8ff] hover:text-white text-[11.5px] font-500 cursor-pointer transition"
+          class="px-2 py-1 rounded-[6px] border-0 bg-transparent hover:bg-white/10 text-atlas-accent hover:text-white text-[12px] font-500 cursor-pointer transition-colors"
           title="拉远视角查看整条隧道群与连接段全貌"
           @click="focusPreset('group_overview')"
         >
@@ -301,7 +301,7 @@ defineExpose({
         <span class="w-[1px] h-3.5 bg-white/15" aria-hidden="true" />
         <button
           type="button"
-          class="px-2 py-1 rounded-[6px] border-0 text-[11.5px] cursor-pointer transition flex items-center gap-1.5"
+          class="px-2 py-1 rounded-[6px] border-0 text-[12px] cursor-pointer transition-colors flex items-center gap-1.5"
           :class="
             groupContextVisible
               ? 'bg-[#162d4f] text-[#a7d2ff] font-600'
@@ -313,21 +313,21 @@ defineExpose({
         >
           <span
             class="w-1.5 h-1.5 rounded-full shrink-0"
-            :class="groupContextVisible ? 'bg-[#52b8ff]' : 'bg-white/30'"
+            :class="groupContextVisible ? 'bg-atlas-accent' : 'bg-white/30'"
             aria-hidden="true"
           />
           <span>全群 {{ groupContextVisible ? '开' : '关' }}</span>
         </button>
       </div>
       <div
-        class="flex items-center gap-1 p-1 rounded-[9px] bg-[#091326]/86 backdrop-blur-md border border-solid border-[#78b6fc]/28 shadow-twin"
+        class="flex items-center gap-1 p-1 rounded-[10px] bg-atlas-shell/86 backdrop-blur-md border border-solid border-atlas-accent/28 shadow-twin"
       >
         <button
           type="button"
-          class="px-2 py-1 rounded-[6px] border-0 text-[11.5px] cursor-pointer transition flex items-center gap-1.5"
+          class="px-2 py-1 rounded-[6px] border-0 text-[12px] cursor-pointer transition-colors flex items-center gap-1.5"
           :class="
             props.centerlineEditVisible
-              ? 'bg-[#103846] text-[#9bf6ea] font-600'
+              ? 'bg-[#103846] text-atlas-ok font-600'
               : 'bg-transparent text-twin-muted hover:text-twin-text'
           "
           :aria-pressed="Boolean(props.centerlineEditVisible)"
@@ -336,21 +336,21 @@ defineExpose({
         >
           <span
             class="w-1.5 h-1.5 rounded-full shrink-0"
-            :class="props.centerlineEditVisible ? 'bg-[#38e8c6]' : 'bg-white/30'"
+            :class="props.centerlineEditVisible ? 'bg-atlas-ok' : 'bg-white/30'"
             aria-hidden="true"
           />
           <span>弯道编辑 {{ props.centerlineEditVisible ? '开' : '关' }}</span>
         </button>
       </div>
       <div
-        class="flex items-center gap-1 p-1 rounded-[9px] bg-[#091326]/86 backdrop-blur-md border border-solid border-[#78b6fc]/28 shadow-twin"
+        class="flex items-center gap-1 p-1 rounded-[10px] bg-atlas-shell/86 backdrop-blur-md border border-solid border-atlas-accent/28 shadow-twin"
       >
         <button
           type="button"
-          class="px-2 py-1 rounded-[6px] border-0 text-[11.5px] cursor-pointer transition flex items-center gap-1.5"
+          class="px-2 py-1 rounded-[6px] border-0 text-[12px] cursor-pointer transition-colors flex items-center gap-1.5"
           :class="
             chainageMarkersVisible
-              ? 'bg-[#0f3a2c] text-[#c8f7e4] font-600'
+              ? 'bg-atlas-ok/12 text-[#c8f7e4] font-600'
               : 'bg-transparent text-twin-muted hover:text-twin-text'
           "
           :aria-pressed="chainageMarkersVisible"
@@ -359,7 +359,7 @@ defineExpose({
         >
           <span
             class="w-1.5 h-1.5 rounded-full shrink-0"
-            :class="chainageMarkersVisible ? 'bg-[#34c98e]' : 'bg-white/30'"
+            :class="chainageMarkersVisible ? 'bg-atlas-ok' : 'bg-white/30'"
             aria-hidden="true"
           />
           <span>桩号 {{ chainageMarkersVisible ? '开' : '关' }}</span>
@@ -370,10 +370,10 @@ defineExpose({
             v-for="step in GRID_CHAINAGE_SPACING_OPTIONS"
             :key="step"
             type="button"
-            class="px-1.5 py-1 rounded-[5px] border-0 text-[11px] tabular cursor-pointer transition"
+            class="px-1.5 py-1 rounded-[4px] border-0 text-[11px] tabular cursor-pointer transition-colors"
             :class="
               chainageSpacing === step
-                ? 'bg-[#4ea8ff]/32 text-white font-600'
+                ? 'bg-atlas-accent/32 text-white font-600'
                 : 'bg-transparent text-twin-muted hover:bg-white/8 hover:text-twin-text'
             "
             :title="`按每 ${step} 米标注桩号`"
@@ -387,12 +387,12 @@ defineExpose({
 
     <div
       v-if="errorMessage"
-      class="absolute top-3 left-3 right-3 px-3.5 py-2.5 rounded-[10px] bg-[#3b151a]/90 border border-solid border-[#ff6b57]/45 text-[12px] text-[#ffb4a9] z-20"
+      class="absolute top-3 left-3 right-3 px-3.5 py-2.5 rounded-[10px] bg-atlas-danger/12/90 border border-solid border-[#ff6b57]/45 text-[12px] text-[#ffb4a9] z-20"
     >
       视口渲染提示：{{ errorMessage }}
     </div>
 
-    <div class="absolute bottom-3 left-3 px-3 py-1.5 rounded-[8px] bg-[#091326]/78 backdrop-blur-md border border-solid border-[#78b6fc]/25 text-[11px] text-twin-muted pointer-events-none">
+    <div class="absolute bottom-3 left-3 px-3 py-1.5 rounded-[6px] bg-atlas-shell/78 backdrop-blur-md border border-solid border-atlas-accent/25 text-[11px] text-twin-muted pointer-events-none">
       <template v-if="props.centerlineEditVisible">
         弯道编辑已开启 · 按住中线上的控制点直接拖拽掰弯（按住 Shift 调高程，Esc 取消）· 点击「+ 加弯点」插入控制点
       </template>

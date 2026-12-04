@@ -125,7 +125,7 @@ function submitBatchAdd(): void {
       <div class="flex items-center justify-between gap-2">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 mb-1">
-            <StudioIcon :name="deviceIconName(device.kind)" :size="14" class="text-[#6ca4ff]" />
+            <StudioIcon :name="deviceIconName(device.kind)" :size="14" class="text-atlas-accent" />
             <h3 class="twin-section-title m-0">{{ spec?.label }}</h3>
             <span
               class="studio-device-type-badge"
@@ -188,7 +188,7 @@ function submitBatchAdd(): void {
           <StudioIcon name="map-pin" :size="13" />
           <h3 class="twin-section-title">安装位置与桩号</h3>
         </div>
-        <span class="text-[10.5px] text-twin-sub tabular">{{ boreRangeHint }}</span>
+        <span class="text-[11px] text-twin-sub tabular">{{ boreRangeHint }}</span>
       </div>
 
       <div class="space-y-1">
@@ -228,7 +228,7 @@ function submitBatchAdd(): void {
           />
         </div>
       </div>
-      <div v-if="chainageError" class="text-[11px] text-[#ff8f80]">{{ chainageError }}</div>
+      <div v-if="chainageError" class="text-[11px] text-atlas-danger">{{ chainageError }}</div>
 
       <div class="grid grid-cols-2 gap-2">
         <div class="space-y-1">
@@ -341,14 +341,14 @@ function submitBatchAdd(): void {
     </section>
 
     <!-- 4. 按起止桩号等间距批量布设 -->
-    <section class="twin-card p-3 space-y-2.5 border-2 border-solid border-[#4ea8ff]/30">
+    <section class="twin-card p-3 space-y-2.5 border-2 border-solid border-atlas-accent/30">
       <div class="flex items-center gap-2">
-        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-[#4ea8ff]/30 to-[#5f7be8]/25 flex items-center justify-center shrink-0">
-          <StudioIcon name="package" :size="16" class="text-[#7eb0ff]" />
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-atlas-accent/30 to-[#5f7be8]/25 flex items-center justify-center shrink-0">
+          <StudioIcon name="package" :size="16" class="text-atlas-accent" />
         </div>
         <div class="flex-1 min-w-0">
           <h3 class="twin-section-title m-0">按桩号等间距批量布设</h3>
-          <p class="m-0 text-[10.5px] text-twin-sub mt-0.5">根据当前设备的高度和偏移批量生成</p>
+          <p class="m-0 text-[11px] text-twin-sub mt-0.5">根据当前设备的高度和偏移批量生成</p>
         </div>
       </div>
       <div class="grid grid-cols-3 gap-2">
@@ -365,7 +365,7 @@ function submitBatchAdd(): void {
           <el-input-number size="small" class="w-full" :min="2" :controls="false" v-model="batchSpacing" />
         </div>
       </div>
-      <div v-if="batchError" class="text-[11px] text-[#ff8f80]">{{ batchError }}</div>
+      <div v-if="batchError" class="text-[11px] text-atlas-danger">{{ batchError }}</div>
       <el-button size="small" type="primary" plain class="w-full" @click="submitBatchAdd">
         <span class="flex items-center justify-center gap-1.5">
           <span>🔄</span>
@@ -375,9 +375,9 @@ function submitBatchAdd(): void {
     </section>
 
     <!-- 危险操作区域 -->
-    <div class="pt-2 mt-2 border-t border-solid border-[#f07b6b]/25">
-      <div class="px-2.5 py-2 mb-2 rounded-lg bg-[#3b151a]/50 border border-solid border-[#f07b6b]/30 text-[11px] text-[#ffc4ba] flex items-start gap-2">
-        <span class="text-[#ff8f80] mt-0.5 shrink-0">⚠️</span>
+    <div class="pt-2 mt-2 border-t border-solid border-atlas-danger/25">
+      <div class="px-2.5 py-2 mb-2 rounded-lg bg-atlas-danger/12/50 border border-solid border-atlas-danger/30 text-[11px] text-atlas-danger flex items-start gap-2">
+        <span class="text-atlas-danger mt-0.5 shrink-0">⚠️</span>
         <span>删除设备后无法恢复，请确认操作</span>
       </div>
       <el-button size="small" type="danger" plain class="w-full" @click="emit('remove')">

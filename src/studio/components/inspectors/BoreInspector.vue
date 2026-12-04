@@ -176,7 +176,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
           />
         </div>
       </div>
-      <div v-if="startChainageError" class="text-[11px] text-[#ff8f80]">{{ startChainageError }}</div>
+      <div v-if="startChainageError" class="text-[11px] text-atlas-danger">{{ startChainageError }}</div>
 
       <div class="px-2.5 py-2 rounded bg-white/4 text-[12px] text-twin-muted space-y-1 tabular">
         <div>路面净宽：{{ roadWidth }} m（{{ bore.laneCount }} × {{ bore.laneWidth }} m）</div>
@@ -184,9 +184,9 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       </div>
     </section>
 
-    <div v-if="canDelete" class="pt-3 mt-3 border-t border-solid border-[#f07b6b]/25">
-      <div class="px-2.5 py-2 mb-2 rounded-lg bg-[#3b151a]/50 border border-solid border-[#f07b6b]/30 text-[11px] text-[#ffc4ba] flex items-start gap-2">
-        <span class="text-[#ff8f80] mt-0.5 shrink-0">⚠️</span>
+    <div v-if="canDelete" class="pt-3 mt-3 border-t border-solid border-atlas-danger/25">
+      <div class="px-2.5 py-2 mb-2 rounded-lg bg-atlas-danger/12/50 border border-solid border-atlas-danger/30 text-[11px] text-atlas-danger flex items-start gap-2">
+        <span class="text-atlas-danger mt-0.5 shrink-0">⚠️</span>
         <span>删除洞筒后，该洞筒下的所有设备和设施也会被移除</span>
       </div>
       <el-button size="small" type="danger" plain class="w-full" @click="emit('remove')">

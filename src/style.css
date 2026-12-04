@@ -46,4 +46,5 @@
       }
     }
   }
-}
+}/* 应用为全屏工作台，页面本身不允许滚动（Cesium 挂件曾把 body 撑出滚动条） */
+html, body, #app { height: 100%; overflow: hidden; }

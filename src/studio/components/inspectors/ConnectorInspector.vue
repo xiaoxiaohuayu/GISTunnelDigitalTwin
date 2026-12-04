@@ -137,7 +137,7 @@ function updatePointCoord(
       </div>
 
       <div class="space-y-1">
-        <label class="text-[11.5px] text-twin-muted block">连接段名称</label>
+        <label class="text-[12px] text-twin-muted block">连接段名称</label>
         <el-input
           size="small"
           :model-value="connector.name"
@@ -145,14 +145,14 @@ function updatePointCoord(
         />
       </div>
 
-      <div class="p-2 rounded-[7px] bg-white/4 border border-solid border-white/10 space-y-1.5 text-[11.5px]">
+      <div class="p-2 rounded-[6px] bg-white/4 border border-solid border-white/10 space-y-1.5 text-[12px]">
         <div class="flex items-center justify-between gap-2">
           <span class="text-twin-muted">衔接关系</span>
           <div class="flex items-center gap-1 min-w-0">
             <button
               v-if="fromUnit"
               type="button"
-              class="px-1.5 py-0.5 rounded bg-[#2b74ff]/16 hover:bg-[#2b74ff]/28 border-0 text-[11px] text-[#8ec0ff] cursor-pointer truncate max-w-[92px]"
+              class="px-1.5 py-0.5 rounded bg-atlas-accent/16 hover:bg-atlas-accent/28 border-0 text-[11px] text-atlas-accent cursor-pointer truncate max-w-[92px]"
               @click="emit('selectTunnel', fromUnit.id)"
             >
               {{ fromUnit.tunnel.name }}
@@ -161,7 +161,7 @@ function updatePointCoord(
             <button
               v-if="toUnit"
               type="button"
-              class="px-1.5 py-0.5 rounded bg-[#2b74ff]/16 hover:bg-[#2b74ff]/28 border-0 text-[11px] text-[#8ec0ff] cursor-pointer truncate max-w-[92px]"
+              class="px-1.5 py-0.5 rounded bg-atlas-accent/16 hover:bg-atlas-accent/28 border-0 text-[11px] text-atlas-accent cursor-pointer truncate max-w-[92px]"
               @click="emit('selectTunnel', toUnit.id)"
             >
               {{ toUnit.tunnel.name }}
@@ -170,7 +170,7 @@ function updatePointCoord(
         </div>
         <div class="flex items-center justify-between text-twin-sub tabular">
           <span>实测洞门净距</span>
-          <span class="font-600 text-[#7ef2d4]">
+          <span class="font-600 text-atlas-ok">
             {{ resolvedGeometry ? `${Math.round(resolvedGeometry.actualGapMeters)} m` : `${connector.gapMeters} m` }}
           </span>
         </div>
@@ -182,7 +182,7 @@ function updatePointCoord(
 
       <button
         type="button"
-        class="w-full px-2.5 py-1.5 rounded-[7px] border border-solid border-[#4ea8ff]/45 bg-[#2b74ff]/16 hover:bg-[#2b74ff]/26 text-[#9cc8ff] text-[11.5px] font-600 cursor-pointer transition"
+        class="w-full px-2.5 py-1.5 rounded-[6px] border border-solid border-atlas-accent/45 bg-atlas-accent/16 hover:bg-atlas-accent/26 text-atlas-accent text-[12px] font-600 cursor-pointer transition-colors"
         @click="emit('focus')"
       >
         在 3D 视口定位此连接段
@@ -198,10 +198,10 @@ function updatePointCoord(
         </div>
         <button
           type="button"
-          class="px-2 py-1 rounded-[6px] border border-solid text-[11px] font-600 cursor-pointer transition"
+          class="px-2 py-1 rounded-[6px] border border-solid text-[11px] font-600 cursor-pointer transition-colors"
           :class="
             centerlineEditVisible
-              ? 'border-[#38e8c6]/70 bg-[#0e3a33]/80 text-[#7ef2d4]'
+              ? 'border-atlas-ok/70 bg-atlas-ok/12/80 text-atlas-ok'
               : 'border-white/15 bg-white/6 hover:bg-white/12 text-twin-text'
           "
           @click="emit('toggleCenterlineEdit')"
@@ -213,21 +213,21 @@ function updatePointCoord(
       <div class="grid grid-cols-3 gap-1.5">
         <button
           type="button"
-          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-[#4ea8ff]/18 text-[11px] text-twin-text cursor-pointer transition"
+          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-atlas-accent/18 text-[11px] text-twin-text cursor-pointer transition-colors"
           @click="emit('applyCenterlinePreset', 'straight')"
         >
           自动平滑
         </button>
         <button
           type="button"
-          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-[#4ea8ff]/18 text-[11px] text-twin-text cursor-pointer transition"
+          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-atlas-accent/18 text-[11px] text-twin-text cursor-pointer transition-colors"
           @click="emit('applyCenterlinePreset', 'gentle_arc')"
         >
           单向弧弯
         </button>
         <button
           type="button"
-          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-[#4ea8ff]/18 text-[11px] text-twin-text cursor-pointer transition"
+          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-atlas-accent/18 text-[11px] text-twin-text cursor-pointer transition-colors"
           @click="emit('applyCenterlinePreset', 's_curve')"
         >
           S 形弯道
@@ -240,7 +240,7 @@ function updatePointCoord(
         </span>
         <button
           type="button"
-          class="px-2 py-0.5 rounded-[5px] border border-solid border-[#38e8c6]/45 bg-[#0e3a33]/55 hover:bg-[#0e3a33]/85 text-[#7ef2d4] text-[11px] cursor-pointer"
+          class="px-2 py-0.5 rounded-[4px] border border-solid border-atlas-ok/45 bg-atlas-ok/12/55 hover:bg-atlas-ok/12/85 text-atlas-ok text-[11px] cursor-pointer"
           @click="emit('insertControlPoint', Math.floor(controlPoints.length / 2))"
         >
           + 插入弯道点
@@ -251,19 +251,19 @@ function updatePointCoord(
         <div
           v-for="(cp, idx) in controlPoints"
           :key="cp.id"
-          class="p-2 rounded-[7px] bg-white/4 border border-solid border-white/10 space-y-1.5"
+          class="p-2 rounded-[6px] bg-white/4 border border-solid border-white/10 space-y-1.5"
         >
           <div class="flex items-center justify-between gap-1 text-[11px]">
             <button
               type="button"
-              class="bg-transparent border-0 p-0 text-[#7ef2d4] hover:underline font-600 cursor-pointer"
+              class="bg-transparent border-0 p-0 text-atlas-ok hover:underline font-600 cursor-pointer"
               @click="emit('focusControlPoint', cp.id, cp)"
             >
               {{ cp.label || `连接弯点 ${idx + 1}` }}
             </button>
             <button
               type="button"
-              class="px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/28 border-0 text-[10.5px] text-red-300 cursor-pointer"
+              class="px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/28 border-0 text-[11px] text-red-300 cursor-pointer"
               @click="emit('removeControlPoint', cp.id)"
             >
               删除
@@ -297,7 +297,7 @@ function updatePointCoord(
           </div>
         </div>
       </div>
-      <p v-else class="m-0 text-[10.5px] leading-relaxed text-twin-muted">
+      <p v-else class="m-0 text-[11px] leading-relaxed text-twin-muted">
         点击「单向弧弯 / S 形弯道」或「+ 插入弯道点」后，可开启「3D 拖拽调弯道」在视口直接拖动控制点调整连接段走向。
       </p>
     </section>
@@ -321,7 +321,7 @@ function updatePointCoord(
             v-for="item in quickConnectorFacilities"
             :key="item.type"
             type="button"
-            class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-[#4ea8ff]/18 hover:border-[#4ea8ff]/45 text-[11px] text-twin-text cursor-pointer transition"
+            class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-atlas-accent/18 hover:border-atlas-accent/45 text-[11px] text-twin-text cursor-pointer transition-colors"
             @click="emit('addFacility', item.type)"
           >
             + {{ item.label }}
@@ -336,7 +336,7 @@ function updatePointCoord(
             v-for="item in quickConnectorDevices"
             :key="item.kind"
             type="button"
-            class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-[#38e8c6]/16 hover:border-[#38e8c6]/45 text-[11px] text-twin-text cursor-pointer transition"
+            class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-atlas-ok/16 hover:border-atlas-ok/45 text-[11px] text-twin-text cursor-pointer transition-colors"
             @click="emit('addDevice', item.kind)"
           >
             + {{ item.label }}
@@ -344,7 +344,7 @@ function updatePointCoord(
         </div>
       </div>
 
-      <p class="m-0 text-[10.5px] leading-relaxed text-twin-muted">
+      <p class="m-0 text-[11px] leading-relaxed text-twin-muted">
         提示：选中连接段时，直接点击左侧「设施」或「设备」面板中的任意类型，也会自动添加到此连接段道路上。
       </p>
 
@@ -354,7 +354,7 @@ function updatePointCoord(
         <div
           v-for="fac in facilities"
           :key="fac.id"
-          class="flex items-center justify-between gap-1 px-2 py-1 rounded-[6px] bg-white/4 hover:bg-white/8 text-[11.5px]"
+          class="flex items-center justify-between gap-1 px-2 py-1 rounded-[6px] bg-white/4 hover:bg-white/8 text-[12px]"
         >
           <button
             type="button"
@@ -365,7 +365,7 @@ function updatePointCoord(
           </button>
           <button
             type="button"
-            class="px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/28 border-0 text-[10.5px] text-red-300 cursor-pointer"
+            class="px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/28 border-0 text-[11px] text-red-300 cursor-pointer"
             @click="emit('removeFacility', fac.id)"
           >
             删
@@ -379,7 +379,7 @@ function updatePointCoord(
         <div
           v-for="dev in devices"
           :key="dev.id"
-          class="flex items-center justify-between gap-1 px-2 py-1 rounded-[6px] bg-white/4 hover:bg-white/8 text-[11.5px]"
+          class="flex items-center justify-between gap-1 px-2 py-1 rounded-[6px] bg-white/4 hover:bg-white/8 text-[12px]"
         >
           <button
             type="button"
@@ -390,7 +390,7 @@ function updatePointCoord(
           </button>
           <button
             type="button"
-            class="px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/28 border-0 text-[10.5px] text-red-300 cursor-pointer"
+            class="px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/28 border-0 text-[11px] text-red-300 cursor-pointer"
             @click="emit('removeDevice', dev.id)"
           >
             删
@@ -410,16 +410,16 @@ function updatePointCoord(
           v-for="opt in structureOptions"
           :key="opt.value"
           type="button"
-          class="p-2 rounded-[7px] border border-solid text-left cursor-pointer transition space-y-0.5"
+          class="p-2 rounded-[6px] border border-solid text-left cursor-pointer transition-colors space-y-0.5"
           :class="
             connector.structureType === opt.value
-              ? 'border-[#38e8c6]/65 bg-[#0f3a2c]/65 text-white'
+              ? 'border-atlas-ok/65 bg-atlas-ok/12/65 text-white'
               : 'border-white/10 bg-white/4 hover:bg-white/8 text-twin-text'
           "
           @click="emit('update', { structureType: opt.value })"
         >
-          <div class="text-[11.5px] font-600">{{ opt.label }}</div>
-          <div class="text-[10.5px] text-twin-muted">{{ opt.desc }}</div>
+          <div class="text-[12px] font-600">{{ opt.label }}</div>
+          <div class="text-[11px] text-twin-muted">{{ opt.desc }}</div>
         </button>
       </div>
     </section>
@@ -435,16 +435,16 @@ function updatePointCoord(
           v-for="opt in ownershipOptions"
           :key="opt.value"
           type="button"
-          class="p-2 rounded-[7px] border border-solid text-left cursor-pointer transition space-y-0.5"
+          class="p-2 rounded-[6px] border border-solid text-left cursor-pointer transition-colors space-y-0.5"
           :class="
             connector.ownership === opt.value
-              ? 'border-[#f0b15b]/65 bg-[#33240d]/70 text-[#fde6b8]'
+              ? 'border-atlas-warn/65 bg-[#33240d]/70 text-[#fde6b8]'
               : 'border-white/10 bg-white/4 hover:bg-white/8 text-twin-text'
           "
           @click="emit('update', { ownership: opt.value })"
         >
-          <div class="text-[11.5px] font-600">{{ opt.label }}</div>
-          <div class="text-[10.5px] text-twin-muted">{{ opt.desc }}</div>
+          <div class="text-[12px] font-600">{{ opt.label }}</div>
+          <div class="text-[11px] text-twin-muted">{{ opt.desc }}</div>
         </button>
       </div>
     </section>
@@ -460,7 +460,7 @@ function updatePointCoord(
           v-for="preset in [0, 400, 800]"
           :key="preset"
           type="button"
-          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-[#4ea8ff]/18 hover:border-[#4ea8ff]/45 text-[11px] text-twin-text font-500 cursor-pointer transition tabular"
+          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-atlas-accent/18 hover:border-atlas-accent/45 text-[11px] text-twin-text font-500 cursor-pointer transition-colors tabular"
           @click="applyGap(preset)"
         >
           {{ preset === 0 ? '0 m（紧邻）' : `${preset} m` }}
@@ -481,7 +481,7 @@ function updatePointCoord(
           重排间距
         </el-button>
       </div>
-      <p class="m-0 text-[10.5px] leading-relaxed text-twin-muted">
+      <p class="m-0 text-[11px] leading-relaxed text-twin-muted">
         提示：点击「重排间距」将沿前一座隧道出口切线自动顺延后续隧道坐标；0 m 时两座隧道自动无缝连拱衔接。
       </p>
     </section>

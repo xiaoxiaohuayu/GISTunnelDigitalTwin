@@ -119,7 +119,7 @@ function clearSearch(): void {
 <template>
   <aside
     aria-label="场景层级大纲与资源库"
-    class="studio-panel rounded-[14px] w-[304px] max-w-[calc(100vw-24px)] shrink-0 flex flex-col min-h-0 overflow-hidden"
+    class="studio-panel rounded-[10px] w-[304px] max-w-[calc(100vw-24px)] shrink-0 flex flex-col min-h-0 overflow-hidden"
   >
     <!-- 顶栏与双页签切换 -->
     <div class="studio-panel-header px-3.5 pt-3 pb-2.5 space-y-2.5 shrink-0">
@@ -134,13 +134,13 @@ function clearSearch(): void {
       <div
         role="tablist"
         aria-label="大纲分类"
-        class="grid grid-cols-2 gap-1 p-1 rounded-[9px] bg-[#070d20]/70 border border-solid border-[#78b6fc]/18"
+        class="grid grid-cols-2 gap-1 p-1 rounded-[10px] bg-[#070d20]/70 border border-solid border-atlas-accent/18"
       >
         <button
           type="button"
           role="tab"
           :aria-selected="activeTab === 'structure'"
-          class="py-1.5 px-2 text-[12px] rounded-[7px] border-0 cursor-pointer flex items-center justify-center gap-1.5 transition-colors"
+          class="py-1.5 px-2 text-[12px] rounded-[6px] border-0 cursor-pointer flex items-center justify-center gap-1.5 transition-colors"
           :class="
             activeTab === 'structure'
               ? 'bg-gradient-to-r from-[#2e7ed6]/85 to-[#5f7be8]/75 text-white font-600 shadow-[0_2px_10px_rgba(76,166,255,0.28)]'
@@ -155,7 +155,7 @@ function clearSearch(): void {
           type="button"
           role="tab"
           :aria-selected="activeTab === 'devices'"
-          class="py-1.5 px-2 text-[12px] rounded-[7px] border-0 cursor-pointer flex items-center justify-center gap-1.5 transition-colors"
+          class="py-1.5 px-2 text-[12px] rounded-[6px] border-0 cursor-pointer flex items-center justify-center gap-1.5 transition-colors"
           :class="
             activeTab === 'devices'
               ? 'bg-gradient-to-r from-[#2e7ed6]/85 to-[#5f7be8]/75 text-white font-600 shadow-[0_2px_10px_rgba(76,166,255,0.28)]'
@@ -166,7 +166,7 @@ function clearSearch(): void {
           <StudioIcon name="cpu" :size="13" />
           <span>机电设备</span>
           <span
-            class="px-1.5 py-0.2 rounded-full text-[10.5px] tabular"
+            class="px-1.5 py-0.2 rounded-full text-[11px] tabular"
             :class="activeTab === 'devices' ? 'bg-white/20 text-white' : 'bg-white/8 text-twin-muted'"
           >
             {{ devices.length }}
@@ -186,7 +186,7 @@ function clearSearch(): void {
           type="search"
           :placeholder="activeTab === 'structure' ? '筛选洞筒或土建设施…' : '搜索设备名称、编号或桩号…'"
           :aria-label="activeTab === 'structure' ? '筛选洞筒或土建设施' : '搜索机电设备'"
-          class="w-full h-[30px] pl-8 pr-7 rounded-[8px] bg-[#081229]/85 border border-solid border-[#78b6fc]/22 text-[12px] text-twin-ink placeholder:text-[#738bad] box-border"
+          class="w-full h-[30px] pl-8 pr-7 rounded-[6px] bg-[#081229]/85 border border-solid border-atlas-accent/22 text-[12px] text-twin-ink placeholder:text-[#738bad] box-border"
         />
         <button
           v-if="searchQuery"
@@ -213,41 +213,41 @@ function clearSearch(): void {
             <li>
               <button
                 type="button"
-                class="w-full text-left px-2.5 py-2 rounded-[9px] border border-solid transition-colors cursor-pointer flex items-center justify-between gap-2"
+                class="w-full text-left px-2.5 py-2 rounded-[10px] border border-solid transition-colors cursor-pointer flex items-center justify-between gap-2"
                 :class="
                   isSelected('tunnel')
-                    ? 'bg-[#4ea8ff]/20 border-[#6cbaff]/60 text-twin-ink shadow-[inset_3px_0_0_#6cbaff]'
-                    : 'bg-[#101f42]/55 border-transparent text-twin-text hover:bg-[#172c5c]/70 hover:border-[#78b6fc]/24'
+                    ? 'bg-atlas-accent/20 border-atlas-accent/60 text-twin-ink shadow-[inset_3px_0_0_#6cbaff]'
+                    : 'bg-atlas-raised/55 border-transparent text-twin-text hover:bg-atlas-accent/16/70 hover:border-atlas-accent/24'
                 "
                 @click="emit('select', { kind: 'tunnel' })"
               >
                 <span class="flex items-center gap-2 min-w-0">
-                  <StudioIcon name="tunnel" :size="14" class="text-[#6cbaff]" />
-                  <span class="text-[12.5px] font-500 truncate" :title="doc.tunnel.name || '未命名隧道'">
+                  <StudioIcon name="tunnel" :size="14" class="text-atlas-accent" />
+                  <span class="text-[13px] font-500 truncate" :title="doc.tunnel.name || '未命名隧道'">
                     {{ doc.tunnel.name || '未命名隧道' }}
                   </span>
                 </span>
-                <span class="text-[10.5px] text-twin-muted shrink-0">洞口 · 轴线</span>
+                <span class="text-[11px] text-twin-muted shrink-0">洞口 · 轴线</span>
               </button>
             </li>
             <li>
               <button
                 type="button"
-                class="w-full text-left px-2.5 py-2 rounded-[9px] border border-solid transition-colors cursor-pointer flex items-center justify-between gap-2"
+                class="w-full text-left px-2.5 py-2 rounded-[10px] border border-solid transition-colors cursor-pointer flex items-center justify-between gap-2"
                 :class="
                   isSelected('wall')
-                    ? 'bg-[#4ea8ff]/20 border-[#6cbaff]/60 text-twin-ink shadow-[inset_3px_0_0_#6cbaff]'
-                    : 'bg-[#101f42]/55 border-transparent text-twin-text hover:bg-[#172c5c]/70 hover:border-[#78b6fc]/24'
+                    ? 'bg-atlas-accent/20 border-atlas-accent/60 text-twin-ink shadow-[inset_3px_0_0_#6cbaff]'
+                    : 'bg-atlas-raised/55 border-transparent text-twin-text hover:bg-atlas-accent/16/70 hover:border-atlas-accent/24'
                 "
                 @click="emit('select', { kind: 'wall' })"
               >
                 <span class="flex items-center gap-2 min-w-0">
                   <StudioIcon name="wall" :size="14" class="text-[#aa96ff]" />
-                  <span class="text-[12.5px] font-500 truncate">隧道墙体与衬砌</span>
+                  <span class="text-[13px] font-500 truncate">隧道墙体与衬砌</span>
                 </span>
                 <span
-                  class="text-[10.5px] px-1.5 py-0.5 rounded tabular shrink-0"
-                  :class="doc.wall.visible ? 'bg-white/6 text-twin-muted' : 'bg-[#f0b15b]/16 text-[#ffd89c]'"
+                  class="text-[11px] px-1.5 py-0.5 rounded tabular shrink-0"
+                  :class="doc.wall.visible ? 'bg-white/6 text-twin-muted' : 'bg-atlas-warn/16 text-[#ffd89c]'"
                 >
                   {{ doc.wall.visible ? `${Math.round(doc.wall.opacity * 100)}%` : '透视中' }}
                 </span>
@@ -276,7 +276,7 @@ function clearSearch(): void {
               </button>
               <button
                 type="button"
-                class="studio-icon-btn px-2 py-1 h-auto min-h-0 bg-[#4ea8ff]/18 hover:bg-[#4ea8ff]/32 border-[#6cbaff]/35"
+                class="studio-icon-btn px-2 py-1 h-auto min-h-0 bg-atlas-accent/18 hover:bg-atlas-accent/32 border-atlas-accent/35"
                 @click="emit('addBore')"
               >
                 <StudioIcon name="plus" :size="11" />
@@ -289,17 +289,17 @@ function clearSearch(): void {
             <li v-for="bore in filteredBores" :key="bore.id">
               <button
                 type="button"
-                class="w-full text-left px-2.5 py-2 rounded-[9px] border border-solid transition-colors cursor-pointer flex items-center justify-between gap-2"
+                class="w-full text-left px-2.5 py-2 rounded-[10px] border border-solid transition-colors cursor-pointer flex items-center justify-between gap-2"
                 :class="
                   isSelected('bore', bore.id)
-                    ? 'bg-[#4ea8ff]/20 border-[#6cbaff]/60 text-twin-ink shadow-[inset_3px_0_0_#6cbaff]'
-                    : 'bg-[#101f42]/55 border-transparent text-twin-text hover:bg-[#172c5c]/70 hover:border-[#78b6fc]/24'
+                    ? 'bg-atlas-accent/20 border-atlas-accent/60 text-twin-ink shadow-[inset_3px_0_0_#6cbaff]'
+                    : 'bg-atlas-raised/55 border-transparent text-twin-text hover:bg-atlas-accent/16/70 hover:border-atlas-accent/24'
                 "
                 @click="emit('select', { kind: 'bore', id: bore.id })"
               >
                 <span class="flex items-center gap-2 min-w-0">
-                  <StudioIcon name="bore" :size="14" class="text-[#45d19e]" />
-                  <span class="text-[12.5px] font-500 truncate" :title="bore.name">{{ bore.name }}</span>
+                  <StudioIcon name="bore" :size="14" class="text-atlas-ok" />
+                  <span class="text-[13px] font-500 truncate" :title="bore.name">{{ bore.name }}</span>
                 </span>
                 <span class="text-[11px] text-twin-muted shrink-0 tabular">
                   {{ getBoreDirectionLabel(bore.direction) }} · {{ bore.laneCount }}车道
@@ -316,7 +316,7 @@ function clearSearch(): void {
               <StudioIcon name="layers" :size="11" />
               已配置隧道设施
             </h3>
-            <span class="text-[10.5px] text-twin-muted tabular px-2 py-1 rounded-md bg-white/5">
+            <span class="text-[11px] text-twin-muted tabular px-2 py-1 rounded-md bg-white/5">
               {{ matchedFacilityCount }} 项
             </span>
           </div>
@@ -324,7 +324,7 @@ function clearSearch(): void {
           <!-- 搜索无结果空态 -->
           <div
             v-if="normalizedQuery && matchedFacilityCount === 0 && filteredBores.length === 0"
-            class="px-3 py-5 rounded-[10px] bg-white/3 border border-dashed border-[#78b6fc]/22 text-center space-y-2"
+            class="px-3 py-5 rounded-[10px] bg-white/3 border border-dashed border-atlas-accent/22 text-center space-y-2"
           >
             <p class="m-0 text-[12px] text-twin-muted">
               未找到匹配「{{ searchQuery }}」的洞筒或设施
@@ -338,12 +338,12 @@ function clearSearch(): void {
             <template v-if="!normalizedQuery || group.items.length > 0">
               <div class="flex items-center justify-between text-[11px] text-twin-muted px-1">
                 <span class="font-500">{{ group.label }}</span>
-                <span class="tabular px-1.5 py-0.5 rounded-md bg-white/8 text-[10px]">{{ group.items.length }}</span>
+                <span class="tabular px-1.5 py-0.5 rounded-md bg-white/8 text-[11px]">{{ group.items.length }}</span>
               </div>
 
               <div
                 v-if="group.items.length === 0"
-                class="px-2.5 py-2 text-[11px] text-twin-sub/70 rounded-[8px] bg-white/3 border border-dashed border-white/8 text-center"
+                class="px-2.5 py-2 text-[11px] text-twin-sub/70 rounded-[6px] bg-white/3 border border-dashed border-white/8 text-center"
               >
                 暂无此类设施
               </div>
@@ -433,11 +433,11 @@ function clearSearch(): void {
             v-for="descriptor in FACILITY_LIST"
             :key="descriptor.type"
             type="button"
-            class="px-2.5 py-1.5 text-[11.5px] text-left rounded-[8px] bg-[#13264c]/80 hover:bg-[#1e3c72]/90 text-twin-text hover:text-white border border-solid border-[#78b6fc]/22 hover:border-[#6cbaff]/50 cursor-pointer transition-colors truncate flex items-center gap-1.5"
+            class="px-2.5 py-1.5 text-[12px] text-left rounded-[6px] bg-atlas-accent/16/80 hover:bg-atlas-accent/16/90 text-twin-text hover:text-white border border-solid border-atlas-accent/22 hover:border-atlas-accent/50 cursor-pointer transition-colors truncate flex items-center gap-1.5"
             :title="descriptor.description"
             @click="emit('addFacility', descriptor.type)"
           >
-            <StudioIcon name="plus" :size="11" class="text-[#6cbaff]" />
+            <StudioIcon name="plus" :size="11" class="text-atlas-accent" />
             <span class="truncate">{{ descriptor.shortLabel }}</span>
           </button>
         </div>
@@ -450,17 +450,17 @@ function clearSearch(): void {
         <!-- 空态：无设备 -->
         <div
           v-if="devices.length === 0"
-          class="px-3.5 py-7 rounded-[10px] bg-white/3 border border-dashed border-[#78b6fc]/22 text-center space-y-1.5"
+          class="px-3.5 py-7 rounded-[10px] bg-white/3 border border-dashed border-atlas-accent/22 text-center space-y-1.5"
         >
           <StudioIcon name="cpu" :size="20" class="mx-auto text-twin-muted opacity-75" />
-          <p class="m-0 text-[12.5px] text-twin-text font-500">尚未布设机电设备</p>
-          <p class="m-0 text-[11.5px] text-twin-muted">从下方按专业分类的设备库中点击即可快速添加到隧道。</p>
+          <p class="m-0 text-[13px] text-twin-text font-500">尚未布设机电设备</p>
+          <p class="m-0 text-[12px] text-twin-muted">从下方按专业分类的设备库中点击即可快速添加到隧道。</p>
         </div>
 
         <!-- 空态：搜索无匹配 -->
         <div
           v-else-if="normalizedQuery && matchedDeviceCount === 0"
-          class="px-3 py-5 rounded-[10px] bg-white/3 border border-dashed border-[#78b6fc]/22 text-center space-y-2"
+          class="px-3 py-5 rounded-[10px] bg-white/3 border border-dashed border-atlas-accent/22 text-center space-y-2"
         >
           <p class="m-0 text-[12px] text-twin-muted">
             未找到匹配「{{ searchQuery }}」的机电设备
@@ -474,7 +474,7 @@ function clearSearch(): void {
           <template v-if="group.items.length > 0">
             <div class="flex items-center justify-between text-[11px] text-twin-muted px-1">
               <span class="font-500">{{ group.label }}</span>
-              <span class="tabular px-1.5 py-0.5 rounded-md bg-white/8 text-[10px]">{{ group.items.length }}</span>
+              <span class="tabular px-1.5 py-0.5 rounded-md bg-white/8 text-[11px]">{{ group.items.length }}</span>
             </div>
 
             <ul class="m-0 p-0 list-none space-y-1.5">
@@ -593,7 +593,7 @@ function clearSearch(): void {
               class="px-2 py-0.5 text-[11px] rounded-md border border-solid cursor-pointer transition-colors"
               :class="
                 activeDeviceCategory === cat.key
-                  ? 'bg-[#4ea8ff]/26 border-[#6cbaff]/55 text-twin-ink font-600'
+                  ? 'bg-atlas-accent/26 border-atlas-accent/55 text-twin-ink font-600'
                   : 'bg-white/4 border-transparent text-twin-muted hover:bg-white/10 hover:text-twin-text'
               "
               @click="activeDeviceCategory = cat.key"
@@ -606,11 +606,11 @@ function clearSearch(): void {
               v-for="entry in catalogForActiveCategory"
               :key="entry.kind"
               type="button"
-              class="px-2.5 py-1.5 text-[11.5px] text-left rounded-[8px] bg-[#13264c]/80 hover:bg-[#1e3c72]/90 text-twin-text hover:text-white border border-solid border-[#78b6fc]/22 hover:border-[#6cbaff]/50 cursor-pointer transition-colors truncate flex items-center gap-1.5"
+              class="px-2.5 py-1.5 text-[12px] text-left rounded-[6px] bg-atlas-accent/16/80 hover:bg-atlas-accent/16/90 text-twin-text hover:text-white border border-solid border-atlas-accent/22 hover:border-atlas-accent/50 cursor-pointer transition-colors truncate flex items-center gap-1.5"
               :title="entry.description"
               @click="emit('addDevice', entry.kind)"
             >
-              <StudioIcon name="plus" :size="11" class="text-[#6cbaff]" />
+              <StudioIcon name="plus" :size="11" class="text-atlas-accent" />
               <span class="truncate">{{ entry.shortLabel }}</span>
             </button>
           </div>

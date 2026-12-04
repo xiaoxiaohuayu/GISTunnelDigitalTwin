@@ -272,7 +272,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       </div>
 
       <div class="space-y-1">
-        <div class="flex items-center justify-between text-[11.5px] text-twin-muted">
+        <div class="flex items-center justify-between text-[12px] text-twin-muted">
           <span>墙体不透明度（半透明透视内部）</span>
           <span class="tabular">{{ Math.round(props.wall.opacity * 100) }}%</span>
         </div>
@@ -298,7 +298,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
           <button
             v-if="draftTunnel.bores.length >= 2"
             type="button"
-            class="px-2 py-1 rounded-[6px] border border-solid border-[#f0b15b]/45 bg-[#f0b15b]/14 hover:bg-[#f0b15b]/25 text-[#fbd49d] text-[11px] font-600 cursor-pointer transition flex items-center gap-1"
+            class="px-2 py-1 rounded-[6px] border border-solid border-atlas-warn/45 bg-atlas-warn/14 hover:bg-atlas-warn/25 text-atlas-warn text-[11px] font-600 cursor-pointer transition-colors flex items-center gap-1"
             title="一键互换双洞上下行行车方向"
             @click="emit('swapDirections')"
           >
@@ -319,11 +319,11 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       <div
         v-for="bore in draftTunnel.bores"
         :key="bore.id"
-        class="p-2.5 rounded-[8px] bg-white/4 border border-solid border-white/10 space-y-2"
+        class="p-2.5 rounded-[6px] bg-white/4 border border-solid border-white/10 space-y-2"
       >
         <div class="flex items-center justify-between gap-2">
           <span class="text-[12px] font-600 text-twin-accent">{{ bore.name }}</span>
-          <span class="px-1.5 py-0.5 rounded bg-white/8 text-[10.5px] text-twin-muted">
+          <span class="px-1.5 py-0.5 rounded bg-white/8 text-[11px] text-twin-muted">
             {{ getBoreDirectionLabel(bore.direction) }} · {{ bore.laneCount }}车道
           </span>
         </div>
@@ -365,7 +365,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
             />
           </div>
         </div>
-        <div v-if="boreChainageErrors[bore.id]" class="text-[11px] text-[#ff8f80]">
+        <div v-if="boreChainageErrors[bore.id]" class="text-[11px] text-atlas-danger">
           {{ boreChainageErrors[bore.id] }}
         </div>
       </div>
@@ -379,10 +379,10 @@ function asNum(value: unknown, cb: (num: number) => void): void {
           <h3 class="twin-section-title">弯曲中线与控制点</h3>
         </div>
         <span
-          class="px-1.5 py-0.5 rounded text-[10px] font-600 shrink-0"
+          class="px-1.5 py-0.5 rounded text-[11px] font-600 shrink-0"
           :class="
             draftAlignment.isCurved
-              ? 'bg-[#0f3a2c] text-[#7ef2d4]'
+              ? 'bg-atlas-ok/12 text-atlas-ok'
               : 'bg-white/8 text-twin-muted'
           "
         >
@@ -394,10 +394,10 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       <div class="grid grid-cols-3 gap-1.5">
         <button
           type="button"
-          class="px-2 py-1.5 rounded-[6px] border border-solid text-[11px] font-500 cursor-pointer transition"
+          class="px-2 py-1.5 rounded-[6px] border border-solid text-[11px] font-500 cursor-pointer transition-colors"
           :class="
             !draftAlignment.isCurved
-              ? 'border-[#4ea8ff]/65 bg-[#2b74ff]/22 text-white'
+              ? 'border-atlas-accent/65 bg-atlas-accent/22 text-white'
               : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10 hover:text-twin-text'
           "
           @click="emit('applyPreset', 'straight')"
@@ -406,14 +406,14 @@ function asNum(value: unknown, cb: (num: number) => void): void {
         </button>
         <button
           type="button"
-          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-[#38e8c6]/16 hover:border-[#38e8c6]/50 text-[11px] text-twin-text font-500 cursor-pointer transition"
+          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-atlas-ok/16 hover:border-atlas-ok/50 text-[11px] text-twin-text font-500 cursor-pointer transition-colors"
           @click="emit('applyPreset', 'gentle_arc')"
         >
           平缓单弯
         </button>
         <button
           type="button"
-          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-[#38e8c6]/16 hover:border-[#38e8c6]/50 text-[11px] text-twin-text font-500 cursor-pointer transition"
+          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-atlas-ok/16 hover:border-atlas-ok/50 text-[11px] text-twin-text font-500 cursor-pointer transition-colors"
           @click="emit('applyPreset', 's_curve')"
         >
           S 形弯道
@@ -422,17 +422,17 @@ function asNum(value: unknown, cb: (num: number) => void): void {
 
       <button
         type="button"
-        class="w-full px-2.5 py-1.5 rounded-[7px] border border-solid text-[11.5px] font-600 cursor-pointer transition flex items-center justify-center gap-1.5"
+        class="w-full px-2.5 py-1.5 rounded-[6px] border border-solid text-[12px] font-600 cursor-pointer transition-colors flex items-center justify-center gap-1.5"
         :class="
           props.centerlineEditVisible
-            ? 'border-[#38e8c6]/60 bg-[#0d3540] text-[#9bf6ea]'
-            : 'border-[#4ea8ff]/40 bg-[#2b74ff]/14 hover:bg-[#2b74ff]/24 text-[#9cc8ff]'
+            ? 'border-atlas-ok/60 bg-[#0d3540] text-atlas-ok'
+            : 'border-atlas-accent/40 bg-atlas-accent/14 hover:bg-atlas-accent/24 text-atlas-accent'
         "
         @click="emit('toggleCenterlineEdit')"
       >
         <span
           class="w-1.5 h-1.5 rounded-full shrink-0"
-          :class="props.centerlineEditVisible ? 'bg-[#38e8c6]' : 'bg-[#6ca4ff]'"
+          :class="props.centerlineEditVisible ? 'bg-atlas-ok' : 'bg-atlas-accent'"
           aria-hidden="true"
         />
         <span>{{ props.centerlineEditVisible ? '正在 3D 视口编辑弯道控制点（点击关闭）' : '在 3D 视口中直接拖拽掰弯中线' }}</span>
@@ -460,17 +460,17 @@ function asNum(value: unknown, cb: (num: number) => void): void {
         <div
           v-for="(cp, idx) in draftControlPoints"
           :key="cp.id"
-          class="p-2 rounded-[7px] border border-solid space-y-1.5 transition"
+          class="p-2 rounded-[6px] border border-solid space-y-1.5 transition-colors"
           :class="
             props.selectedControlPointKey === cp.id
-              ? 'bg-[#38e8c6]/12 border-[#38e8c6]/55'
+              ? 'bg-atlas-ok/12 border-atlas-ok/55'
               : 'bg-white/4 border-white/10'
           "
         >
           <div class="flex items-center justify-between gap-1.5">
             <button
               type="button"
-              class="px-1.5 py-0.5 rounded bg-[#38e8c6]/16 hover:bg-[#38e8c6]/28 border-0 text-[11px] font-600 text-[#8ef7e0] cursor-pointer"
+              class="px-1.5 py-0.5 rounded bg-atlas-ok/16 hover:bg-atlas-ok/28 border-0 text-[11px] font-600 text-atlas-ok cursor-pointer"
               title="定位并选中此控制点进行 3D 拖拽"
               @click="emit('focusControlPoint', cp.id, cp)"
             >
@@ -479,7 +479,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
             <div class="flex items-center gap-1">
               <button
                 type="button"
-                class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[10px] text-twin-muted hover:text-white cursor-pointer disabled:opacity-35"
+                class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[11px] text-twin-muted hover:text-white cursor-pointer disabled:opacity-35"
                 :disabled="idx === 0"
                 title="上移"
                 @click="moveDraftControlPointOrder(idx, -1)"
@@ -488,7 +488,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
               </button>
               <button
                 type="button"
-                class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[10px] text-twin-muted hover:text-white cursor-pointer disabled:opacity-35"
+                class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[11px] text-twin-muted hover:text-white cursor-pointer disabled:opacity-35"
                 :disabled="idx === draftControlPoints.length - 1"
                 title="下移"
                 @click="moveDraftControlPointOrder(idx, 1)"
@@ -497,7 +497,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
               </button>
               <button
                 type="button"
-                class="px-1.5 py-0.5 rounded bg-[#ff5b57]/16 hover:bg-[#ff5b57]/30 border-0 text-[10px] text-[#ff9f9c] cursor-pointer"
+                class="px-1.5 py-0.5 rounded bg-atlas-danger/16 hover:bg-atlas-danger/30 border-0 text-[11px] text-[#ff9f9c] cursor-pointer"
                 title="删除此控制点"
                 @click="removeDraftControlPoint(cp.id)"
               >
@@ -508,7 +508,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
 
           <div class="grid grid-cols-3 gap-1.5">
             <div class="space-y-0.5">
-              <label class="text-[10px] text-twin-muted block">经度</label>
+              <label class="text-[11px] text-twin-muted block">经度</label>
               <el-input-number
                 size="small"
                 class="w-full"
@@ -522,7 +522,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
               />
             </div>
             <div class="space-y-0.5">
-              <label class="text-[10px] text-twin-muted block">纬度</label>
+              <label class="text-[11px] text-twin-muted block">纬度</label>
               <el-input-number
                 size="small"
                 class="w-full"
@@ -536,7 +536,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
               />
             </div>
             <div class="space-y-0.5">
-              <label class="text-[10px] text-twin-muted block">高程(m)</label>
+              <label class="text-[11px] text-twin-muted block">高程(m)</label>
               <el-input-number
                 size="small"
                 class="w-full"
@@ -556,14 +556,14 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       <div class="flex items-center gap-1.5 pt-0.5">
         <button
           type="button"
-          class="flex-1 px-2 py-1.5 rounded-[6px] border border-dashed border-[#38e8c6]/45 bg-[#38e8c6]/8 hover:bg-[#38e8c6]/16 text-[#8ef7e0] text-[11px] font-600 cursor-pointer transition"
+          class="flex-1 px-2 py-1.5 rounded-[6px] border border-dashed border-atlas-ok/45 bg-atlas-ok/8 hover:bg-atlas-ok/16 text-atlas-ok text-[11px] font-600 cursor-pointer transition-colors"
           @click="addDraftControlPoint"
         >
           + 添加中间控制点
         </button>
         <button
           type="button"
-          class="px-2.5 py-1.5 rounded-[6px] border border-solid border-white/14 bg-white/5 hover:bg-white/12 text-twin-muted hover:text-twin-text text-[11px] cursor-pointer transition"
+          class="px-2.5 py-1.5 rounded-[6px] border border-solid border-white/14 bg-white/5 hover:bg-white/12 text-twin-muted hover:text-twin-text text-[11px] cursor-pointer transition-colors"
           @click="showBatchImport = !showBatchImport"
         >
           {{ showBatchImport ? '收起导入' : '导入坐标' }}
@@ -571,8 +571,8 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       </div>
 
       <!-- 批量导入里程桩坐标 -->
-      <div v-if="showBatchImport" class="p-2 rounded-[7px] bg-black/25 border border-solid border-white/10 space-y-1.5">
-        <div class="text-[10.5px] text-twin-muted">
+      <div v-if="showBatchImport" class="p-2 rounded-[6px] bg-black/25 border border-solid border-white/10 space-y-1.5">
+        <div class="text-[11px] text-twin-muted">
           粘贴里程桩坐标（每行「经度,纬度,高程」，首尾为起终点，中间自动作为弯道控制点）：
         </div>
         <el-input
@@ -582,7 +582,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
           size="small"
           placeholder="103.560000,30.910000,700&#10;103.564200,30.910450,704&#10;103.568400,30.909650,708&#10;103.572550,30.910000,700"
         />
-        <div v-if="batchImportError" class="text-[10.5px] text-[#ff8f80]">
+        <div v-if="batchImportError" class="text-[11px] text-atlas-danger">
           {{ batchImportError }}
         </div>
         <div class="flex justify-end">
@@ -774,10 +774,10 @@ function asNum(value: unknown, cb: (num: number) => void): void {
     <!-- 底部吸底操作栏：避免逐字修改频繁重建 3D 场景 -->
     <div
       class="sticky bottom-0 z-10 p-2.5 rounded-[10px] bg-[#101726]/96 backdrop-blur-md border border-solid shadow-xl space-y-2"
-      :class="hasPendingChanges ? 'border-[#4ea8ff]/55' : 'border-white/10'"
+      :class="hasPendingChanges ? 'border-atlas-accent/55' : 'border-white/10'"
     >
-      <div v-if="hasPendingChanges" class="flex items-center gap-1.5 text-[11px] text-[#fbd49d]">
-        <span class="w-1.5 h-1.5 rounded-full bg-[#f0b15b] shrink-0" />
+      <div v-if="hasPendingChanges" class="flex items-center gap-1.5 text-[11px] text-atlas-warn">
+        <span class="w-1.5 h-1.5 rounded-full bg-atlas-warn shrink-0" />
         <span>配置已修改，点击「应用」后更新 3D 场景</span>
       </div>
       <div class="flex items-center gap-2">

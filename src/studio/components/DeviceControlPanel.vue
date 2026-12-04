@@ -111,7 +111,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
     <template v-if="caps.vmsText">
       <div class="grid grid-cols-2 gap-2">
         <div class="flex items-center justify-between px-2 py-1.5 rounded bg-white/4">
-          <span class="text-[11.5px] text-twin-muted">LED 亮屏</span>
+          <span class="text-[12px] text-twin-muted">LED 亮屏</span>
           <el-switch
             size="small"
             :model-value="device.params?.vmsEnabled !== false"
@@ -119,7 +119,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
           />
         </div>
         <div class="flex items-center justify-between px-2 py-1.5 rounded bg-white/4">
-          <span class="text-[11.5px] text-twin-muted">LED 点阵光效</span>
+          <span class="text-[12px] text-twin-muted">LED 点阵光效</span>
           <el-switch
             size="small"
             :model-value="device.params?.vmsDots !== false"
@@ -171,7 +171,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
 
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[11.5px] text-twin-muted">LED 字体颜色</span>
+          <span class="text-[12px] text-twin-muted">LED 字体颜色</span>
           <el-color-picker
             size="small"
             :model-value="device.params?.vmsColor ?? '#ffb000'"
@@ -183,10 +183,10 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
             v-for="preset in vmsColorPresets"
             :key="preset.color"
             type="button"
-            class="px-1.5 py-1 text-[10.5px] rounded-[6px] border border-solid cursor-pointer transition flex items-center justify-center gap-1"
+            class="px-1.5 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition-colors flex items-center justify-center gap-1"
             :class="
               (device.params?.vmsColor ?? '#ffb000').toLowerCase() === preset.color.toLowerCase()
-                ? 'bg-[#4ea8ff]/24 border-[#6cbaff]/60 text-twin-ink font-600'
+                ? 'bg-atlas-accent/24 border-atlas-accent/60 text-twin-ink font-600'
                 : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
             "
             @click="updateParams({ vmsColor: preset.color })"
@@ -198,7 +198,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
       </div>
 
       <div class="space-y-1">
-        <div class="flex justify-between text-[11.5px] text-twin-muted">
+        <div class="flex justify-between text-[12px] text-twin-muted">
           <span>字号大小</span>
           <span class="tabular">{{ device.params?.vmsFontSize ?? 56 }} px</span>
         </div>
@@ -259,10 +259,10 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
             v-for="opt in vmsScrollOptions"
             :key="opt.value"
             type="button"
-            class="px-1 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition"
+            class="px-1 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition-colors"
             :class="
               (device.params?.vmsScroll ?? 'none') === opt.value
-                ? 'bg-[#4ea8ff]/26 border-[#6cbaff]/65 text-twin-ink font-600'
+                ? 'bg-atlas-accent/26 border-atlas-accent/65 text-twin-ink font-600'
                 : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
             "
             @click="updateParams({ vmsScroll: opt.value })"
@@ -273,7 +273,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
       </div>
 
       <div v-if="(device.params?.vmsScroll ?? 'none') !== 'none'" class="space-y-1">
-        <div class="flex justify-between text-[11.5px] text-twin-muted">
+        <div class="flex justify-between text-[12px] text-twin-muted">
           <span>滚动速度</span>
           <span class="tabular">{{ device.params?.vmsSpeed ?? 60 }} px/s</span>
         </div>
@@ -312,10 +312,10 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
             v-for="(center, idx) in laneCenters"
             :key="idx"
             type="button"
-            class="px-1.5 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition"
+            class="px-1.5 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition-colors"
             :class="
               Math.abs(device.lateralOffset - center) < 0.35
-                ? 'bg-[#4ea8ff]/26 border-[#6cbaff]/65 text-twin-ink font-600'
+                ? 'bg-atlas-accent/26 border-atlas-accent/65 text-twin-ink font-600'
                 : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
             "
             @click="emit('updateDevice', { lateralOffset: center })"
@@ -344,10 +344,10 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
           v-for="opt in trafficSignalOptions"
           :key="opt.value"
           type="button"
-          class="px-1.5 py-1.5 text-[11px] rounded-[6px] border border-solid cursor-pointer transition flex items-center justify-center gap-1"
+          class="px-1.5 py-1.5 text-[11px] rounded-[6px] border border-solid cursor-pointer transition-colors flex items-center justify-center gap-1"
           :class="
             (device.params?.signalState ?? 'green') === opt.value
-              ? 'bg-[#4ea8ff]/26 border-[#6cbaff]/65 text-twin-ink font-600'
+              ? 'bg-atlas-accent/26 border-atlas-accent/65 text-twin-ink font-600'
               : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
           "
           @click="updateParams({ signalState: opt.value })"
@@ -360,11 +360,11 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
 
     <!-- 防火门 / 卷帘门连续开合度控制（0% 全关 ~ 100% 全开） -->
     <div v-if="caps.shutterToggle" class="space-y-2">
-      <div class="flex justify-between text-[11.5px] text-twin-muted">
+      <div class="flex justify-between text-[12px] text-twin-muted">
         <span>卷帘门开合度</span>
         <span class="tabular text-twin-ink font-600">
           {{ resolveShutterOpenRatio(device) }}%
-          <span class="text-[10.5px] text-twin-sub font-400">
+          <span class="text-[11px] text-twin-sub font-400">
             ({{ resolveShutterOpenRatio(device) === 0 ? '全关' : resolveShutterOpenRatio(device) === 100 ? '全开' : '部分开启' }})
           </span>
         </span>
@@ -382,10 +382,10 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
           v-for="preset in SHUTTER_OPEN_PRESETS"
           :key="preset.value"
           type="button"
-          class="px-1.5 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition"
+          class="px-1.5 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition-colors"
           :class="
             resolveShutterOpenRatio(device) === preset.value
-              ? 'bg-[#4ea8ff]/24 border-[#6cbaff]/60 text-twin-ink font-600'
+              ? 'bg-atlas-accent/24 border-atlas-accent/60 text-twin-ink font-600'
               : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
           "
           @click="updateParams({ shutterOpenRatio: preset.value, shutterOpen: preset.value > 0 })"
@@ -423,7 +423,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
 
     <!-- 洞口路灯亮度调节 -->
     <div v-if="caps.streetlightControl" class="space-y-1">
-      <div class="flex justify-between text-[11.5px] text-twin-muted">
+      <div class="flex justify-between text-[12px] text-twin-muted">
         <span>路灯亮度</span>
         <span class="tabular">{{ Math.round((device.params?.lightIntensity ?? 1) * 100) }}%</span>
       </div>
@@ -454,7 +454,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
       </div>
 
       <div class="space-y-1.5">
-        <div class="flex justify-between text-[11.5px] text-twin-muted">
+        <div class="flex justify-between text-[12px] text-twin-muted">
           <span>风机转速</span>
           <span class="tabular">{{ device.params?.fanSpeed ?? 1000 }} rpm</span>
         </div>
@@ -473,10 +473,10 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
             :key="preset.rpm"
             type="button"
             :disabled="device.params?.enabled === false"
-            class="px-1.5 py-1 text-[10.5px] rounded-[6px] border border-solid cursor-pointer transition disabled:opacity-45 disabled:cursor-not-allowed"
+            class="px-1.5 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
             :class="
               (device.params?.fanSpeed ?? 1000) === preset.rpm
-                ? 'bg-[#4ea8ff]/24 border-[#6cbaff]/60 text-twin-ink font-600'
+                ? 'bg-atlas-accent/24 border-atlas-accent/60 text-twin-ink font-600'
                 : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
             "
             @click="updateParams({ fanSpeed: preset.rpm })"
@@ -490,7 +490,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
     <!-- 照明光学参数：光照强度/亮度、照射范围、色温预设与光色 -->
     <template v-if="caps.lightingControl">
       <div class="space-y-1">
-        <div class="flex justify-between text-[11.5px] text-twin-muted">
+        <div class="flex justify-between text-[12px] text-twin-muted">
           <span>光照强度（亮度）</span>
           <span class="tabular">{{ Math.round((device.params?.lightIntensity ?? (device.kind === 'basic_light' ? 1 : 1.35)) * 100) }}%</span>
         </div>
@@ -506,7 +506,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
       </div>
 
       <div class="space-y-1">
-        <div class="flex justify-between text-[11.5px] text-twin-muted">
+        <div class="flex justify-between text-[12px] text-twin-muted">
           <span>沿隧道照射范围</span>
           <span class="tabular">{{ device.params?.lightRange ?? (device.kind === 'basic_light' ? 10 : 14) }} m</span>
         </div>
@@ -522,7 +522,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
       </div>
 
       <div class="space-y-1">
-        <div class="flex justify-between text-[11.5px] text-twin-muted">
+        <div class="flex justify-between text-[12px] text-twin-muted">
           <span>光束照射角度</span>
           <span class="tabular">{{ device.params?.lightBeamAngle ?? (device.kind === 'basic_light' ? 110 : 120) }}°</span>
         </div>
@@ -539,7 +539,7 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
 
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[11.5px] text-twin-muted">色温 / 光色</span>
+          <span class="text-[12px] text-twin-muted">色温 / 光色</span>
           <el-color-picker
             size="small"
             :model-value="device.params?.lightColor ?? (device.kind === 'basic_light' ? '#f3f7ea' : '#ffe6b3')"
@@ -551,10 +551,10 @@ function updateParams(patch: Partial<DeviceRuntimeParams>): void {
             v-for="preset in LIGHT_COLOR_PRESETS"
             :key="preset.key"
             type="button"
-            class="px-2 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition flex items-center gap-1.5"
+            class="px-2 py-1 text-[11px] rounded-[6px] border border-solid cursor-pointer transition-colors flex items-center gap-1.5"
             :class="
               (device.params?.lightColor ?? '').toLowerCase() === preset.color.toLowerCase()
-                ? 'bg-[#4ea8ff]/24 border-[#6cbaff]/60 text-twin-ink'
+                ? 'bg-atlas-accent/24 border-atlas-accent/60 text-twin-ink'
                 : 'bg-white/4 border-white/10 text-twin-muted hover:bg-white/10'
             "
             @click="updateParams({ lightColor: preset.color })"

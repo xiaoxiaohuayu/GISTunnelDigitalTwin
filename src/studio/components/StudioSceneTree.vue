@@ -246,14 +246,14 @@ function selectSameKindInBore(): void {
     <template v-if="treeExpanded">
       <!-- 隧道群切换下拉栏（按 A -> D 路线顺序快速切换单座隧道或相邻连接段） -->
       <div class="px-2.5 py-2 border-0 border-b border-solid border-[var(--ide-border-subtle)] bg-[#0f1624] space-y-1.5 shrink-0">
-        <div class="flex items-center justify-between gap-1 text-[10.5px] text-[var(--ide-text-muted)]">
-          <span class="font-600 text-[#9cc8ff] truncate">
+        <div class="flex items-center justify-between gap-1 text-[11px] text-[var(--ide-text-muted)]">
+          <span class="font-600 text-atlas-accent truncate">
             {{ doc.group?.name || '隧道群' }}（{{ Math.max(1, groupTunnels.length) }}座）
           </span>
           <div class="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              class="px-1.5 py-0.5 rounded bg-[#2b74ff]/20 hover:bg-[#2b74ff]/34 border border-solid border-[#4ea8ff]/40 text-[#9cc8ff] hover:text-white text-[10.5px] font-600 cursor-pointer transition"
+              class="px-1.5 py-0.5 rounded bg-atlas-accent/20 hover:bg-atlas-accent/34 border border-solid border-atlas-accent/40 text-atlas-accent hover:text-white text-[11px] font-600 cursor-pointer transition-colors"
               title="向隧道群新增一座隧道（支持按 0m/400m/800m 续接或独立录入起止经纬度）"
               @click="emit('addTunnel')"
             >
@@ -292,7 +292,7 @@ function selectSameKindInBore(): void {
               >
                 {{ opt.label }}
               </span>
-              <span class="text-[10.5px] text-[#7c93b0] shrink-0 tabular">
+              <span class="text-[11px] text-[#7c93b0] shrink-0 tabular">
                 {{ opt.meta }}
               </span>
             </div>
@@ -313,7 +313,7 @@ function selectSameKindInBore(): void {
             type="search"
             placeholder="搜索节点名称、编号或桩号…"
             aria-label="搜索场景大纲节点"
-            class="w-full h-[27px] pl-7 pr-6 rounded-[6px] bg-[#10151f] border border-solid border-[#252f42] text-[11.5px] text-[var(--ide-text)] placeholder:text-[var(--ide-text-muted)] box-border"
+            class="w-full h-[27px] pl-7 pr-6 rounded-[6px] bg-atlas-raised border border-solid border-atlas-line text-[12px] text-[var(--ide-text)] placeholder:text-[var(--ide-text-muted)] box-border"
           />
           <button
             v-if="searchQuery"
@@ -333,7 +333,7 @@ function selectSameKindInBore(): void {
           v-if="!hasAnyMatch"
           class="px-3 py-4 text-center space-y-1.5"
         >
-          <p class="m-0 text-[11.5px] text-[var(--ide-text-muted)]">
+          <p class="m-0 text-[12px] text-[var(--ide-text-muted)]">
             未找到匹配「{{ searchQuery }}」的场景节点
           </p>
           <button
@@ -356,12 +356,12 @@ function selectSameKindInBore(): void {
                 @click="emit('select', { kind: 'tunnel' })"
               >
                 <span class="flex items-center gap-1.5 min-w-0">
-                  <StudioIcon name="tunnel" :size="13" class="text-[#52b8ff]" />
+                  <StudioIcon name="tunnel" :size="13" class="text-atlas-accent" />
                   <span class="studio-tree-root__title text-[12px] truncate" :title="doc.tunnel.name || '未命名隧道'">
                     {{ doc.tunnel.name || '未命名隧道' }}
                   </span>
                 </span>
-                <span class="text-[10.5px] text-[var(--ide-text-muted)] tabular shrink-0">
+                <span class="text-[11px] text-[var(--ide-text-muted)] tabular shrink-0">
                   {{ doc.wall.visible ? `本体 · 墙${Math.round(doc.wall.opacity * 100)}%` : '本体 · 透视' }}
                 </span>
               </button>
@@ -392,10 +392,10 @@ function selectSameKindInBore(): void {
                   @click="emit('select', { kind: 'bore', id: bore.id })"
                 >
                   <span class="flex items-center gap-1.5 min-w-0">
-                    <StudioIcon name="bore" :size="12" class="text-[#45d19e]" />
+                    <StudioIcon name="bore" :size="12" class="text-atlas-ok" />
                     <span class="text-[12px] truncate" :title="bore.name">{{ bore.name }}</span>
                   </span>
-                  <span class="text-[10.5px] text-[var(--ide-text-muted)] tabular shrink-0">
+                  <span class="text-[11px] text-[var(--ide-text-muted)] tabular shrink-0">
                     {{ getBoreDirectionLabel(bore.direction) }}·{{ bore.laneCount }}道
                   </span>
                 </button>
@@ -492,7 +492,7 @@ function selectSameKindInBore(): void {
                   <span>机电设备</span>
                   <span
                     v-if="selectedDeviceIdList.length > 1"
-                    class="px-1.5 py-0 rounded bg-[#2b74ff]/25 text-[#7eb0ff] text-[10px] font-600"
+                    class="px-1.5 py-0 rounded bg-atlas-accent/25 text-atlas-accent text-[11px] font-600"
                   >
                     已选 {{ selectedDeviceIdList.length }}
                   </span>
@@ -502,11 +502,11 @@ function selectSameKindInBore(): void {
               <button
                 v-if="filteredDevices.length > 1"
                 type="button"
-                class="px-2 py-0.5 rounded border border-solid text-[10.5px] cursor-pointer shrink-0 transition"
+                class="px-2 py-0.5 rounded border border-solid text-[11px] cursor-pointer shrink-0 transition-colors"
                 :class="
                   multiSelectMode
-                    ? 'bg-[#2b74ff]/28 border-[#4ea8ff]/70 text-white font-600'
-                    : 'bg-white/5 hover:bg-[#2b74ff]/22 border-white/12 text-[var(--ide-text-muted)] hover:text-white'
+                    ? 'bg-atlas-accent/28 border-atlas-accent/70 text-white font-600'
+                    : 'bg-white/5 hover:bg-atlas-accent/22 border-white/12 text-[var(--ide-text-muted)] hover:text-white'
                 "
                 :title="multiSelectMode ? '退出多选模式' : '开启多选编辑，直接勾选多台设备批量修改位置与朝向'"
                 @click.stop="toggleMultiSelectMode"
@@ -518,22 +518,22 @@ function selectSameKindInBore(): void {
             <!-- 多选模式快捷操作条（全选 / 选同类 / 清空 / 批量删除） -->
             <div
               v-if="(multiSelectMode || selectedDeviceIdList.length > 1) && openBranches.devices"
-              class="ml-3 mt-1 mb-1 px-2 py-1 rounded-[6px] bg-[#131b2b] border border-solid border-[#2b74ff]/30 flex items-center justify-between gap-1 text-[10.5px]"
+              class="ml-3 mt-1 mb-1 px-2 py-1 rounded-[6px] bg-[#131b2b] border border-solid border-atlas-accent/30 flex items-center justify-between gap-1 text-[11px]"
             >
-              <span class="text-[#8bb8ff] tabular shrink-0">
+              <span class="text-atlas-accent tabular shrink-0">
                 已选 {{ selectedDeviceIdList.length }}/{{ filteredDevices.length }}
               </span>
               <div class="flex items-center gap-1">
                 <button
                   type="button"
-                  class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[10.5px] text-[var(--ide-text)] cursor-pointer"
+                  class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[11px] text-[var(--ide-text)] cursor-pointer"
                   @click="selectAllFilteredDevices"
                 >
                   全选
                 </button>
                 <button
                   type="button"
-                  class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[10.5px] text-[var(--ide-text)] cursor-pointer"
+                  class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[11px] text-[var(--ide-text)] cursor-pointer"
                   title="勾选与当前设备同洞筒的全部同类设备"
                   @click="selectSameKindInBore"
                 >
@@ -541,7 +541,7 @@ function selectSameKindInBore(): void {
                 </button>
                 <button
                   type="button"
-                  class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[10.5px] text-[var(--ide-text-muted)] hover:text-white cursor-pointer"
+                  class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[11px] text-[var(--ide-text-muted)] hover:text-white cursor-pointer"
                   @click="emit('selectDevices', [])"
                 >
                   清空
@@ -549,10 +549,10 @@ function selectSameKindInBore(): void {
                 <button
                   type="button"
                   :disabled="selectedDeviceIdList.length === 0"
-                  class="px-1.5 py-0.5 rounded border-0 text-[10.5px] font-600 transition"
+                  class="px-1.5 py-0.5 rounded border-0 text-[11px] font-600 transition-colors"
                   :class="
                     selectedDeviceIdList.length > 0
-                      ? 'bg-[#e5484d]/25 hover:bg-[#e5484d]/45 text-[#ff9994] cursor-pointer'
+                      ? 'bg-atlas-danger/25 hover:bg-atlas-danger/45 text-atlas-danger cursor-pointer'
                       : 'bg-white/4 text-white/25 cursor-not-allowed'
                   "
                   title="批量删除已勾选设备（可点击提示条撤销）"
@@ -579,11 +579,11 @@ function selectSameKindInBore(): void {
                   <span class="flex items-center gap-1.5 min-w-0">
                     <span
                       v-if="multiSelectMode || selectedDeviceIdList.length > 1"
-                      class="w-3.5 h-3.5 rounded-[3px] border border-solid flex items-center justify-center shrink-0 transition"
+                      class="w-3.5 h-3.5 rounded-[4px] border border-solid flex items-center justify-center shrink-0 transition-colors"
                       :class="
                         isSelected('device', item.id)
-                          ? 'bg-[#2b74ff] border-[#5aa0ff] text-white'
-                          : 'bg-[#0e1420] border-white/25 text-transparent'
+                          ? 'bg-atlas-accent border-[#5aa0ff] text-white'
+                          : 'bg-atlas-shell border-white/25 text-transparent'
                       "
                       aria-hidden="true"
                     >
@@ -603,7 +603,7 @@ function selectSameKindInBore(): void {
                       {{ item.name }}
                     </span>
                   </span>
-                  <span class="text-[10px] text-[var(--ide-text-muted)] tabular shrink-0">
+                  <span class="text-[11px] text-[var(--ide-text-muted)] tabular shrink-0">
                     {{ deviceChainageLabel(item.boreId, item.station) }}
                   </span>
                 </button>

@@ -764,7 +764,7 @@ function removeTrafficBadge(index: number): void {
         <div
           v-for="(badge, idx) in facility.signs"
           :key="badge.id"
-          class="p-2 rounded-[8px] bg-white/5 border border-solid border-white/10 space-y-1.5"
+          class="p-2 rounded-[6px] bg-white/5 border border-solid border-white/10 space-y-1.5"
         >
           <div class="flex items-center justify-between gap-2">
             <el-select
@@ -811,7 +811,7 @@ function removeTrafficBadge(index: number): void {
             />
             <div
               v-else
-              class="w-10 h-10 rounded-full bg-white/8 border border-dashed border-white/25 flex items-center justify-center text-[10px] text-twin-sub shrink-0"
+              class="w-10 h-10 rounded-full bg-white/8 border border-dashed border-white/25 flex items-center justify-center text-[11px] text-twin-sub shrink-0"
             >
               无图
             </div>

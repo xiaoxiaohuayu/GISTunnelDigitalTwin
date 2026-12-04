@@ -70,7 +70,7 @@ function onFileChange(event: Event): void {
         <span class="studio-brand-mark" aria-hidden="true">
           <StudioIcon name="cube" :size="14" />
         </span>
-        <h1 class="m-0 text-[13.5px] font-600 text-[var(--ide-text)] tracking-[0.02em] whitespace-nowrap">
+        <h1 class="m-0 text-[13px] font-600 text-[var(--ide-text)] tracking-[0.02em] whitespace-nowrap">
           隧道 3D 编辑器
         </h1>
       </div>
@@ -127,7 +127,7 @@ function onFileChange(event: Event): void {
       <span class="whitespace-nowrap">纵坡 {{ alignment.gradePercent.toFixed(2) }}%</span>
       <span
         v-if="alignment.isCurved"
-        class="inline-flex items-center px-1.5 py-0.5 rounded bg-[#0f3a2c] text-[#7ef2d4] border border-solid border-[#38e8c6]/35 text-[10.5px] font-600 shrink-0 whitespace-nowrap"
+        class="inline-flex items-center px-1.5 py-0.5 rounded bg-atlas-ok/12 text-atlas-ok border border-solid border-atlas-ok/35 text-[11px] font-600 shrink-0 whitespace-nowrap"
         :title="`弯曲中线（${alignment.controlPointCount} 个中间控制点，方位 ${alignment.headingDeg}° → ${alignment.endHeadingDeg}°）`"
       >
         弯道 R{{ Number.isFinite(alignment.minCurveRadius) ? Math.round(alignment.minCurveRadius) : '∞' }}m
@@ -135,7 +135,7 @@ function onFileChange(event: Event): void {
       <span
         v-if="validationCount > 0"
         role="status"
-        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#f06e64]/16 text-[#ffb8b2] border border-solid border-[#f06e64]/38 text-[11px] font-500 shrink-0"
+        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-atlas-danger/16 text-atlas-danger border border-solid border-atlas-danger/38 text-[11px] font-500 shrink-0"
       >
         <StudioIcon name="alert" :size="11" />
         {{ validationCount }} 项提醒

@@ -64,7 +64,7 @@ function applyNum(
     <section class="twin-card p-3 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <StudioIcon name="layers" :size="14" class="text-[#6ca4ff] shrink-0" />
+          <StudioIcon name="layers" :size="14" class="text-atlas-accent shrink-0" />
           <h3 class="twin-section-title m-0 truncate">已选中 {{ devices.length }} 台设备</h3>
         </div>
         <button
@@ -81,7 +81,7 @@ function applyNum(
       </p>
 
       <div v-if="leftCount > 0 && rightCount > 0" class="flex items-center gap-1.5 pt-0.5">
-        <span class="text-[10.5px] text-twin-muted shrink-0">仅保留：</span>
+        <span class="text-[11px] text-twin-muted shrink-0">仅保留：</span>
         <button
           type="button"
           class="px-2 py-0.5 rounded bg-white/5 hover:bg-white/12 border border-solid border-white/10 text-[11px] text-twin-ink cursor-pointer"
@@ -233,7 +233,7 @@ function applyNum(
     </section>
 
     <!-- 3. 批量删除 -->
-    <div class="pt-2 border-t border-solid border-[#f07b6b]/25">
+    <div class="pt-2 border-t border-solid border-atlas-danger/25">
       <el-button size="small" type="danger" plain class="w-full" @click="emit('removeBatch')">
         <span class="flex items-center justify-center gap-1.5">
           <StudioIcon name="trash" :size="13" />

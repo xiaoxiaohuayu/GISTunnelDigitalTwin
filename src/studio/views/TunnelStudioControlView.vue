@@ -379,10 +379,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="studio-shell w-full h-screen flex flex-col overflow-hidden bg-[#0b101b] text-[var(--ide-text)]">
+  <div class="studio-shell w-full h-screen flex flex-col overflow-hidden bg-atlas-shell text-[var(--ide-text)]">
     <!-- 顶部集控台导航栏 -->
     <header
-      class="h-[52px] px-4 bg-[#0f1625] border-0 border-b border-solid border-[#23314a] flex items-center justify-between gap-3 shrink-0"
+      class="h-[52px] px-4 bg-atlas-shell border-0 border-b border-solid border-atlas-line flex items-center justify-between gap-3 shrink-0"
     >
       <div class="flex items-center gap-3 min-w-0">
         <span class="studio-brand-mark" aria-hidden="true">
@@ -390,27 +390,27 @@ onBeforeUnmount(() => {
         </span>
         <div class="min-w-0">
           <div class="flex items-center gap-2">
-            <h1 class="m-0 text-[14px] font-600 text-white truncate">
+            <h1 class="m-0 text-[15px] font-600 text-white truncate">
               {{ effectiveDoc.tunnel.name || '未命名隧道' }} · 机电集控中心
             </h1>
             <span
               class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-500 border border-solid shrink-0"
               :class="
                 connectionInfo.status === 'connected'
-                  ? 'bg-[#34c98e]/14 border-[#34c98e]/45 text-[#7ee8bd]'
+                  ? 'bg-atlas-ok/14 border-atlas-ok/45 text-atlas-ok'
                   : connectionInfo.status === 'connecting'
-                    ? 'bg-[#f0b15b]/16 border-[#f0b15b]/45 text-[#fbd49d]'
-                    : 'bg-[#e5484d]/18 border-[#f06e64]/50 text-[#ffb8b2]'
+                    ? 'bg-atlas-warn/16 border-atlas-warn/45 text-atlas-warn'
+                    : 'bg-atlas-danger/18 border-atlas-danger/50 text-atlas-danger'
               "
             >
               <span
                 class="w-1.5 h-1.5 rounded-full"
                 :class="
                   connectionInfo.status === 'connected'
-                    ? 'bg-[#34c98e]'
+                    ? 'bg-atlas-ok'
                     : connectionInfo.status === 'connecting'
-                      ? 'bg-[#f0b15b]'
-                      : 'bg-[#ff7b72]'
+                      ? 'bg-atlas-warn'
+                      : 'bg-atlas-danger'
                 "
               />
               <span>{{ connectionInfo.mode === 'ws' ? 'WebSocket' : '本地联动' }} · {{ connectionInfo.status === 'connected' ? '已连接' : connectionInfo.status === 'connecting' ? '连接中' : '未连接' }}</span>
@@ -424,7 +424,7 @@ onBeforeUnmount(() => {
 
       <!-- 通信通道切换（BroadcastChannel / WebSocket）+ 路由跳转 -->
       <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-        <div class="flex items-center gap-1.5 px-2 py-1 rounded-[8px] bg-white/4 border border-solid border-white/10">
+        <div class="flex items-center gap-1.5 px-2 py-1 rounded-[6px] bg-white/4 border border-solid border-white/10">
           <div class="studio-segmented" role="group" aria-label="联动通信协议">
             <button
               type="button"
@@ -462,7 +462,7 @@ onBeforeUnmount(() => {
         </div>
 
         <label
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-white/4 border border-solid border-white/10 text-[11.5px] text-[var(--ide-text)] cursor-pointer"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-white/4 border border-solid border-white/10 text-[12px] text-[var(--ide-text)] cursor-pointer"
           title="开启后，操控单设备、天气或预案时 3D 大屏自动平滑飞镜聚焦到对应目标"
         >
           <StudioIcon name="crosshair" :size="12" class="text-[#38d9a9]" />
@@ -508,13 +508,13 @@ onBeforeUnmount(() => {
 
     <!-- 主体：左侧主控区 + 右侧实时指令回执流 -->
     <main class="flex-1 min-h-0 flex overflow-hidden">
-      <div class="flex-1 min-w-0 overflow-y-auto studio-scroll p-4 space-y-4">
+      <div class="flex-1 min-w-0 overflow-y-auto studio-scroll p-4 flex flex-col gap-4">
         <!-- 1. 一键应急预案与六态天气联动 -->
         <div class="grid grid-cols-1 xl:grid-cols-12 gap-3">
-          <section class="xl:col-span-7 p-3.5 rounded-[12px] bg-[#121a2a] border border-solid border-[#23314a] space-y-2.5">
+          <section class="xl:col-span-7 p-3.5 rounded-[10px] bg-atlas-raised border border-solid border-atlas-line space-y-2.5">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2">
-                <StudioIcon name="zap" :size="14" class="text-[#ffb84d]" />
+                <StudioIcon name="zap" :size="14" class="text-atlas-warn" />
                 <h2 class="m-0 text-[13px] font-600 text-white">一键应急预案联动</h2>
               </div>
               <span class="text-[11px] text-[var(--ide-text-muted)]">
@@ -526,27 +526,27 @@ onBeforeUnmount(() => {
                 v-for="scn in TUNNEL_SCENARIOS"
                 :key="scn.id"
                 type="button"
-                class="p-2.5 rounded-[9px] border border-solid text-left cursor-pointer transition space-y-1"
+                class="p-2.5 rounded-[10px] border border-solid text-left cursor-pointer transition-colors space-y-1"
                 :class="
                   runtimeState.activeScenario === scn.id
                     ? scn.tone === 'danger'
-                      ? 'bg-[#38161c] border-[#f06e64] text-white'
+                      ? 'bg-[#38161c] border-atlas-danger text-white'
                       : scn.tone === 'warn'
-                        ? 'bg-[#332310] border-[#f0b15b] text-white'
-                        : 'bg-[#173056] border-[#4ea8ff] text-white'
+                        ? 'bg-[#332310] border-atlas-warn text-white'
+                        : 'bg-[#173056] border-atlas-accent text-white'
                     : 'bg-white/4 border-white/10 text-[var(--ide-text-secondary)] hover:bg-white/8 hover:text-white'
                 "
                 @click="sendScenario(scn.id)"
               >
-                <div class="text-[12.5px] font-600">{{ scn.label }}</div>
-                <div class="text-[10.5px] opacity-75 leading-snug">{{ scn.description }}</div>
+                <div class="text-[13px] font-600">{{ scn.label }}</div>
+                <div class="text-[11px] opacity-75 leading-snug">{{ scn.description }}</div>
               </button>
             </div>
           </section>
 
-          <section class="xl:col-span-5 p-3.5 rounded-[12px] bg-[#121a2a] border border-solid border-[#23314a] space-y-2.5">
+          <section class="xl:col-span-5 p-3.5 rounded-[10px] bg-atlas-raised border border-solid border-atlas-line space-y-2.5">
             <div class="flex items-center gap-2">
-              <StudioIcon name="sun" :size="14" class="text-[#7eb0ff]" />
+              <StudioIcon name="sun" :size="14" class="text-atlas-accent" />
               <h2 class="m-0 text-[13px] font-600 text-white">实景天气与时段联动</h2>
             </div>
             <div class="grid grid-cols-3 gap-1.5">
@@ -554,10 +554,10 @@ onBeforeUnmount(() => {
                 v-for="preset in STUDIO_ATMOSPHERE_PRESETS"
                 :key="preset.value"
                 type="button"
-                class="px-2.5 py-2 rounded-[8px] border border-solid text-[12px] cursor-pointer transition flex items-center justify-center gap-1.5"
+                class="px-2.5 py-2 rounded-[6px] border border-solid text-[12px] cursor-pointer transition-colors flex items-center justify-center gap-1.5"
                 :class="
                   runtimeState.atmosphere === preset.value
-                    ? 'bg-[#2b74ff]/28 border-[#4ea8ff] text-white font-600'
+                    ? 'bg-atlas-accent/28 border-atlas-accent text-white font-600'
                     : 'bg-white/4 border-white/10 text-[var(--ide-text-secondary)] hover:bg-white/10 hover:text-white'
                 "
                 :title="preset.title"
@@ -571,10 +571,10 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- 2. 洞筒筛选 + 按专业群控快捷指令 -->
-        <section class="p-3.5 rounded-[12px] bg-[#121a2a] border border-solid border-[#23314a] space-y-3">
+        <section class="flex-1 min-h-[260px] p-3.5 rounded-[10px] bg-atlas-raised border border-solid border-atlas-line flex flex-col gap-3">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-2">
-              <StudioIcon name="layers" :size="14" class="text-[#34c98e]" />
+              <StudioIcon name="layers" :size="14" class="text-atlas-ok" />
               <h2 class="m-0 text-[13px] font-600 text-white">分洞群控快捷操作</h2>
             </div>
             <div class="studio-segmented" role="group" aria-label="筛选洞筒">
@@ -599,62 +599,62 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 text-[11.5px]">
-            <div class="p-2 rounded-[8px] bg-white/4 border border-solid border-white/8 space-y-1.5">
+          <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 text-[12px]">
+            <div class="p-2 rounded-[6px] bg-white/4 border border-solid border-white/8 space-y-1.5">
               <div class="text-[11px] text-[var(--ide-text-muted)]">基本照明</div>
               <div class="flex gap-1">
-                <button type="button" class="flex-1 py-1 rounded bg-[#34c98e]/18 border border-solid border-[#34c98e]/45 text-[#7ee8bd] cursor-pointer" @click="sendBatchCommand('basic_light', { enabled: true, lightIntensity: 1.4 }, '群控：基本照明高亮 140%')">高亮</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-ok/18 border border-solid border-atlas-ok/45 text-atlas-ok cursor-pointer" @click="sendBatchCommand('basic_light', { enabled: true, lightIntensity: 1.4 }, '群控：基本照明高亮 140%')">高亮</button>
                 <button type="button" class="flex-1 py-1 rounded bg-white/6 border border-solid border-white/12 text-white cursor-pointer" @click="sendBatchCommand('basic_light', { enabled: true, lightIntensity: 0.65 }, '群控：基本照明节能 65%')">节能</button>
                 <button type="button" class="flex-1 py-1 rounded bg-white/6 border border-solid border-white/12 text-[var(--ide-text-muted)] cursor-pointer" @click="sendBatchCommand('basic_light', { enabled: false }, '群控：关闭基本照明')">关</button>
               </div>
             </div>
 
-            <div class="p-2 rounded-[8px] bg-white/4 border border-solid border-white/8 space-y-1.5">
+            <div class="p-2 rounded-[6px] bg-white/4 border border-solid border-white/8 space-y-1.5">
               <div class="text-[11px] text-[var(--ide-text-muted)]">洞口路灯</div>
               <div class="flex gap-1">
-                <button type="button" class="flex-1 py-1 rounded bg-[#f0b15b]/20 border border-solid border-[#f0b15b]/45 text-[#ffd28f] cursor-pointer" @click="sendBatchCommand('streetlight', { enabled: true, lightIntensity: 1.6 }, '群控：洞口路灯全亮 160%')">全亮</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-warn/20 border border-solid border-atlas-warn/45 text-atlas-warn cursor-pointer" @click="sendBatchCommand('streetlight', { enabled: true, lightIntensity: 1.6 }, '群控：洞口路灯全亮 160%')">全亮</button>
                 <button type="button" class="flex-1 py-1 rounded bg-white/6 border border-solid border-white/12 text-[var(--ide-text-muted)] cursor-pointer" @click="sendBatchCommand('streetlight', { enabled: false }, '群控：关闭洞口路灯')">关闭</button>
               </div>
             </div>
 
-            <div class="p-2 rounded-[8px] bg-white/4 border border-solid border-white/8 space-y-1.5">
+            <div class="p-2 rounded-[6px] bg-white/4 border border-solid border-white/8 space-y-1.5">
               <div class="text-[11px] text-[var(--ide-text-muted)]">射流风机</div>
               <div class="flex gap-1">
-                <button type="button" class="flex-1 py-1 rounded bg-[#2b74ff]/24 border border-solid border-[#4ea8ff]/55 text-[#9bc5ff] cursor-pointer" @click="sendBatchCommand('jet_fan', { enabled: true, fanDirection: 'forward', fanSpeed: 1500 }, '群控：风机高速正转 1500rpm')">正转</button>
-                <button type="button" class="flex-1 py-1 rounded bg-[#f0b15b]/18 border border-solid border-[#f0b15b]/45 text-[#ffd28f] cursor-pointer" @click="sendBatchCommand('jet_fan', { enabled: true, fanDirection: 'reverse', fanSpeed: 1200 }, '群控：风机反转送风 1200rpm')">反转</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-accent/24 border border-solid border-atlas-accent/55 text-atlas-accent cursor-pointer" @click="sendBatchCommand('jet_fan', { enabled: true, fanDirection: 'forward', fanSpeed: 1500 }, '群控：风机高速正转 1500rpm')">正转</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-warn/18 border border-solid border-atlas-warn/45 text-atlas-warn cursor-pointer" @click="sendBatchCommand('jet_fan', { enabled: true, fanDirection: 'reverse', fanSpeed: 1200 }, '群控：风机反转送风 1200rpm')">反转</button>
                 <button type="button" class="flex-1 py-1 rounded bg-white/6 border border-solid border-white/12 text-[var(--ide-text-muted)] cursor-pointer" @click="sendBatchCommand('jet_fan', { enabled: false }, '群控：停止全部射流风机')">停</button>
               </div>
             </div>
 
-            <div class="p-2 rounded-[8px] bg-white/4 border border-solid border-white/8 space-y-1.5">
+            <div class="p-2 rounded-[6px] bg-white/4 border border-solid border-white/8 space-y-1.5">
               <div class="text-[11px] text-[var(--ide-text-muted)]">车道指示器</div>
               <div class="flex gap-1">
-                <button type="button" class="flex-1 py-1 rounded bg-[#34c98e]/18 border border-solid border-[#34c98e]/45 text-[#7ee8bd] cursor-pointer" @click="sendBatchCommand('lane_indicator', { laneState: 'open' }, '群控：车道指示器全部绿箭')">绿箭</button>
-                <button type="button" class="flex-1 py-1 rounded bg-[#e5484d]/22 border border-solid border-[#f06e64]/50 text-[#ff9994] cursor-pointer" @click="sendBatchCommand('lane_indicator', { laneState: 'closed' }, '群控：车道指示器全部红叉')">红叉</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-ok/18 border border-solid border-atlas-ok/45 text-atlas-ok cursor-pointer" @click="sendBatchCommand('lane_indicator', { laneState: 'open' }, '群控：车道指示器全部绿箭')">绿箭</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-danger/22 border border-solid border-atlas-danger/50 text-atlas-danger cursor-pointer" @click="sendBatchCommand('lane_indicator', { laneState: 'closed' }, '群控：车道指示器全部红叉')">红叉</button>
               </div>
             </div>
 
-            <div class="p-2 rounded-[8px] bg-white/4 border border-solid border-white/8 space-y-1.5">
+            <div class="p-2 rounded-[6px] bg-white/4 border border-solid border-white/8 space-y-1.5">
               <div class="text-[11px] text-[var(--ide-text-muted)]">交通信号灯</div>
               <div class="flex gap-1">
-                <button type="button" class="flex-1 py-1 rounded bg-[#34c98e]/18 border border-solid border-[#34c98e]/45 text-[#7ee8bd] cursor-pointer" @click="sendBatchCommand('traffic_signal', { signalState: 'green' }, '群控：信号灯全绿')">绿灯</button>
-                <button type="button" class="flex-1 py-1 rounded bg-[#f0b15b]/20 border border-solid border-[#f0b15b]/45 text-[#ffd28f] cursor-pointer" @click="sendBatchCommand('traffic_signal', { signalState: 'yellow' }, '群控：信号灯全黄')">黄灯</button>
-                <button type="button" class="flex-1 py-1 rounded bg-[#e5484d]/22 border border-solid border-[#f06e64]/50 text-[#ff9994] cursor-pointer" @click="sendBatchCommand('traffic_signal', { signalState: 'red' }, '群控：信号灯全红')">红灯</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-ok/18 border border-solid border-atlas-ok/45 text-atlas-ok cursor-pointer" @click="sendBatchCommand('traffic_signal', { signalState: 'green' }, '群控：信号灯全绿')">绿灯</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-warn/20 border border-solid border-atlas-warn/45 text-atlas-warn cursor-pointer" @click="sendBatchCommand('traffic_signal', { signalState: 'yellow' }, '群控：信号灯全黄')">黄灯</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-danger/22 border border-solid border-atlas-danger/50 text-atlas-danger cursor-pointer" @click="sendBatchCommand('traffic_signal', { signalState: 'red' }, '群控：信号灯全红')">红灯</button>
               </div>
             </div>
 
-            <div class="p-2 rounded-[8px] bg-white/4 border border-solid border-white/8 space-y-1.5">
+            <div class="p-2 rounded-[6px] bg-white/4 border border-solid border-white/8 space-y-1.5">
               <div class="text-[11px] text-[var(--ide-text-muted)]">防火卷帘门</div>
               <div class="flex gap-1">
-                <button type="button" class="flex-1 py-1 rounded bg-[#34c98e]/18 border border-solid border-[#34c98e]/45 text-[#7ee8bd] cursor-pointer" @click="sendBatchCommand('vehicle_shutter', { shutterOpenRatio: 100, shutterOpen: true }, '群控：车行卷帘门全开')">全开</button>
-                <button type="button" class="flex-1 py-1 rounded bg-[#e5484d]/22 border border-solid border-[#f06e64]/50 text-[#ff9994] cursor-pointer" @click="sendBatchCommand('vehicle_shutter', { shutterOpenRatio: 0, shutterOpen: false }, '群控：车行卷帘门全关')">全关</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-ok/18 border border-solid border-atlas-ok/45 text-atlas-ok cursor-pointer" @click="sendBatchCommand('vehicle_shutter', { shutterOpenRatio: 100, shutterOpen: true }, '群控：车行卷帘门全开')">全开</button>
+                <button type="button" class="flex-1 py-1 rounded bg-atlas-danger/22 border border-solid border-atlas-danger/50 text-atlas-danger cursor-pointer" @click="sendBatchCommand('vehicle_shutter', { shutterOpenRatio: 0, shutterOpen: false }, '群控：车行卷帘门全关')">全关</button>
               </div>
             </div>
           </div>
         </section>
 
         <!-- 3. 单设备与设施精细控制列表 -->
-        <section class="p-3.5 rounded-[12px] bg-[#121a2a] border border-solid border-[#23314a] space-y-3">
+        <section class="p-3.5 rounded-[10px] bg-atlas-raised border border-solid border-atlas-line space-y-3">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-2">
               <div class="studio-segmented" role="tablist">
@@ -682,7 +682,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="px-2 py-1 rounded text-[11px] border-0 cursor-pointer"
-                  :class="selectedCategory === 'all' ? 'bg-[#2b74ff]/28 text-white font-600' : 'bg-white/5 text-[var(--ide-text-muted)] hover:text-white'"
+                  :class="selectedCategory === 'all' ? 'bg-atlas-accent/28 text-white font-600' : 'bg-white/5 text-[var(--ide-text-muted)] hover:text-white'"
                   @click="selectedCategory = 'all'"
                 >
                   全部专业
@@ -692,7 +692,7 @@ onBeforeUnmount(() => {
                   :key="cat.key"
                   type="button"
                   class="px-2 py-1 rounded text-[11px] border-0 cursor-pointer"
-                  :class="selectedCategory === cat.key ? 'bg-[#2b74ff]/28 text-white font-600' : 'bg-white/5 text-[var(--ide-text-muted)] hover:text-white'"
+                  :class="selectedCategory === cat.key ? 'bg-atlas-accent/28 text-white font-600' : 'bg-white/5 text-[var(--ide-text-muted)] hover:text-white'"
                   @click="selectedCategory = cat.key"
                 >
                   {{ cat.label }}
@@ -712,6 +712,16 @@ onBeforeUnmount(() => {
           <!-- 机电设备控制卡片网格 -->
           <div v-if="activeTab === 'devices'" class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-2.5">
             <div
+              v-if="filteredDevices.length === 0"
+              class="col-span-full twin-empty rounded-[10px] border border-solid border-[var(--atlas-line)] bg-[var(--atlas-raised)]"
+            >
+              <strong>当前场景没有可控机电设备</strong>
+              <span>设备清单来自场景文档。先到「场景编辑器」添加设备，或切换到「隧道土建设施」查看既有设施。</span>
+              <button type="button" class="twin-action-btn mt-1" @click="navigateTo('studio')">
+                打开场景编辑器
+              </button>
+            </div>
+            <div
               v-for="dev in filteredDevices"
               :key="dev.id"
               class="p-3 rounded-[10px] bg-white/4 border border-solid border-white/10 space-y-2.5"
@@ -719,9 +729,9 @@ onBeforeUnmount(() => {
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5">
-                    <StudioIcon :name="deviceIconName(dev.kind)" :size="14" class="text-[#7eb0ff] shrink-0" />
-                    <span class="text-[12.5px] font-600 text-white truncate">{{ dev.name }}</span>
-                    <span class="text-[10.5px] text-[var(--ide-text-muted)] tabular shrink-0">{{ dev.code }}</span>
+                    <StudioIcon :name="deviceIconName(dev.kind)" :size="14" class="text-atlas-accent shrink-0" />
+                    <span class="text-[13px] font-600 text-white truncate">{{ dev.name }}</span>
+                    <span class="text-[11px] text-[var(--ide-text-muted)] tabular shrink-0">{{ dev.code }}</span>
                   </div>
                   <div class="mt-0.5 text-[11px] text-[var(--ide-text-secondary)] tabular">
                     {{ boreMap.get(dev.boreId)?.name ?? '洞筒' }} · {{ formatDeviceChainage(dev.boreId, dev.station) }}
@@ -730,7 +740,7 @@ onBeforeUnmount(() => {
                 <div class="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    class="px-2 py-0.5 rounded-[6px] bg-[#2b74ff]/20 hover:bg-[#2b74ff]/38 border border-solid border-[#4ea8ff]/45 text-[#9bc5ff] text-[10.5px] cursor-pointer flex items-center gap-1 transition"
+                    class="px-2 py-0.5 rounded-[6px] bg-atlas-accent/20 hover:bg-atlas-accent/38 border border-solid border-atlas-accent/45 text-atlas-accent text-[11px] cursor-pointer flex items-center gap-1 transition-colors"
                     title="立即在 3D 大屏中飞镜定位并高亮该设备"
                     @click="sendFocusTarget('device', { targetId: dev.id, label: `${dev.name} (${dev.code})` })"
                   >
@@ -782,10 +792,10 @@ onBeforeUnmount(() => {
                     ] as const"
                     :key="sc.v"
                     type="button"
-                    class="py-1 rounded text-[10.5px] border border-solid cursor-pointer"
+                    class="py-1 rounded text-[11px] border border-solid cursor-pointer"
                     :class="
                       (dev.params?.vmsScroll ?? 'none') === sc.v
-                        ? 'bg-[#2b74ff]/28 border-[#4ea8ff] text-white font-600'
+                        ? 'bg-atlas-accent/28 border-atlas-accent text-white font-600'
                         : 'bg-white/4 border-white/10 text-[var(--ide-text-muted)]'
                     "
                     @click="sendDevicePatch(dev.id, { vmsScroll: sc.v as VmsScrollMode })"
@@ -845,7 +855,7 @@ onBeforeUnmount(() => {
                     inactive-text="关闭"
                     @update:model-value="(v: unknown) => sendDevicePatch(dev.id, { enabled: Boolean(v) })"
                   />
-                  <span class="text-[11.5px] text-white tabular">
+                  <span class="text-[12px] text-white tabular">
                     亮度 {{ Math.round((dev.params?.lightIntensity ?? 1) * 100) }}%
                   </span>
                 </div>
@@ -889,7 +899,7 @@ onBeforeUnmount(() => {
                   class="py-1 rounded text-[11px] border border-solid cursor-pointer"
                   :class="
                     (dev.params?.signalState ?? 'green') === sig.v
-                      ? 'bg-[#2b74ff]/28 border-[#4ea8ff] text-white font-600'
+                      ? 'bg-atlas-accent/28 border-atlas-accent text-white font-600'
                       : 'bg-white/4 border-white/10 text-[var(--ide-text-muted)]'
                   "
                   @click="sendDevicePatch(dev.id, { signalState: sig.v as TrafficSignalState })"
@@ -924,13 +934,13 @@ onBeforeUnmount(() => {
               class="p-3 rounded-[10px] bg-white/4 border border-solid border-white/10 flex items-center justify-between gap-2"
             >
               <div class="min-w-0">
-                <div class="text-[12.5px] font-600 text-white truncate">{{ fac.name }}</div>
+                <div class="text-[13px] font-600 text-white truncate">{{ fac.name }}</div>
                 <div class="text-[11px] text-[var(--ide-text-muted)]">{{ fac.type }}</div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  class="px-2 py-0.5 rounded-[6px] bg-[#2b74ff]/20 hover:bg-[#2b74ff]/38 border border-solid border-[#4ea8ff]/45 text-[#9bc5ff] text-[10.5px] cursor-pointer flex items-center gap-1 transition"
+                  class="px-2 py-0.5 rounded-[6px] bg-atlas-accent/20 hover:bg-atlas-accent/38 border border-solid border-atlas-accent/45 text-atlas-accent text-[11px] cursor-pointer flex items-center gap-1 transition-colors"
                   title="立即在 3D 大屏中飞镜定位并高亮该设施"
                   @click="sendFocusTarget('facility', { targetId: fac.id, label: fac.name })"
                 >
@@ -951,11 +961,11 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 右侧：实时指令下发与 3D 端执行回执日志 -->
-      <aside class="hidden lg:flex w-[300px] shrink-0 flex-col bg-[#0f1625] border-0 border-l border-solid border-[#23314a]">
+      <aside class="hidden lg:flex w-[300px] shrink-0 flex-col bg-atlas-shell border-0 border-l border-solid border-atlas-line">
         <div class="px-3.5 py-2.5 border-0 border-b border-solid border-white/8 flex items-center justify-between">
           <div class="flex items-center gap-1.5">
-            <StudioIcon name="activity" :size="13" class="text-[#7eb0ff]" />
-            <h2 class="m-0 text-[12.5px] font-600 text-white">实时指令回执日志</h2>
+            <StudioIcon name="activity" :size="13" class="text-atlas-accent" />
+            <h2 class="m-0 text-[13px] font-600 text-white">实时指令回执日志</h2>
           </div>
           <button
             v-if="commandLogs.length > 0"
@@ -970,7 +980,7 @@ onBeforeUnmount(() => {
         <div class="flex-1 overflow-y-auto studio-scroll p-2.5 space-y-2">
           <div
             v-if="commandLogs.length === 0"
-            class="p-4 text-center text-[11.5px] text-[var(--ide-text-muted)] leading-relaxed"
+            class="p-4 text-center text-[12px] text-[var(--ide-text-muted)] leading-relaxed"
           >
             点击左侧任意设备、天气或应急预案后，将通过
             <strong class="text-white">{{ connectionInfo.mode === 'ws' ? 'WebSocket' : 'BroadcastChannel' }}</strong>
@@ -980,22 +990,22 @@ onBeforeUnmount(() => {
           <div
             v-for="log in commandLogs"
             :key="log.id"
-            class="p-2.5 rounded-[8px] bg-white/4 border border-solid border-white/8 space-y-1 text-[11px]"
+            class="p-2.5 rounded-[6px] bg-white/4 border border-solid border-white/8 space-y-1 text-[11px]"
           >
             <div class="flex items-center justify-between gap-2">
               <span
-                class="px-1.5 py-0.2 rounded text-[10px] font-600"
+                class="px-1.5 py-0.2 rounded text-[11px] font-600"
                 :class="
                   log.status === 'acked'
-                    ? 'bg-[#34c98e]/20 text-[#7ee8bd]'
+                    ? 'bg-atlas-ok/20 text-atlas-ok'
                     : log.status === 'sent'
-                      ? 'bg-[#2b74ff]/22 text-[#8bb8ff]'
-                      : 'bg-[#e5484d]/25 text-[#ff9994]'
+                      ? 'bg-atlas-accent/22 text-atlas-accent'
+                      : 'bg-atlas-danger/25 text-atlas-danger'
                 "
               >
                 {{ log.status === 'acked' ? '3D 已生效' : log.status === 'sent' ? '已下发' : '未送达' }}
               </span>
-              <span class="text-[10px] text-[var(--ide-text-muted)] tabular">{{ log.time }}</span>
+              <span class="text-[11px] text-[var(--ide-text-muted)] tabular">{{ log.time }}</span>
             </div>
             <div class="text-[var(--ide-text)] leading-snug">{{ log.summary }}</div>
           </div>

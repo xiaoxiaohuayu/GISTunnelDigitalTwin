@@ -5,25 +5,26 @@
  */
 
 .studio-shell {
-  --ide-bg: #0e1219;
-  --ide-rail: #121620;
-  --ide-bar: #151a25;
-  --ide-panel: #161c27;
-  --ide-subbar: #131822;
-  --ide-surface: #1c2332;
-  --ide-surface-hover: #242d40;
-  --ide-surface-active: rgba(43, 116, 255, 0.2);
-  --ide-border: #252e40;
-  --ide-border-subtle: #1e2636;
-  --ide-primary: #2b74ff;
-  --ide-primary-hover: #4285ff;
-  --ide-text: #eef3fb;
-  --ide-text-secondary: #a4b3ca;
-  --ide-text-muted: #70829e;
-  --ide-green: #34c98e;
-  --ide-amber: #f0b15b;
-  --ide-red: #f06e64;
-  --ide-focus-ring: 0 0 0 2px #0e1219, 0 0 0 4px rgba(43, 116, 255, 0.8);
+  /* 与 theme-command.css 的 atlas 令牌同源，改一处即可全站生效 */
+  --ide-bg: #0a1122;
+  --ide-rail: #0b1325;
+  --ide-bar: #0c1529;
+  --ide-panel: #0d1730;
+  --ide-subbar: #0b1325;
+  --ide-surface: #131f3a;
+  --ide-surface-hover: #182643;
+  --ide-surface-active: rgba(95, 169, 240, 0.16);
+  --ide-border: #1e2c47;
+  --ide-border-subtle: #17233b;
+  --ide-primary: #5fa9f0;
+  --ide-primary-hover: #7cbbf7;
+  --ide-text: #e8f0fb;
+  --ide-text-secondary: #a9bed8;
+  --ide-text-muted: #7489a6;
+  --ide-green: #46c98e;
+  --ide-amber: #e0a23d;
+  --ide-red: #dc5a4f;
+  --ide-focus-ring: 0 0 0 2px #0a1122, 0 0 0 4px rgba(95, 169, 240, 0.85);
 
   background: var(--ide-bg);
   color: var(--ide-text);
@@ -178,14 +179,14 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border-radius: 7px;
-  border: 1px solid var(--ide-border-subtle);
-  background: #10151f;
+  padding: 0;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
 }
 
 .studio-segmented .studio-tool-btn {
-  border-radius: 5px;
+  border-radius: 6px;
 }
 
 /* ── Iconify 图标统一基类 ───────────────────────────────────────────────── */

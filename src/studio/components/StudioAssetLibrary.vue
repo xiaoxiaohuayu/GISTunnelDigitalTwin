@@ -125,7 +125,7 @@ const deviceGroups = computed(() => {
       <!-- 面板标题与搜索 -->
       <div class="px-3 pt-2.5 pb-2.5 border-0 border-b border-solid border-[var(--ide-border-subtle)] space-y-2 shrink-0">
         <div class="flex items-center justify-between gap-2">
-          <h2 class="m-0 flex items-center gap-1.5 text-[12.5px] font-600 text-[var(--ide-text)]">
+          <h2 class="m-0 flex items-center gap-1.5 text-[13px] font-600 text-[var(--ide-text)]">
             {{
               activeRail === 'facilities'
                 ? '土建设施库'
@@ -156,7 +156,7 @@ const deviceGroups = computed(() => {
             type="search"
             :placeholder="activeRail === 'facilities' ? '搜索土建设施…' : '搜索机电设备…'"
             :aria-label="activeRail === 'facilities' ? '搜索土建设施' : '搜索机电设备'"
-            class="studio-search w-full h-[30px] pl-8 pr-7 rounded-[6px] bg-[#10151f] border border-solid border-[#273144] text-[12px] text-[var(--ide-text)] placeholder:text-[var(--ide-text-muted)] box-border"
+            class="studio-search w-full h-[30px] pl-8 pr-7 rounded-[6px] bg-atlas-raised border border-solid border-[#273144] text-[12px] text-[var(--ide-text)] placeholder:text-[var(--ide-text-muted)] box-border"
           />
           <button
             v-if="searchQuery"
@@ -176,7 +176,7 @@ const deviceGroups = computed(() => {
         <template v-if="activeRail === 'facilities'">
           <div
             v-if="facilityGroups.length === 0"
-            class="px-3 py-6 text-center space-y-2 rounded-[8px] border border-dashed border-[var(--ide-border)]"
+            class="px-3 py-6 text-center space-y-2 rounded-[6px] border border-dashed border-[var(--ide-border)]"
           >
             <p class="m-0 text-[12px] text-[var(--ide-text-muted)]">
               未找到匹配「{{ searchQuery }}」的设施
@@ -240,20 +240,20 @@ const deviceGroups = computed(() => {
         <!-- 2. 机电设备库（按专业分组的图标卡片网格） -->
         <template v-else-if="activeRail === 'devices'">
           <!-- 当前布设洞筒切换器：支持「跟随视角」或手动锁定到指定洞筒 -->
-          <div class="p-2 rounded-[7px] bg-[#10151f] border border-solid border-[#252f42] space-y-1.5">
+          <div class="p-2 rounded-[6px] bg-atlas-raised border border-solid border-atlas-line space-y-1.5">
             <div class="flex items-center justify-between gap-1">
               <span class="text-[11px] font-600 text-[var(--ide-text-secondary)]">当前布设洞筒</span>
-              <span class="text-[10px] text-[var(--ide-text-muted)]">
+              <span class="text-[11px] text-[var(--ide-text-muted)]">
                 {{ targetBoreId === 'auto' ? '跟随 3D 视角' : '已锁定目标洞' }}
               </span>
             </div>
             <div class="flex flex-wrap gap-1">
               <button
                 type="button"
-                class="px-2 py-1 rounded-[5px] text-[11px] border border-solid cursor-pointer transition"
+                class="px-2 py-1 rounded-[4px] text-[11px] border border-solid cursor-pointer transition-colors"
                 :class="
                   targetBoreId === 'auto'
-                    ? 'bg-[#2b74ff]/24 border-[#4ea8ff]/65 text-white font-600'
+                    ? 'bg-atlas-accent/24 border-atlas-accent/65 text-white font-600'
                     : 'bg-white/4 border-white/10 text-[var(--ide-text-muted)] hover:bg-white/10'
                 "
                 @click="emit('update:targetBoreId', 'auto')"
@@ -264,10 +264,10 @@ const deviceGroups = computed(() => {
                 v-for="bore in doc.tunnel.bores"
                 :key="bore.id"
                 type="button"
-                class="px-2 py-1 rounded-[5px] text-[11px] border border-solid cursor-pointer transition truncate max-w-[105px]"
+                class="px-2 py-1 rounded-[4px] text-[11px] border border-solid cursor-pointer transition-colors truncate max-w-[105px]"
                 :class="
                   targetBoreId === bore.id
-                    ? 'bg-[#2b74ff]/24 border-[#4ea8ff]/65 text-white font-600'
+                    ? 'bg-atlas-accent/24 border-atlas-accent/65 text-white font-600'
                     : 'bg-white/4 border-white/10 text-[var(--ide-text-muted)] hover:bg-white/10'
                 "
                 :title="`点击锁定：后续新增设备均落入「${bore.name}」`"
@@ -280,7 +280,7 @@ const deviceGroups = computed(() => {
 
           <div
             v-if="deviceGroups.length === 0"
-            class="px-3 py-6 text-center space-y-2 rounded-[8px] border border-dashed border-[var(--ide-border)]"
+            class="px-3 py-6 text-center space-y-2 rounded-[6px] border border-dashed border-[var(--ide-border)]"
           >
             <p class="m-0 text-[12px] text-[var(--ide-text-muted)]">
               未找到匹配「{{ searchQuery }}」的机电设备
@@ -344,7 +344,7 @@ const deviceGroups = computed(() => {
         <!-- 3. 隧道结构快捷入口 -->
         <template v-else>
           <section class="space-y-2">
-            <div class="px-1 text-[11.5px] font-600 text-[var(--ide-text-secondary)]">
+            <div class="px-1 text-[12px] font-600 text-[var(--ide-text-secondary)]">
               核心结构编辑
             </div>
             <div class="grid grid-cols-2 gap-1.5">
