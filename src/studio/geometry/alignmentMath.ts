@@ -1,4 +1,4 @@
-import type { GeoPoint, TunnelBodyConfig, TunnelBoreConfig } from '../schema/tunnelSchema'
+import type { GeoPoint, TunnelBodyConfig, TunnelBoreConfig, VerticalProfileMode } from '../schema/tunnelSchema'
 import { buildCenterlineAlignment } from './centerlineMath.ts'
 
 const EARTH_RADIUS_METERS = 6_378_137
@@ -40,9 +40,12 @@ export function computeAlignmentMetrics(
   start: GeoPoint,
   end: GeoPoint,
   controlPoints?: readonly GeoPoint[],
+  verticalProfileMode: VerticalProfileMode = 'linear',
 ): TunnelAlignmentMetrics {
   if (controlPoints && controlPoints.length > 0) {
-    const alignment = buildCenterlineAlignment(start, end, controlPoints, 2)
+    const alignment = buildCenterlineAlignment(start, end, controlPoints, 2, {
+      verticalProfileMode,
+    })
     return {
       horizontalLength: alignment.horizontalLength,
       slopeLength: alignment.slopeLength,
@@ -92,11 +95,16 @@ export function computeAlignmentMetrics(
   }
 }
 
-/** 快捷计算整条隧道配置（含中间控制点）的轴线几何指标 */
+/** 快捷计算整条隧道配置（含中间控制点与纵断面模式）的轴线几何指标 */
 export function computeTunnelAlignmentMetrics(
-  tunnel: Pick<TunnelBodyConfig, 'startPoint' | 'endPoint' | 'controlPoints'>,
+  tunnel: Pick<TunnelBodyConfig, 'startPoint' | 'endPoint' | 'controlPoints' | 'verticalProfileMode'>,
 ): TunnelAlignmentMetrics {
-  return computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints)
+  return computeAlignmentMetrics(
+    tunnel.startPoint,
+    tunnel.endPoint,
+    tunnel.controlPoints,
+    tunnel.verticalProfileMode ?? 'linear',
+  )
 }
 
 /**

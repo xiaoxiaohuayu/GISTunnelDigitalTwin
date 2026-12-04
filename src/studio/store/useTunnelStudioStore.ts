@@ -13,6 +13,7 @@ import {
   type TunnelSceneDocument,
   type TunnelUnitDocument,
   type TunnelWallConfig,
+  type VerticalProfileMode,
 } from '../schema/tunnelSchema'
 import {
   createDefaultSceneDocument,
@@ -23,6 +24,7 @@ import {
 import { computeEndPointFromVector, computeTunnelAlignmentMetrics } from '../geometry/alignmentMath'
 import {
   createMidpointControlPoint,
+  flattenControlPointElevations,
   generatePresetControlPoints,
   type CenterlinePresetKind,
 } from '../geometry/centerlineMath'
@@ -31,6 +33,8 @@ import {
   computeContinuedTunnelGeometry,
   computeTunnelGroupSummary,
   resolveConnectorGeometry,
+  smoothTunnelGroupVerticalProfile,
+  type GroupVerticalSmoothMode,
 } from '../geometry/tunnelGroupMath'
 import { createFacilityByType } from '../registry/facilityRegistry'
 import type { DeviceKind, TunnelDeviceItem } from '../devices/deviceSchema'
@@ -95,6 +99,50 @@ function hydrateActiveTunnelFromGroup(draft: TunnelSceneDocument, targetId: stri
   return true
 }
 
+/** 识别旧版默认演示存档（103.56 平地版或 3 号隧道东端露头过渡版），自动迁移到最新实测山峰-山谷走廊选址，保留用户设施与设备 */
+function migrateLegacyFlatDefaultElevations(doc: TunnelSceneDocument): boolean {
+  const tunnels = doc.group?.tunnels
+  if (doc.id !== 'studio-tunnel-group-01' || !tunnels || tunnels.length === 0) return false
+  const first = tunnels[0]!
+  const isLegacyDefaultOrigin =
+    Math.abs(first.tunnel.startPoint.longitude - 103.56) < 0.001 &&
+    Math.abs(first.tunnel.startPoint.latitude - 30.91) < 0.001
+  const third = tunnels.find(u => u.id === 'tunnel-c')
+  const bridgeConn = (doc.group?.connectors ?? []).find(c => c.id === 'conn-a-b')
+  const isTransitionGoldenDraft =
+    Math.abs(first.tunnel.startPoint.longitude - 103.545) < 0.002 &&
+    Math.abs(first.tunnel.startPoint.latitude - 30.941) < 0.002 &&
+    (third?.tunnel.endApproachLength === 240 ||
+      bridgeConn?.gapMeters === 330 ||
+      bridgeConn?.gapMeters === 375 ||
+      bridgeConn?.gapMeters === 410)
+  if (!isLegacyDefaultOrigin && !isTransitionGoldenDraft) return false
+
+  const fresh = createDefaultSceneDocument()
+  const freshMap = new Map((fresh.group?.tunnels ?? []).map(u => [u.id, u]))
+  for (const unit of tunnels) {
+    const template = freshMap.get(unit.id)
+    if (!template) continue
+    unit.tunnel.verticalProfileMode = 'linear'
+    unit.tunnel.startPoint = { ...template.tunnel.startPoint }
+    unit.tunnel.endPoint = { ...template.tunnel.endPoint }
+    unit.tunnel.controlPoints = JSON.parse(JSON.stringify(template.tunnel.controlPoints ?? []))
+    unit.tunnel.startApproachLength = template.tunnel.startApproachLength
+    unit.tunnel.endApproachLength = template.tunnel.endApproachLength
+  }
+  const freshConnMap = new Map((fresh.group?.connectors ?? []).map(c => [c.id, c]))
+  for (const conn of doc.group?.connectors ?? []) {
+    const templateConn = freshConnMap.get(conn.id)
+    if (!templateConn) continue
+    conn.name = templateConn.name
+    conn.gapMeters = templateConn.gapMeters
+    conn.structureType = templateConn.structureType
+    conn.controlPoints = []
+  }
+  hydrateActiveTunnelFromGroup(doc, doc.group!.activeTunnelId)
+  return true
+}
+
 function loadInitialDocument(): TunnelSceneDocument {
   if (typeof window === 'undefined') return createDefaultSceneDocument()
   try {
@@ -104,6 +152,9 @@ function loadInitialDocument(): TunnelSceneDocument {
     if (parsed && parsed.schemaVersion === STUDIO_SCHEMA_VERSION && parsed.tunnel && parsed.wall && Array.isArray(parsed.facilities)) {
       const normalized = ensureTunnelGroup(parsed as TunnelSceneDocument)
       syncActiveTunnelIntoGroup(normalized)
+      if (migrateLegacyFlatDefaultElevations(normalized)) {
+        persistDocument(normalized)
+      }
       return normalized
     }
   } catch {
@@ -508,7 +559,7 @@ export function useTunnelStudioStore() {
     return created
   }
 
-  /** 移动连接段中线上的指定控制点（两端洞门与前后隧道锚定，只更新中间弯道点） */
+  /** 移动连接段中线上的指定控制点（两端洞门与前后隧道锚定，高程自动按洞门线性纵坡顺接） */
   function moveConnectorControlPoint(connectorId: string, key: string, nextPoint: GeoPoint): void {
     if (key === 'start' || key === 'end') return
     commitMutation(draft => {
@@ -520,6 +571,16 @@ export function useTunnelStudioStore() {
       target.longitude = Number(nextPoint.longitude.toFixed(6))
       target.latitude = Number(nextPoint.latitude.toFixed(6))
       target.elevation = Number(nextPoint.elevation.toFixed(2))
+      const fromUnit = group.tunnels.find(t => t.id === conn.fromTunnelId)
+      const toUnit = group.tunnels.find(t => t.id === conn.toTunnelId)
+      if (fromUnit && toUnit) {
+        const geom = resolveConnectorGeometry(fromUnit.tunnel, toUnit.tunnel, conn.structureType)
+        conn.controlPoints = flattenControlPointElevations(
+          geom.startGeo,
+          geom.endGeo,
+          conn.controlPoints,
+        )
+      }
     })
   }
 
@@ -718,8 +779,71 @@ export function useTunnelStudioStore() {
   /** 一次性应用隧道本体配置（用于编辑面板“应用配置”按钮，避免逐字触发 3D 重建） */
   function applyTunnelBodyConfig(nextTunnel: TunnelSceneDocument['tunnel']): void {
     commitMutation(draft => {
-      draft.tunnel = JSON.parse(JSON.stringify(nextTunnel)) as TunnelSceneDocument['tunnel']
+      const cloned = JSON.parse(JSON.stringify(nextTunnel)) as TunnelSceneDocument['tunnel']
+      if ((cloned.verticalProfileMode ?? 'linear') === 'linear' && cloned.controlPoints?.length) {
+        cloned.controlPoints = flattenControlPointElevations(
+          cloned.startPoint,
+          cloned.endPoint,
+          cloned.controlPoints,
+        )
+      }
+      draft.tunnel = cloned
     })
+  }
+
+  /** 切换当前隧道的纵断面模式（切至恒定纵坡时自动按起止高程拉平中间控制点） */
+  function setVerticalProfileMode(mode: VerticalProfileMode): void {
+    commitMutation(draft => {
+      draft.tunnel.verticalProfileMode = mode
+      if (mode === 'linear' && draft.tunnel.controlPoints?.length) {
+        draft.tunnel.controlPoints = flattenControlPointElevations(
+          draft.tunnel.startPoint,
+          draft.tunnel.endPoint,
+          draft.tunnel.controlPoints,
+        )
+      }
+    })
+  }
+
+  /** 一键按起止高程拉平当前隧道所有中间控制点高程并启用平纵分离 */
+  function flattenActiveTunnelElevations(): void {
+    setVerticalProfileMode('linear')
+  }
+
+  /** 应用实测地形标定后的整组隧道群高程（支持一步撤销） */
+  function applyCalibratedGroupVerticalProfile(
+    nextTunnels: readonly TunnelUnitDocument[],
+    nextConnectors: readonly TunnelConnectorConfig[],
+  ): void {
+    commitMutation(draft => {
+      syncActiveTunnelIntoGroup(draft)
+      const group = ensureTunnelGroup(draft).group!
+      group.tunnels = JSON.parse(JSON.stringify(nextTunnels)) as TunnelUnitDocument[]
+      group.connectors = JSON.parse(JSON.stringify(nextConnectors)) as TunnelConnectorConfig[]
+      hydrateActiveTunnelFromGroup(draft, group.activeTunnelId)
+    })
+  }
+
+  /** 一键顺平整个隧道群纵断面（消除相邻隧道高程跳变与洞身波浪起伏，支持一步撤销） */
+  function smoothGroupVerticalProfile(
+    mode: GroupVerticalSmoothMode = 'uniform_grade',
+  ): { gradePercent: number; startElevation: number; endElevation: number; tunnelCount: number } {
+    let summary = { gradePercent: 0, startElevation: 0, endElevation: 0, tunnelCount: 1 }
+    commitMutation(draft => {
+      syncActiveTunnelIntoGroup(draft)
+      const group = ensureTunnelGroup(draft).group!
+      const result = smoothTunnelGroupVerticalProfile(group.tunnels, group.connectors, { mode })
+      group.tunnels = result.tunnels
+      group.connectors = result.connectors
+      hydrateActiveTunnelFromGroup(draft, group.activeTunnelId)
+      summary = {
+        gradePercent: result.gradePercent,
+        startElevation: result.startElevation,
+        endElevation: result.endElevation,
+        tunnelCount: group.tunnels.length,
+      }
+    })
+    return summary
   }
 
   function updatePortalArch(patch: Partial<TunnelSceneDocument['tunnel']['portalArch']>): void {
@@ -731,6 +855,13 @@ export function useTunnelStudioStore() {
   function updateGeoPoint(which: 'startPoint' | 'endPoint', patch: Partial<GeoPoint>): void {
     commitMutation(draft => {
       Object.assign(draft.tunnel[which], patch)
+      if ((draft.tunnel.verticalProfileMode ?? 'linear') === 'linear' && draft.tunnel.controlPoints?.length) {
+        draft.tunnel.controlPoints = flattenControlPointElevations(
+          draft.tunnel.startPoint,
+          draft.tunnel.endPoint,
+          draft.tunnel.controlPoints,
+        )
+      }
     })
   }
 
@@ -759,7 +890,10 @@ export function useTunnelStudioStore() {
     commitMutation(draft => {
       const list = draft.tunnel.controlPoints ? [...draft.tunnel.controlPoints] : []
       list.splice(safeSeg, 0, newPoint)
-      draft.tunnel.controlPoints = list
+      draft.tunnel.controlPoints =
+        (draft.tunnel.verticalProfileMode ?? 'linear') === 'linear'
+          ? flattenControlPointElevations(draft.tunnel.startPoint, draft.tunnel.endPoint, list)
+          : list
     })
     return newPoint
   }
@@ -779,6 +913,13 @@ export function useTunnelStudioStore() {
           target.elevation = nextPoint.elevation
         }
       }
+      if ((draft.tunnel.verticalProfileMode ?? 'linear') === 'linear' && draft.tunnel.controlPoints?.length) {
+        draft.tunnel.controlPoints = flattenControlPointElevations(
+          draft.tunnel.startPoint,
+          draft.tunnel.endPoint,
+          draft.tunnel.controlPoints,
+        )
+      }
     })
   }
 
@@ -791,19 +932,25 @@ export function useTunnelStudioStore() {
     })
   }
 
-  /** 批量导入完整中线点列（首点作起点、末点作终点、中间点作弯曲控制点） */
+  /** 批量导入完整中线点列（首点作起点、末点作终点、中间点作弯曲控制点；默认按平纵分离拉平洞身高程） */
   function importCenterlinePoints(points: readonly GeoPoint[]): void {
     if (points.length < 2) return
     commitMutation(draft => {
       draft.tunnel.startPoint = { ...points[0]! }
       draft.tunnel.endPoint = { ...points[points.length - 1]! }
-      draft.tunnel.controlPoints = points.slice(1, -1).map((pt, idx) => ({
+      const rawMiddle: CenterlineControlPoint[] = points.slice(1, -1).map((pt, idx) => ({
         id: `cp-imp-${Date.now().toString(36)}-${idx + 1}`,
         label: `里程点 ${idx + 1}`,
         longitude: pt.longitude,
         latitude: pt.latitude,
         elevation: pt.elevation,
       }))
+      const mode = draft.tunnel.verticalProfileMode ?? 'linear'
+      draft.tunnel.verticalProfileMode = mode
+      draft.tunnel.controlPoints =
+        mode === 'linear'
+          ? flattenControlPointElevations(draft.tunnel.startPoint, draft.tunnel.endPoint, rawMiddle)
+          : rawMiddle
     })
   }
 
@@ -1314,6 +1461,10 @@ export function useTunnelStudioStore() {
     redo,
     updateTunnelBody,
     applyTunnelBodyConfig,
+    setVerticalProfileMode,
+    flattenActiveTunnelElevations,
+    smoothGroupVerticalProfile,
+    applyCalibratedGroupVerticalProfile,
     updatePortalArch,
     updateGeoPoint,
     applyCenterlinePreset,

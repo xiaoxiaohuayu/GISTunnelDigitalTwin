@@ -12,7 +12,6 @@ import {
   Axis,
   Cartesian2,
   Cartesian3,
-  ClippingPolygon,
   ConstantProperty,
   CustomShader,
   ImageMaterialProperty,
@@ -36,6 +35,7 @@ import {
   studioPortalNameLateral,
 } from './studioPortalGeometry'
 import { addStudioPortalLandscape } from './studioPortalLandscape'
+import { addStudioPortalExcavation } from './studioPortalExcavation'
 
 export interface StudioPortalSiteOptions {
   /** 自定义点击拾取 ID（供隧道群上下文隧道点击洞门切换目标） */
@@ -188,7 +188,7 @@ export async function addStudioPortalSite(
     const along = tube < 2 && survey.project ? studioPortalAlong(survey.project, end, (tube ^ end) === 0 ? -12 : 12) : 0
     return viewer.entities.add({
       show: false,
-      position: world(new Cartesian3(-1.59 + along, y, 9.45)),
+      position: world(new Cartesian3(-1.68 + along, y, 9.45)),
       orientation: Quaternion.fromRotationMatrix(Matrix4.getMatrix3(frame, new Matrix3())),
       plane: {
         plane: new Plane(new Cartesian3(-1, 0, 0), 0),
@@ -249,12 +249,17 @@ export async function addStudioPortalSite(
     }),
   )
 
-  // 暂时禁用洞口地形 ClippingPolygon 裁切：直接挖穿地球表面会透出 #0b1220 背景导致地形上出现黑色矩形空洞，后续地形调整时再统一处理
-  const excavations: ClippingPolygon[] = []
+  // 按文档 2.2 A/B/C：洞口局部精准地形裁剪 + 岩土侧壁/洞顶仰坡/底板补壁 + 洞门加宽挡土翼墙盖缝
+  const excavation = await addStudioPortalExcavation(viewer, survey, end, frame, {
+    compactFront: options.hideCrossover,
+  })
+  const excavations = excavation.clippingPolygons
+  let undergroundMode = false
 
   return {
     setNames,
     excavations,
+    excavationBox: excavation.excavationBox,
     frame,
     structures,
     setVisible(visible: boolean) {
@@ -264,9 +269,11 @@ export async function addStudioPortalSite(
       namePanels.forEach((panel, idx) => {
         panel.show = visible && Boolean(namePanelVisible[idx])
       })
+      excavation.setVisible(visible && !undergroundMode)
       if (!visible) landscape.setVisible(false)
     },
     dispose() {
+      excavation.dispose()
       landscape.dispose()
       if (!viewer.isDestroyed()) {
         if (viewer.scene.primitives.contains(structures)) viewer.scene.primitives.remove(structures)
@@ -292,7 +299,9 @@ export async function addStudioPortalSite(
       }
     },
     setUnderground(enabled: boolean) {
-      landscape.setVisible(!enabled)
+      undergroundMode = enabled
+      landscape.setVisible(!enabled && siteVisible)
+      excavation.setVisible(!enabled && siteVisible)
     },
   }
 }

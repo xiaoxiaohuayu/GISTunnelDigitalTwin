@@ -7,10 +7,12 @@ import {
   STUDIO_ATMOSPHERE_PRESETS,
   StudioCesiumEngine,
   type LiveTrafficPerfStats,
+  type RoamingScope,
+  type RoamingStateSnapshot,
+  type RoamingViewHeightMode,
   type StudioAtmosphereMode,
   type StudioCameraPreset,
   type StudioEnvironmentMode,
-  type StudioRoamingState,
 } from '../engine/StudioCesiumEngine'
 import {
   applyRealtimeCommand,
@@ -44,6 +46,7 @@ import type { TunnelFacilityItem } from '../schema/tunnelSchema'
 import { formatChainage } from '../geometry/alignmentMath'
 import DeviceControlPanel from '../components/DeviceControlPanel.vue'
 import StudioIcon, { type StudioIconName } from '../components/StudioIcon.vue'
+import StudioRoamingBar from '../components/StudioRoamingBar.vue'
 import '../studio-theme.css'
 
 const { navigateTo } = useAppRouter()
@@ -63,34 +66,9 @@ const atmosphereMenuRef = ref<HTMLDivElement | null>(null)
 const atmospherePopoverRef = ref<HTMLDivElement | null>(null)
 const atmospherePopoverStyle = ref<Record<string, string>>({})
 const isFullscreen = ref(false)
-
-// 第一人称隧道巡检漫游状态
-const roamingState = ref<StudioRoamingState>({
-  active: false,
-  playing: false,
-  tube: 0,
-  speed: 60,
-  distance: -180,
-  length: 1000,
-  minDistance: -180,
-  maxDistance: 1180,
-})
-const roamingSpeedOptions = [30, 60, 90, 120] as const
-
-const roamingProgress = computed(() => {
-  const span = Math.max(1, roamingState.value.maxDistance - roamingState.value.minDistance)
-  return Math.max(0, Math.min(1, (roamingState.value.distance - roamingState.value.minDistance) / span))
-})
-
-const roamingLocationText = computed(() => {
-  const s = roamingState.value.distance
-  const len = roamingState.value.length
-  const bore = effectiveDoc.value.tunnel.bores[roamingState.value.tube] ?? effectiveDoc.value.tunnel.bores[0]
-  if (s < -60) return `起点引道 · 距洞口 ${Math.round(-60 - s)} m`
-  if (s > len + 60) return `出口引道 · 出洞 ${Math.round(s - len - 60)} m`
-  const chainage = formatChainage((bore?.startChainage ?? 0) + Math.max(0, Math.min(len, s)))
-  return `洞内巡检 · ${chainage}`
-})
+const roamingState = ref<RoamingStateSnapshot | null>(null)
+const terrainExposureNotice = ref<{ worstExposure: number; summary: string } | null>(null)
+const isCalibratingTerrain = ref(false)
 
 function computePopoverStyle(anchorEl: HTMLElement | null, menuWidth: number): Record<string, string> {
   if (!anchorEl || typeof window === 'undefined') return {}
@@ -123,38 +101,6 @@ function toggleTrafficDensityMenu(): void {
     trafficDensityPopoverStyle.value = computePopoverStyle(trafficDensityMenuRef.value, 212)
   }
   trafficDensityMenuOpen.value = next
-}
-
-function toggleRoaming(): void {
-  if (roamingState.value.active) {
-    engine?.stopRoaming()
-  } else {
-    atmosphereMenuOpen.value = false
-    trafficDensityMenuOpen.value = false
-    engine?.startRoaming({ tube: roamingState.value.tube, speed: roamingState.value.speed })
-  }
-}
-
-function toggleRoamingPlaying(): void {
-  engine?.setRoamingPlaying(!roamingState.value.playing)
-}
-
-function setRoamingTube(tubeIndex: number): void {
-  engine?.updateRoamingOptions({ tube: tubeIndex })
-}
-
-function setRoamingSpeed(speed: number): void {
-  engine?.updateRoamingOptions({ speed })
-}
-
-function handleRoamingSeek(event: Event): void {
-  const target = event.target as HTMLInputElement | null
-  if (!target) return
-  engine?.seekRoaming(Number(target.value))
-}
-
-function closeRoaming(): void {
-  engine?.stopRoaming()
 }
 
 // 实时联动运行态（WebSocket / 本地 BroadcastChannel，不污染编辑器基准配置）
@@ -460,6 +406,87 @@ function initLiveOperations(): void {
   engine?.setLiveTrafficPaused(trafficPaused.value)
   engine?.setLiveTrafficDensity(trafficDensity.value)
   engine?.setLiveTrafficLodEnabled(trafficLodEnabled.value)
+}
+
+function toggleRoaming(): void {
+  if (!engine) return
+  if (roamingState.value?.active) {
+    engine.stopRoaming()
+  } else {
+    engine.startRoaming()
+  }
+}
+
+function handleRoamingTogglePlay(): void {
+  engine?.toggleRoamingPlay()
+}
+
+function handleRoamingStop(): void {
+  engine?.stopRoaming()
+}
+
+function handleRoamingSpeed(speedKmh: number): void {
+  engine?.setRoamingSpeed(speedKmh)
+}
+
+function handleRoamingProgress(ratio: number): void {
+  engine?.setRoamingProgress(ratio)
+}
+
+function handleRoamingBore(boreId: string): void {
+  engine?.setRoamingBore(boreId)
+}
+
+function handleRoamingScope(scope: RoamingScope): void {
+  engine?.setRoamingScope(scope)
+}
+
+function handleRoamingReversed(reversed: boolean): void {
+  engine?.setRoamingReversed(reversed)
+}
+
+function handleRoamingViewHeightMode(mode: RoamingViewHeightMode): void {
+  engine?.setRoamingViewHeightMode(mode)
+}
+
+function handleRoamingLoop(loop: boolean): void {
+  engine?.setRoamingLoop(loop)
+}
+
+async function runSilentTerrainCheck(): Promise<void> {
+  if (!engine || environmentMode.value !== 'terrain') return
+  const report = await engine.inspectTerrainProfile()
+  if (!report || !report.terrainAvailable || !report.hasAnyExposure) {
+    terrainExposureNotice.value = null
+    return
+  }
+  const exposedNames = report.reports
+    .filter(r => r.maxExposureMeters > 0.05)
+    .map(r => `${r.tunnelName}(露头 ${r.maxExposureMeters}m)`)
+  terrainExposureNotice.value = {
+    worstExposure: report.worstExposureMeters,
+    summary: exposedNames.join('、'),
+  }
+}
+
+async function handlePreviewAutoBuryTerrain(): Promise<void> {
+  if (!engine || isCalibratingTerrain.value) return
+  isCalibratingTerrain.value = true
+  try {
+    const calibrated = await engine.calibrateTerrainElevations({
+      minSafeCoverMeters: 6,
+      maxGradePercent: 3.0,
+    })
+    if (calibrated) {
+      store.applyCalibratedGroupVerticalProfile(calibrated.tunnels, calibrated.connectors)
+      terrainExposureNotice.value = null
+      showRealtimeToast(
+        `已按实测地形埋入山体（统一纵坡 ${calibrated.gradePercent}%，最小覆土 ${calibrated.afterMinCover}m）`,
+      )
+    }
+  } finally {
+    isCalibratingTerrain.value = false
+  }
 }
 
 function selectPreset(preset: StudioCameraPreset): void {
@@ -932,13 +959,27 @@ function handleKeydown(event: KeyboardEvent): void {
       trafficDensityMenuOpen.value = false
       return
     }
+    if (roamingState.value?.active) {
+      engine?.stopRoaming()
+      return
+    }
     if (selectedEntity.value) {
       closeEntityDetail()
       return
     }
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.code === 'Space' && roamingState.value?.active) {
+    event.preventDefault()
+    engine?.toggleRoamingPlay()
+    return
+  }
   const lower = event.key.toLowerCase()
+  if (lower === 'r') {
+    event.preventDefault()
+    toggleRoaming()
+    return
+  }
   if (lower === 'w' || lower === 'a' || lower === 's' || lower === 'd') {
     event.preventDefault()
     moveShiftHeld = event.shiftKey
@@ -1053,7 +1094,9 @@ onMounted(async () => {
           environmentMode.value = 'translucent'
           clippingNotice.value = '当前浏览器或显卡不支持洞口地形裁切，已自动切换为地下透视模式'
         }
+        roamingState.value = engine?.getRoamingState() ?? null
         initLiveOperations()
+        void runSilentTerrainCheck()
       },
       onError: message => {
         isLoading.value = false
@@ -1071,8 +1114,8 @@ onMounted(async () => {
       onSelectConnector: connectorId => {
         engine?.focusConnector(connectorId)
       },
-      onRoamingChange: state => {
-        roamingState.value = state
+      onRoamingStateChange: nextState => {
+        roamingState.value = nextState
       },
     },
     {
@@ -1887,108 +1930,25 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
-    <!-- 底部居中悬浮控制条：巡检漫游控制面板 + 视角预设 + 地形/透视切换 + 天气 + 车流/墙体 -->
+    <!-- 底部居中悬浮控制条：全群自动漫游控制条 + 视角预设 + 地形/透视切换 + 天气 + 车流/墙体 -->
     <div
       v-if="!isLoading && !errorMessage"
       class="pointer-events-none absolute bottom-4 inset-x-3 z-20 flex flex-col items-center gap-2"
     >
-      <!-- 第一人称巡检漫游悬浮控制条（开启巡检漫游后自动展开） -->
-      <aside
-        v-if="roamingState.active"
-        aria-label="巡检漫游控制条"
-        class="pointer-events-auto w-[560px] max-w-full px-3.5 py-2.5 rounded-[10px] bg-atlas-shell/94 backdrop-blur-md border border-solid border-atlas-accent/45 shadow-2xl space-y-2"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0">
-            <span
-              class="w-2 h-2 rounded-full shrink-0"
-              :class="roamingState.playing ? 'bg-atlas-ok animate-pulse' : 'bg-atlas-warn'"
-            />
-            <span class="text-[12.5px] font-600 text-white shrink-0">巡检漫游</span>
-            <span class="text-[11.5px] text-atlas-accent tabular truncate">{{ roamingLocationText }}</span>
-          </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              class="px-2.5 py-1 rounded-[6px] border border-solid text-[11.5px] font-600 cursor-pointer transition"
-              :class="
-                roamingState.playing
-                  ? 'border-atlas-warn/65 bg-atlas-warn/20 text-atlas-warn hover:bg-atlas-warn/30'
-                  : 'border-atlas-accent/65 bg-atlas-accent/25 text-white hover:bg-atlas-accent/38'
-              "
-              @click="toggleRoamingPlaying"
-            >
-              {{ roamingState.playing ? '暂停巡检' : '继续巡检' }}
-            </button>
-            <button
-              type="button"
-              class="w-6 h-6 rounded-[6px] border border-solid border-white/12 bg-white/5 hover:bg-white/14 text-[var(--ide-text-secondary)] hover:text-white cursor-pointer flex items-center justify-center"
-              aria-label="退出巡检漫游"
-              title="退出巡检漫游"
-              @click="closeRoaming"
-            >
-              <StudioIcon name="x" :size="12" />
-            </button>
-          </div>
-        </div>
-
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="flex items-center gap-1.5">
-            <span class="text-[11px] text-[var(--ide-text-muted)]">洞筒</span>
-            <div class="flex items-center gap-1">
-              <button
-                v-for="(bore, idx) in effectiveDoc.tunnel.bores"
-                :key="bore.id"
-                type="button"
-                class="px-2 py-0.5 rounded-[5px] border border-solid text-[11px] cursor-pointer transition"
-                :class="
-                  roamingState.tube === idx
-                    ? 'border-atlas-accent/70 bg-atlas-accent/24 text-white font-600'
-                    : 'border-white/10 bg-white/4 text-[var(--ide-text-secondary)] hover:bg-white/10'
-                "
-                @click="setRoamingTube(idx)"
-              >
-                {{ bore.name }}
-              </button>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-1.5">
-            <span class="text-[11px] text-[var(--ide-text-muted)]">车速</span>
-            <div class="flex items-center gap-1">
-              <button
-                v-for="spd in roamingSpeedOptions"
-                :key="spd"
-                type="button"
-                class="px-2 py-0.5 rounded-[5px] border border-solid text-[11px] tabular cursor-pointer transition"
-                :class="
-                  roamingState.speed === spd
-                    ? 'border-atlas-ok/70 bg-atlas-ok/20 text-[#9af7c4] font-600'
-                    : 'border-white/10 bg-white/4 text-[var(--ide-text-secondary)] hover:bg-white/10'
-                "
-                @click="setRoamingSpeed(spd)"
-              >
-                {{ spd }} km/h
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2.5 text-[11px] text-[var(--ide-text-muted)] tabular">
-          <span class="shrink-0">起点引道</span>
-          <input
-            type="range"
-            aria-label="巡检漫游线路进度"
-            class="flex-1 accent-[#4ea8ff] cursor-pointer h-1.5"
-            min="0"
-            max="1"
-            step="0.001"
-            :value="roamingProgress"
-            @input="handleRoamingSeek"
-          />
-          <span class="shrink-0">出口引道</span>
-        </div>
-      </aside>
+      <StudioRoamingBar
+        v-if="roamingState?.active"
+        class="pointer-events-auto"
+        :state="roamingState"
+        @toggle-play="handleRoamingTogglePlay"
+        @stop="handleRoamingStop"
+        @set-speed="handleRoamingSpeed"
+        @set-progress="handleRoamingProgress"
+        @set-bore="handleRoamingBore"
+        @set-scope="handleRoamingScope"
+        @set-reversed="handleRoamingReversed"
+        @set-view-height-mode="handleRoamingViewHeightMode"
+        @set-loop="handleRoamingLoop"
+      />
 
       <div
         class="pointer-events-auto twin-scene-dock"
@@ -2000,23 +1960,29 @@ onBeforeUnmount(() => {
             :key="preset.value"
             type="button"
             class="studio-tool-btn"
-            :class="{ 'studio-tool-btn--active': !roamingState.active && activePreset === preset.value }"
+            :class="{ 'studio-tool-btn--active': !roamingState?.active && activePreset === preset.value }"
             :title="`${preset.label} (快捷键 ${preset.key})`"
             @click="selectPreset(preset.value)"
           >
             <span>{{ preset.label }}</span>
           </button>
-          <button
-            type="button"
-            class="studio-tool-btn"
-            :class="{ 'studio-tool-btn--active': roamingState.active }"
-            title="开启或关闭第一人称隧道巡检漫游"
-            @click="toggleRoaming"
-          >
-            <StudioIcon name="eye" :size="13" />
-            <span>{{ roamingState.active ? '退出漫游' : '巡检漫游' }}</span>
-          </button>
         </div>
+
+        <span class="twin-dock-divider" aria-hidden="true" />
+
+        <!-- 隧道自动漫游入口 -->
+        <button
+          type="button"
+          class="studio-tool-btn studio-tool-btn--outlined"
+          :class="{
+            '!border-[#38e8c6]/70 !bg-[#0f3a2c] !text-[#8ef7e0] font-600': roamingState?.active,
+          }"
+          title="沿弯曲中线第一人称自动漫游（快捷键 R 开启/退出，Space 暂停）"
+          @click="toggleRoaming"
+        >
+          <StudioIcon name="navigation" :size="13" />
+          <span>{{ roamingState?.active ? '漫游中' : '隧道漫游' }}</span>
+        </button>
 
         <span class="twin-dock-divider" aria-hidden="true" />
 
@@ -2200,7 +2166,7 @@ onBeforeUnmount(() => {
       <div
         class="twin-hint rounded-full bg-atlas-shell/75 border border-solid border-atlas-line text-[11px] text-[var(--atlas-ink-3)]"
       >
-        左键平移 · 右键旋转 · 滚轮缩放 · WASD 移动视角（Shift 加速）· 快捷键 1–4 切换视角
+        左键平移 · 右键旋转 · 滚轮缩放 · WASD 移动（Shift 加速）· 快捷键 1–4 视角 · R 漫游 / Space 暂停
       </div>
     </div>
 
@@ -2220,6 +2186,34 @@ onBeforeUnmount(() => {
       >
         <StudioIcon name="crosshair" :size="11" />
         <span>立即定位</span>
+      </button>
+    </div>
+
+    <!-- 实景地形检测到隧道破土穿模时的一键防穿模提示条 -->
+    <div
+      v-if="terrainExposureNotice && environmentMode === 'terrain' && !isLoading"
+      role="status"
+      class="absolute top-[74px] left-1/2 -translate-x-1/2 z-20 px-3.5 py-2 rounded-[10px] bg-[#2e1a12]/94 backdrop-blur-md border border-solid border-[#f59e0b]/60 text-[12px] text-[#fde68a] flex items-center gap-2.5 shadow-2xl max-w-[calc(100vw-24px)]"
+    >
+      <StudioIcon name="alert" :size="14" class="text-[#f59e0b] shrink-0" />
+      <span class="truncate">
+        检测到隧道穿出地形：{{ terrainExposureNotice.summary }}
+      </span>
+      <button
+        type="button"
+        class="px-2.5 py-1 rounded-[6px] bg-[#f59e0b]/25 hover:bg-[#f59e0b]/40 border border-solid border-[#f59e0b]/70 text-[#fffbeb] text-[11px] font-600 cursor-pointer shrink-0 transition disabled:opacity-50"
+        :disabled="isCalibratingTerrain"
+        @click="handlePreviewAutoBuryTerrain"
+      >
+        {{ isCalibratingTerrain ? '标定中…' : '一键埋入山体防穿模' }}
+      </button>
+      <button
+        type="button"
+        class="studio-icon-btn"
+        aria-label="关闭穿模提示"
+        @click="terrainExposureNotice = null"
+      >
+        <StudioIcon name="x" :size="13" />
       </button>
     </div>
 

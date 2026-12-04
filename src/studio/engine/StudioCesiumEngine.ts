@@ -11,7 +11,9 @@ import {
   BoundingSphere,
   Cartesian2,
   Cartesian3,
+  Cartographic,
   CesiumTerrainProvider,
+  ClippingPolygonCollection,
   Color,
   createWorldImageryAsync,
   createWorldTerrainAsync,
@@ -25,7 +27,6 @@ import {
   ScreenSpaceEventHandler,
   ScreenSpaceEventType,
   SingleTileImageryProvider,
-  Transforms,
   UrlTemplateImageryProvider,
   VerticalOrigin,
   Viewer,
@@ -37,7 +38,7 @@ import type { Entity } from 'cesium'
 import type { ImageryProvider, TerrainProvider } from 'cesium'
 import { loadRuntimeConfig, type ImageryConfig, type TerrainConfig } from '../../config/runtimeConfig'
 import type { TunnelSurvey } from '../../types/tunnel'
-import { boreIndices, lanePositions, surveyFrameAt, surveyHeadingAt } from '../../engines/projectSurvey'
+import { boreIndices, surveyFrameAt, surveyHeadingAt } from '../../engines/projectSurvey'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import { addCameraGuard } from '../../engines/cameraGuard'
 import { addTunnelOrbitController, type TunnelOrbitController } from '../../engines/tunnelOrbitController'
@@ -49,7 +50,31 @@ import {
 } from './studioSelectionHighlight'
 import type { GeoPoint, TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
-import type { CenterlineAlignment } from '../geometry/centerlineMath'
+import { buildCenterlineAlignment, type CenterlineAlignment } from '../geometry/centerlineMath'
+import {
+  calibrateTunnelGroupToTerrain,
+  inspectTunnelGroupTerrainProfile,
+  type CalibratedGroupTerrainResult,
+  type GroupTerrainInspectionResult,
+} from './studioTerrainProfile'
+import { createFlattenedTerrainProvider } from './studioTerrainFlattener'
+import {
+  createStudioPortalWindowController,
+  type StudioPortalWindowController,
+} from './studioPortalWindow'
+import {
+  buildCorridorsSignature,
+  extractTunnelGroupFlattenCorridors,
+} from '../geometry/terrainFlattenMath'
+import {
+  createStudioRoamingController,
+  type RoamingScope,
+  type RoamingStateSnapshot,
+  type RoamingViewHeightMode,
+  type StudioRoamingController,
+} from './studioRoamingController'
+
+export type { RoamingScope, RoamingStateSnapshot, RoamingViewHeightMode }
 import {
   CENTERLINE_CP_PICK_PREFIX,
   CENTERLINE_INSERT_PICK_PREFIX,
@@ -122,25 +147,6 @@ export { STUDIO_ATMOSPHERE_PRESETS }
 export type { LiveTrafficPerfStats, StudioAtmosphereMode, StudioEnvironmentMode }
 export type StudioCameraPreset = 'overview' | 'group_overview' | 'start_portal' | 'end_portal' | 'interior'
 
-export interface StudioRoamingState {
-  /** 是否处于巡检漫游模式（控制漫游悬浮条显隐） */
-  active: boolean
-  /** 是否正在自动向前播放 */
-  playing: boolean
-  /** 当前漫游所在洞筒索引 */
-  tube: number
-  /** 巡检车速（km/h） */
-  speed: number
-  /** 当前所在里程（米，负值表示起点洞外引道，超出 length 表示出口引道） */
-  distance: number
-  /** 隧道主体长度（米） */
-  length: number
-  /** 漫游起点里程（米） */
-  minDistance: number
-  /** 漫游终点里程（米） */
-  maxDistance: number
-}
-
 export interface StudioEngineOptions {
   /** 渲染模式：editor（CAD 编辑） | preview（含地图与地形的实景预览） */
   mode?: 'editor' | 'preview'
@@ -165,7 +171,7 @@ export interface StudioEngineCallbacks {
   onSelectConnector?: (connectorId: string) => void
   onSelectConnectorDevice?: (connectorId: string, deviceId: string) => void
   onSelectConnectorFacility?: (connectorId: string, facilityId: string) => void
-  onRoamingChange?: (state: StudioRoamingState) => void
+  onRoamingStateChange?: (state: RoamingStateSnapshot) => void
 }
 
 async function buildImageryProvider(config: ImageryConfig): Promise<ImageryProvider> {
@@ -228,6 +234,7 @@ function portalStructureKey(doc: TunnelSceneDocument): string {
     startPoint: doc.tunnel.startPoint,
     endPoint: doc.tunnel.endPoint,
     controlPoints: doc.tunnel.controlPoints ?? [],
+    verticalProfileMode: doc.tunnel.verticalProfileMode ?? 'linear',
     bores: doc.tunnel.bores.map(
       ({ startPortalName: _s, endPortalName: _e, startChainage: _c, ...rest }) => rest,
     ),
@@ -282,6 +289,7 @@ function groupContextKey(doc: TunnelSceneDocument): string {
       startPoint: t.tunnel.startPoint,
       endPoint: t.tunnel.endPoint,
       controlPoints: t.tunnel.controlPoints ?? [],
+      verticalProfileMode: t.tunnel.verticalProfileMode ?? 'linear',
       bores: t.tunnel.bores,
       archColor: t.tunnel.portalArch.archColor,
       textColor: t.tunnel.portalArch.textColor,
@@ -294,10 +302,13 @@ function groupContextKey(doc: TunnelSceneDocument): string {
 
 export class StudioCesiumEngine {
   private viewer: Viewer | null = null
+  private rawTerrainProvider: TerrainProvider | null = null
+  private lastFlattenCorridorsSig = ''
   private clickHandler: ScreenSpaceEventHandler | null = null
   private resizeObserver: ResizeObserver | null = null
   private cameraGuard: ReturnType<typeof addCameraGuard> | null = null
   private orbit: TunnelOrbitController | null = null
+  private roaming: StudioRoamingController | null = null
   private tunnelModel: StudioTunnelModelHandle | null = null
   private portalBoards: StudioPortalBoardsHandle | null = null
   private trafficSigns: StudioPortalTrafficSignsHandle | null = null
@@ -328,7 +339,16 @@ export class StudioCesiumEngine {
   private selectedControlPointKey: CenterlinePointKey | null = null
   private editingConnectorId: string | null = null
   private groupContext: StudioTunnelGroupHandle | null = null
+  private portalWindows: StudioPortalWindowController | null = null
   private groupContextVisible = true
+  private groupEnvelopeCache: Array<{
+    alignment: CenterlineAlignment
+    minLat: number
+    maxLat: number
+    archCrownHeight: number
+  }> = []
+  private cameraInsideTunnel = false
+  private stopInteriorTerrainBypass: (() => void) | null = null
   private lastGroupContextKey = ''
   private lastPortalKey = ''
   private lastInteriorKey = ''
@@ -339,14 +359,6 @@ export class StudioCesiumEngine {
   private environmentMode: StudioEnvironmentMode = 'grid'
   private atmosphereMode: StudioAtmosphereMode = 'sunny'
   private wallsVisible = true
-  private roamingActive = false
-  private roamingPlaying = false
-  private roamingTube = 0
-  private roamingSpeed = 60
-  private roamingDistance = -180
-  private roamingRafId: number | null = null
-  private roamingLastFrameTs = 0
-  private roamingLastReportTs = 0
   private callbacks: StudioEngineCallbacks = {}
 
   async mount(
@@ -370,12 +382,20 @@ export class StudioCesiumEngine {
         Ion.defaultAccessToken = runtimeConfig.cesium.ionToken
       }
 
-      const [imageryProvider, terrainProvider] = await Promise.all([
+      const [imageryProvider, rawTerrainProvider] = await Promise.all([
         buildImageryProvider(runtimeConfig.cesium.imagery),
         buildTerrainProvider(runtimeConfig.cesium.terrain),
       ])
 
       if (this.disposed) return
+
+      this.rawTerrainProvider = rawTerrainProvider
+      const initialCorridors = extractTunnelGroupFlattenCorridors(initialDoc)
+      this.lastFlattenCorridorsSig = buildCorridorsSignature(initialCorridors)
+      const terrainProvider =
+        initialCorridors.length > 0
+          ? createFlattenedTerrainProvider(rawTerrainProvider, initialCorridors)
+          : rawTerrainProvider
 
       const viewer = new Viewer(container, {
         baseLayer: new ImageryLayer(imageryProvider),
@@ -405,6 +425,7 @@ export class StudioCesiumEngine {
       viewer.scene.postProcessStages.fxaa.enabled = true
 
       this.viewer = viewer
+      this.portalWindows = createStudioPortalWindowController(viewer)
       this.atmosphere = createStudioAtmosphereController(viewer)
       this.atmosphere.setEnvironmentMode(this.environmentMode)
       this.atmosphere.setMode(this.atmosphereMode)
@@ -440,14 +461,18 @@ export class StudioCesiumEngine {
       await this.syncScene(initialDoc, true)
       if (this.disposed) return
 
-      // 接入原版相机防穿模守卫：实景山体下防止旋转穿透地形/洞壁，并限制近景放大最小安全距离
+      // 接入相机防穿山与洞内防穿墙守卫：
+      // - 室外山体启用地表防穿透；
+      // - 洞口开挖路堑、深埋洞口观察与隧道内部放行，确保相机能顺畅看洞口与进洞漫游
       this.cameraGuard = addCameraGuard({
         viewer,
         getSurvey: () => this.currentSurvey!,
         isIntroPlaying: () => false,
-        isRoaming: () => this.roamingPlaying,
-        isUnderground: () => this.environmentMode !== 'terrain',
+        isRoaming: () => this.roaming?.isPlaying() ?? false,
+        isUnderground: () => this.environmentMode !== 'terrain' || this.cameraInsideTunnel,
         isWallsVisible: () => this.wallsVisible,
+        isInsidePortalExcavation: pos => this.isCameraInPortalExcavation(pos),
+        isInsideAnyTunnel: pos => this.isPositionInsideAnyTunnel(pos),
       })
 
       // 覆盖 Cesium 默认的“右键缩放”，统一为标准 3D 场景编辑器交互：左键平移、右键旋转、滚轮缩放
@@ -455,12 +480,30 @@ export class StudioCesiumEngine {
         viewer,
         getSurvey: () => this.currentSurvey!,
         isIntroPlaying: () => false,
-        isRoaming: () => this.roamingPlaying,
+        isRoaming: () => this.roaming?.isPlaying() ?? false,
         isUnderground: () => this.environmentMode !== 'terrain',
+      })
+
+      this.roaming = createStudioRoamingController({
+        viewer,
+        initialDoc,
+        onCameraMoved: lookTarget => {
+          this.orbit?.setTarget(lookTarget)
+          this.updateInteriorTerrainState()
+        },
+        onStateChange: state => {
+          this.callbacks.onRoamingStateChange?.(state)
+        },
+      })
+
+      // 严格按文档 2.2 D/E：实景山体下仅当相机真正进入洞内时隐藏地表，出洞立刻恢复 100% 实体山体
+      this.stopInteriorTerrainBypass = viewer.scene.postUpdate.addEventListener(() => {
+        this.updateInteriorTerrainState()
       })
 
       const initialPreset = options.initialPreset ?? (this.mode === 'preview' ? 'overview' : 'start_portal')
       this.focusPreset(initialPreset, false)
+      this.updateInteriorTerrainState()
       callbacks.onReady?.()
     } catch (error) {
       callbacks.onError?.(error instanceof Error ? error.message : String(error))
@@ -485,6 +528,9 @@ export class StudioCesiumEngine {
     const nextInteriorKey = interiorStructureKey(doc)
     const nextGroupKey = groupContextKey(doc)
 
+    // 0. 同步通用地形实时压平走廊（路线/引道/连接段变更时自动重塑露天道路路槽，保持原生卫星山体）
+    this.syncTerrainFlattening(doc)
+
     // 1. 洞口 GLB 未变：走秒级局部刷新（防雨棚/标牌/交通标志/停车带/横洞/洞口题字/墙体透明度均可即时生效）
     if (!isInitial && this.tunnelModel && nextPortalKey === this.lastPortalKey) {
       this.currentSurvey = adapted.survey
@@ -506,6 +552,8 @@ export class StudioCesiumEngine {
         this.groupContext?.dispose()
         this.groupContext = addStudioTunnelGroupContext(viewer, doc, {
           visible: this.groupContextVisible,
+          underground: this.environmentMode !== 'terrain',
+          onExcavationsReady: () => this.syncGroupClippingPolygons(),
         })
         this.lastGroupContextKey = nextGroupKey
       }
@@ -531,6 +579,11 @@ export class StudioCesiumEngine {
       this.refreshActiveGizmo()
       this.refreshPreviewHighlight()
       this.refreshCenterlineEditor()
+      this.rebuildGroupEnvelopeCache(doc)
+      this.roaming?.setDocument(doc)
+      this.portalWindows?.sync(doc, this.environmentMode === 'terrain')
+      this.syncGroupClippingPolygons()
+      this.updateInteriorTerrainState()
       viewer.scene.requestRender()
       return
     }
@@ -571,6 +624,8 @@ export class StudioCesiumEngine {
       this.tunnelModel = builtModel
       this.groupContext = addStudioTunnelGroupContext(viewer, doc, {
         visible: this.groupContextVisible,
+        underground: this.environmentMode !== 'terrain',
+        onExcavationsReady: () => this.syncGroupClippingPolygons(),
       })
       this.lastGroupContextKey = nextGroupKey
       this.portalBoards = addStudioPortalBoards(viewer, adapted.survey, renderDoc)
@@ -594,6 +649,11 @@ export class StudioCesiumEngine {
       this.refreshActiveGizmo()
       this.refreshPreviewHighlight()
       this.refreshCenterlineEditor()
+      this.rebuildGroupEnvelopeCache(doc)
+      this.roaming?.setDocument(doc)
+      this.portalWindows?.sync(doc, this.environmentMode === 'terrain')
+      this.syncGroupClippingPolygons()
+      this.updateInteriorTerrainState()
 
       if (savedPos && savedDir && savedUp) {
         viewer.camera.setView({
@@ -825,10 +885,240 @@ export class StudioCesiumEngine {
   /** 切换环境显示模式（实景地图地形 / 地下透视 / CAD 参考网格） */
   setEnvironmentMode(mode: StudioEnvironmentMode): void {
     this.environmentMode = mode
+    this.cameraInsideTunnel = false
     this.tunnelModel?.setEnvironmentMode(mode)
+    this.groupContext?.setUnderground(mode !== 'terrain')
+    this.portalWindows?.setEnabled(mode === 'terrain')
     this.atmosphere?.setEnvironmentMode(mode)
     this.gridChainageRuler?.setVisible(this.chainageMarkersVisible && mode === 'grid')
+    this.syncGroupClippingPolygons()
+    if (this.viewer && !this.viewer.isDestroyed()) {
+      // 由 cameraGuard 精细执行“室外防穿山 + 洞口开挖路堑放行 + 洞内防穿墙”，避免原生碰撞把洞口开挖区内的相机顶回山顶
+      this.viewer.scene.screenSpaceCameraController.enableCollisionDetection = false
+    }
+    this.updateInteriorTerrainState()
     this.viewer?.scene.requestRender()
+  }
+
+  /** 将当前隧道与隧道群全部上下文隧道的洞口局部裁剪多边形汇总到 Globe（文档 2.2 A） */
+  private syncGroupClippingPolygons(): void {
+    const viewer = this.viewer
+    if (!viewer || viewer.isDestroyed()) return
+    const clippingSupported = this.tunnelModel?.clippingSupported ?? ClippingPolygonCollection.isSupported(viewer.scene)
+    if (!clippingSupported) return
+    if (this.environmentMode !== 'terrain') {
+      viewer.scene.globe.clippingPolygons = new ClippingPolygonCollection()
+      return
+    }
+    const polygons = [
+      ...(this.tunnelModel?.getExcavations() ?? []),
+      ...(this.groupContext?.getExcavations() ?? []),
+    ]
+    viewer.scene.globe.clippingPolygons = new ClippingPolygonCollection({ polygons })
+    this.portalWindows?.ensureBottomOrder()
+    viewer.scene.requestRender()
+  }
+
+  /** 判断相机是否位于任意洞口的局部开挖路堑范围内（且高于路堑底面） */
+  private isCameraInPortalExcavation(pos: Cartesian3): boolean {
+    const boxes = [
+      ...(this.tunnelModel?.getExcavationBoxes() ?? []),
+      ...(this.groupContext?.getExcavationBoxes() ?? []),
+    ]
+    for (const box of boxes) {
+      const local = Matrix4.multiplyByPoint(box.inverseFrame, pos, new Cartesian3())
+      if (
+        local.x >= box.xFront - 8 &&
+        local.x <= box.xBack + 4 &&
+        local.y >= box.yMin - 3 &&
+        local.y <= box.yMax + 3 &&
+        local.z >= 0.85
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /** 刷新隧道群洞身三维包络缓存（供相机进洞隐藏地表与防穿山守卫使用） */
+  private rebuildGroupEnvelopeCache(doc: TunnelSceneDocument): void {
+    const units =
+      doc.group?.tunnels && doc.group.tunnels.length > 0
+        ? doc.group.tunnels
+        : [{ id: doc.id, tunnel: doc.tunnel, wall: doc.wall, facilities: doc.facilities, devices: doc.devices ?? [] }]
+
+    this.groupEnvelopeCache = units.map(unit => {
+      const alignment = buildCenterlineAlignment(
+        unit.tunnel.startPoint,
+        unit.tunnel.endPoint,
+        unit.tunnel.controlPoints,
+        4,
+        { verticalProfileMode: unit.tunnel.verticalProfileMode ?? 'linear' },
+      )
+      let minLat = Infinity
+      let maxLat = -Infinity
+      for (const bore of unit.tunnel.bores) {
+        const halfW = (bore.laneCount * bore.laneWidth) * 0.5 + 2.2
+        const centerY = -bore.lateralOffset
+        minLat = Math.min(minLat, centerY - halfW)
+        maxLat = Math.max(maxLat, centerY + halfW)
+      }
+      if (!Number.isFinite(minLat) || !Number.isFinite(maxLat)) {
+        minLat = -20
+        maxLat = 20
+      }
+      return {
+        alignment,
+        minLat,
+        maxLat,
+        archCrownHeight: unit.wall.archCrownHeight || 8.0,
+      }
+    })
+  }
+
+  /** 判断指定世界坐标是否真正进入隧道洞身内部，或位于未开挖的深埋洞口观察区（山体地表以下） */
+  private isPositionInsideAnyTunnel(pos: Cartesian3): boolean {
+    if (this.groupEnvelopeCache.length === 0) return false
+    const ecef = { x: pos.x, y: pos.y, z: pos.z }
+    for (const item of this.groupEnvelopeCache) {
+      const proj = item.alignment.projectEcefPoint(ecef)
+      // 1. 严格位于洞身内部
+      if (
+        proj.station >= -PORTAL_EXTENSION + 0.5 &&
+        proj.station <= item.alignment.horizontalLength + PORTAL_EXTENSION - 0.5 &&
+        proj.centerLateral >= item.minLat &&
+        proj.centerLateral <= item.maxLat &&
+        proj.height >= -0.5 &&
+        proj.height <= item.archCrownHeight + 0.8
+      ) {
+        return true
+      }
+      // 2. 若相机位于深埋山腹的洞口近景（未挖穿山顶且相机高度已低于地表），隐藏地表避免山皮糊脸
+      const nearPortal =
+        ((proj.station >= -PORTAL_EXTENSION - 60 && proj.station < -PORTAL_EXTENSION + 1) ||
+          (proj.station > item.alignment.horizontalLength + PORTAL_EXTENSION - 1 &&
+            proj.station <= item.alignment.horizontalLength + PORTAL_EXTENSION + 60)) &&
+        proj.centerLateral >= item.minLat - 18 &&
+        proj.centerLateral <= item.maxLat + 18 &&
+        proj.height >= -2 &&
+        proj.height <= item.archCrownHeight + 24
+      if (nearPortal && !this.isCameraInPortalExcavation(pos) && this.viewer && !this.viewer.isDestroyed()) {
+        const camCarto = Cartographic.fromCartesian(pos)
+        if (camCarto) {
+          const groundH = this.viewer.scene.globe.getHeight(camCarto)
+          if (groundH !== undefined && Number.isFinite(groundH) && camCarto.height < groundH - 3.0) {
+            return true
+          }
+        }
+      }
+    }
+    return false
+  }
+
+  /**
+   * 严格按文档 2.2 D/E 与 3.2 A/C 管理进出洞地表与碰撞状态：
+   * - 室外（含洞口外看洞口、山体外鸟瞰）：保持 100% 不透明实体山体 + depthTestAgainstTerrain = true + 防穿山碰撞；
+   * - 真正进入隧道洞身内部：隐藏地表（globe.show = false）并关闭地表碰撞，让洞内漫游无山体遮挡；
+   * - 退出洞口回到室外：瞬间恢复实体山体与防穿山碰撞。
+   */
+  private updateInteriorTerrainState(): void {
+    const viewer = this.viewer
+    if (!viewer || viewer.isDestroyed()) return
+    if (this.environmentMode !== 'terrain') {
+      this.cameraInsideTunnel = false
+      return
+    }
+    const inside = this.isPositionInsideAnyTunnel(viewer.camera.positionWC)
+    if (inside !== this.cameraInsideTunnel) {
+      this.cameraInsideTunnel = inside
+      viewer.scene.globe.show = !inside
+      viewer.scene.globe.translucency.enabled = false
+      viewer.scene.globe.depthTestAgainstTerrain = !inside
+      viewer.scene.requestRender()
+    }
+  }
+
+  /** 同步整组隧道群露天引道与连接段的实时地形压平包装器（签名不变时零重载） */
+  private syncTerrainFlattening(doc: TunnelSceneDocument): void {
+    const viewer = this.viewer
+    const raw = this.rawTerrainProvider
+    if (!viewer || viewer.isDestroyed() || !raw) return
+    const corridors = extractTunnelGroupFlattenCorridors(doc)
+    const sig = buildCorridorsSignature(corridors)
+    if (sig === this.lastFlattenCorridorsSig) return
+    this.lastFlattenCorridorsSig = sig
+    viewer.terrainProvider =
+      corridors.length > 0 ? createFlattenedTerrainProvider(raw, corridors) : raw
+    viewer.scene.requestRender()
+  }
+
+  /** 沿整组隧道群批量采样 Cesium 真实地形并输出埋深体检报告 */
+  async inspectTerrainProfile(): Promise<GroupTerrainInspectionResult | null> {
+    if (!this.viewer || this.viewer.isDestroyed() || !this.currentDoc) return null
+    return inspectTunnelGroupTerrainProfile(this.viewer, this.currentDoc)
+  }
+
+  /** 按实测地形剖面一键标定整组隧道群的安全埋深高程（平纵分离、纵坡 ≤ ±3%、洞身零破土穿模） */
+  async calibrateTerrainElevations(options?: {
+    minSafeCoverMeters?: number
+    maxGradePercent?: number
+  }): Promise<CalibratedGroupTerrainResult | null> {
+    if (!this.viewer || this.viewer.isDestroyed() || !this.currentDoc) return null
+    return calibrateTunnelGroupToTerrain(this.viewer, this.currentDoc, options)
+  }
+
+  // ── 预览页漫游控制接口 ──────────────────────────────────────────────────
+
+  getRoamingState(): RoamingStateSnapshot | null {
+    return this.roaming?.getState() ?? null
+  }
+
+  startRoaming(options?: Parameters<StudioRoamingController['start']>[0]): void {
+    this.roaming?.start(options)
+  }
+
+  pauseRoaming(): void {
+    this.roaming?.pause()
+  }
+
+  resumeRoaming(): void {
+    this.roaming?.resume()
+  }
+
+  toggleRoamingPlay(): void {
+    this.roaming?.togglePlay()
+  }
+
+  stopRoaming(): void {
+    this.roaming?.stop()
+  }
+
+  setRoamingSpeed(speedKmh: number): void {
+    this.roaming?.setSpeed(speedKmh)
+  }
+
+  setRoamingProgress(ratio: number): void {
+    this.roaming?.setProgress(ratio)
+  }
+
+  setRoamingBore(boreId: string): void {
+    this.roaming?.setBore(boreId)
+  }
+
+  setRoamingScope(scope: RoamingScope): void {
+    this.roaming?.setScope(scope)
+  }
+
+  setRoamingReversed(reversed: boolean): void {
+    this.roaming?.setReversed(reversed)
+  }
+
+  setRoamingViewHeightMode(mode: RoamingViewHeightMode): void {
+    this.roaming?.setViewHeightMode(mode)
+  }
+
+  setRoamingLoop(loop: boolean): void {
+    this.roaming?.setLoop(loop)
   }
 
   /** 直接控制隧道墙体显隐（供只读预览页临时剖切观察，不修改编辑配置） */
@@ -1222,7 +1512,7 @@ export class StudioCesiumEngine {
 
   /** 切换常用相机视角预设 */
   focusPreset(preset: StudioCameraPreset, animate = true): void {
-    this.pauseRoamingSilently()
+    this.roaming?.stop()
     const viewer = this.viewer
     const survey = this.currentSurvey
     if (!viewer || viewer.isDestroyed() || !survey) return
@@ -1255,18 +1545,30 @@ export class StudioCesiumEngine {
         pitch = -38
         range = Math.max(300, survey.length * 1.35)
         break
-      case 'start_portal':
-        target = tunnelPoint(survey, 0, -PORTAL_EXTENSION, 12, 4)
-        camHeading = surveyHeadingAt(survey, -PORTAL_EXTENSION) - 14
-        pitch = -17
-        range = 122
+      case 'start_portal': {
+        const midLat = survey.project?.bores.length
+          ? survey.project.bores.reduce((sum, b) => sum + b.offset, 0) / survey.project.bores.length
+          : 0
+        target = survey.actualPointAt
+          ? survey.actualPointAt(0, -PORTAL_EXTENSION + 2, (survey.project?.bores[0]?.offset ?? 12) - midLat, 4.8)
+          : tunnelPoint(survey, 0, -PORTAL_EXTENSION + 2, 12, 4.8)
+        camHeading = surveyHeadingAt(survey, -PORTAL_EXTENSION) - 3
+        pitch = -9
+        range = 40
         break
-      case 'end_portal':
-        target = tunnelPoint(survey, 0, survey.length + PORTAL_EXTENSION, 12, 4)
-        camHeading = surveyHeadingAt(survey, survey.length + PORTAL_EXTENSION) + 166
-        pitch = -17
-        range = 122
+      }
+      case 'end_portal': {
+        const midLat = survey.project?.bores.length
+          ? survey.project.bores.reduce((sum, b) => sum + b.offset, 0) / survey.project.bores.length
+          : 0
+        target = survey.actualPointAt
+          ? survey.actualPointAt(0, survey.length + PORTAL_EXTENSION - 2, (survey.project?.bores[0]?.offset ?? 12) - midLat, 4.8)
+          : tunnelPoint(survey, 0, survey.length + PORTAL_EXTENSION - 2, 12, 4.8)
+        camHeading = surveyHeadingAt(survey, survey.length + PORTAL_EXTENSION) + 177
+        pitch = -9
+        range = 40
         break
+      }
       case 'interior': {
         const station = Math.min(survey.length * 0.25, 220)
         target = tunnelPoint(survey, 0, station, 0, 2.2)
@@ -1295,6 +1597,7 @@ export class StudioCesiumEngine {
 
   /** 平滑定位相机到指定隧道设施 */
   focusFacility(facility: TunnelFacilityItem): void {
+    this.roaming?.stop()
     const viewer = this.viewer
     const survey = this.currentSurvey
     if (!viewer || viewer.isDestroyed() || !survey) return
@@ -1359,6 +1662,7 @@ export class StudioCesiumEngine {
 
   /** 平滑定位相机到指定机电设备（按设备类型自动挑选最佳正视角度，避免隔墙遮挡） */
   focusDevice(device: TunnelDeviceItem): void {
+    this.roaming?.stop()
     const viewer = this.viewer
     const survey = this.currentSurvey
     if (!viewer || viewer.isDestroyed() || !survey) return
@@ -1573,6 +1877,7 @@ export class StudioCesiumEngine {
   /** 通过 WASD 键盘方向输入在水平面平滑移动相机 */
   moveCameraByWASD(rightAxis: number, forwardAxis: number, dtSeconds: number, fast = false): void {
     if (!this.orbit || dtSeconds <= 0) return
+    this.roaming?.stop()
     const len = Math.hypot(rightAxis, forwardAxis)
     if (len < 1e-4) return
     const range = Math.max(8, this.orbit.getRange())
@@ -1590,6 +1895,7 @@ export class StudioCesiumEngine {
     heightOffset = 2.0,
     range = 26,
   ): void {
+    this.roaming?.stop()
     const viewer = this.viewer
     const survey = this.currentSurvey
     if (!viewer || viewer.isDestroyed() || !survey) return
@@ -1822,212 +2128,8 @@ export class StudioCesiumEngine {
     this.tunnelModel = null
   }
 
-  /** 计算当前隧道巡检漫游的起止里程与行车方向 */
-  private getRoamingBounds(): { minDistance: number; maxDistance: number; length: number } {
-    const survey = this.currentSurvey
-    const length = survey?.length ?? 1000
-    const startExt = Math.min(200, Math.max(PORTAL_EXTENSION + 20, this.currentDoc?.tunnel.startApproachLength ?? 180))
-    const endExt = Math.min(200, Math.max(PORTAL_EXTENSION + 20, this.currentDoc?.tunnel.endApproachLength ?? 180))
-    return {
-      minDistance: -startExt,
-      maxDistance: length + endExt,
-      length,
-    }
-  }
-
-  /** 解析指定洞筒的行车方向（+1 顺桩号，-1 逆桩号）与右侧巡检车道横向偏移 */
-  private resolveRoamingLane(tube: number): { direction: 1 | -1; lateral: number } {
-    const survey = this.currentSurvey
-    if (!survey) return { direction: 1, lateral: 2.15 }
-    const bore = this.currentDoc?.tunnel.bores[tube]
-    const direction: 1 | -1 = bore?.direction === 'downbound' ? -1 : 1
-    const lanes = lanePositions(survey, tube)
-    const matched = lanes.filter(l => l.direction === direction)
-    const pool = matched.length > 0 ? matched : lanes
-    if (pool.length === 0) {
-      return { direction, lateral: direction === 1 ? -1.85 : 1.85 }
-    }
-    // 顺向行车取最右侧车道（局部 Y 最小），逆向行车取最右侧车道（局部 Y 最大）
-    const chosen =
-      direction === 1
-        ? pool.reduce((best, cur) => (cur.lateral < best.lateral ? cur : best), pool[0]!)
-        : pool.reduce((best, cur) => (cur.lateral > best.lateral ? cur : best), pool[0]!)
-    return { direction, lateral: chosen.lateral }
-  }
-
-  private emitRoamingState(): void {
-    const bounds = this.getRoamingBounds()
-    this.callbacks.onRoamingChange?.({
-      active: this.roamingActive,
-      playing: this.roamingPlaying,
-      tube: this.roamingTube,
-      speed: this.roamingSpeed,
-      distance: this.roamingDistance,
-      length: bounds.length,
-      minDistance: bounds.minDistance,
-      maxDistance: bounds.maxDistance,
-    })
-  }
-
-  /** 将第一人称巡检相机精确贴合到弯曲隧道当前里程处，并前瞻 24m 平滑对准弯道切线 */
-  private applyRoamingCamera(): void {
-    const viewer = this.viewer
-    const survey = this.currentSurvey
-    if (!viewer || viewer.isDestroyed() || !survey) return
-
-    const tubeCount = Math.max(1, survey.tubes.length)
-    const safeTube = Math.max(0, Math.min(tubeCount - 1, this.roamingTube))
-    this.roamingTube = safeTube
-
-    const { direction, lateral } = this.resolveRoamingLane(safeTube)
-    const eye = tunnelPoint(survey, safeTube, this.roamingDistance, lateral, 2.2)
-    const lookTarget = tunnelPoint(survey, safeTube, this.roamingDistance + direction * 24, lateral, 1.95)
-
-    const enu = Transforms.eastNorthUpToFixedFrame(eye)
-    const invEnu = Matrix4.inverseTransformation(enu, new Matrix4())
-    const localLook = Matrix4.multiplyByPoint(invEnu, lookTarget, new Cartesian3())
-    const horiz = Math.hypot(localLook.x, localLook.y)
-    const heading = horiz > 1e-4 ? Math.atan2(localLook.x, localLook.y) : 0
-    const pitch = horiz > 1e-4 ? Math.atan2(localLook.z, horiz) : -0.02
-
-    viewer.camera.setView({
-      destination: eye,
-      orientation: { heading, pitch, roll: 0 },
-    })
-    this.orbit?.setTarget(lookTarget)
-    viewer.scene.requestRender()
-  }
-
-  private stopRoamingRaf(): void {
-    if (this.roamingRafId !== null) {
-      window.cancelAnimationFrame(this.roamingRafId)
-      this.roamingRafId = null
-    }
-  }
-
-  private startRoamingRaf(): void {
-    this.stopRoamingRaf()
-    this.roamingLastFrameTs = performance.now()
-    const step = (now: number) => {
-      if (this.disposed || !this.roamingPlaying || !this.viewer || this.viewer.isDestroyed()) {
-        this.roamingRafId = null
-        return
-      }
-      const deltaSec = Math.min(0.1, Math.max(0, (now - this.roamingLastFrameTs) / 1000))
-      this.roamingLastFrameTs = now
-
-      const { direction } = this.resolveRoamingLane(this.roamingTube)
-      const bounds = this.getRoamingBounds()
-      this.roamingDistance += deltaSec * (this.roamingSpeed / 3.6) * direction
-      if (this.roamingDistance > bounds.maxDistance) {
-        this.roamingDistance = bounds.minDistance
-      } else if (this.roamingDistance < bounds.minDistance) {
-        this.roamingDistance = bounds.maxDistance
-      }
-
-      this.applyRoamingCamera()
-      if (now - this.roamingLastReportTs >= 120) {
-        this.roamingLastReportTs = now
-        this.emitRoamingState()
-      }
-      this.roamingRafId = window.requestAnimationFrame(step)
-    }
-    this.roamingRafId = window.requestAnimationFrame(step)
-  }
-
-  private pauseRoamingSilently(): void {
-    if (!this.roamingPlaying) return
-    this.roamingPlaying = false
-    this.stopRoamingRaf()
-    this.emitRoamingState()
-  }
-
-  /** 启动或切回隧道第一人称巡检漫游 */
-  startRoaming(options?: { tube?: number; speed?: number }): void {
-    const viewer = this.viewer
-    const survey = this.currentSurvey
-    if (!viewer || viewer.isDestroyed() || !survey) return
-    viewer.camera.cancelFlight()
-    if (options?.tube !== undefined) {
-      this.roamingTube = Math.max(0, Math.min(survey.tubes.length - 1, options.tube))
-    }
-    if (options?.speed !== undefined) {
-      this.roamingSpeed = Math.max(15, Math.min(140, options.speed))
-    }
-    const bounds = this.getRoamingBounds()
-    const { direction } = this.resolveRoamingLane(this.roamingTube)
-    if (!this.roamingActive) {
-      this.roamingDistance = direction === 1 ? bounds.minDistance : bounds.maxDistance
-    } else {
-      this.roamingDistance = Math.max(bounds.minDistance, Math.min(bounds.maxDistance, this.roamingDistance))
-    }
-    this.roamingActive = true
-    this.roamingPlaying = true
-    this.applyRoamingCamera()
-    this.startRoamingRaf()
-    this.emitRoamingState()
-  }
-
-  /** 暂停或继续巡检漫游 */
-  setRoamingPlaying(playing: boolean): void {
-    if (!this.roamingActive) {
-      if (playing) this.startRoaming()
-      return
-    }
-    this.roamingPlaying = playing
-    if (playing) {
-      this.viewer?.camera.cancelFlight()
-      this.applyRoamingCamera()
-      this.startRoamingRaf()
-    } else {
-      this.stopRoamingRaf()
-    }
-    this.emitRoamingState()
-  }
-
-  /** 修改巡检漫游洞筒或车速 */
-  updateRoamingOptions(patch: { tube?: number; speed?: number }): void {
-    const survey = this.currentSurvey
-    if (!survey) return
-    if (patch.tube !== undefined && patch.tube !== this.roamingTube) {
-      this.roamingTube = Math.max(0, Math.min(survey.tubes.length - 1, patch.tube))
-      const bounds = this.getRoamingBounds()
-      const { direction } = this.resolveRoamingLane(this.roamingTube)
-      this.roamingDistance = direction === 1 ? bounds.minDistance : bounds.maxDistance
-    }
-    if (patch.speed !== undefined) {
-      this.roamingSpeed = Math.max(15, Math.min(140, patch.speed))
-    }
-    if (this.roamingActive) {
-      this.applyRoamingCamera()
-    }
-    this.emitRoamingState()
-  }
-
-  /** 拖动进度条（0 ~ 1）将巡检相机瞬移至指定线路位置 */
-  seekRoaming(progress: number): void {
-    if (!this.currentSurvey) return
-    const bounds = this.getRoamingBounds()
-    const clamped = Math.max(0, Math.min(1, progress))
-    this.roamingDistance = bounds.minDistance + clamped * (bounds.maxDistance - bounds.minDistance)
-    if (this.roamingActive) {
-      this.viewer?.camera.cancelFlight()
-      this.applyRoamingCamera()
-    }
-    this.emitRoamingState()
-  }
-
-  /** 退出巡检漫游并恢复自由视角操作 */
-  stopRoaming(): void {
-    this.roamingActive = false
-    this.roamingPlaying = false
-    this.stopRoamingRaf()
-    this.emitRoamingState()
-  }
-
   dispose(): void {
     this.disposed = true
-    this.stopRoamingRaf()
     this.pendingDoc = null
     this.clearHighlightBeacon()
     this.clearPreviewSelectionHighlight()
@@ -2042,13 +2144,19 @@ export class StudioCesiumEngine {
     this.deviceRenderer = null
     this.cameraGuard?.dispose()
     this.cameraGuard = null
+    this.roaming?.dispose()
+    this.roaming = null
     this.orbit?.dispose()
     this.orbit = null
+    this.stopInteriorTerrainBypass?.()
+    this.stopInteriorTerrainBypass = null
     this.clickHandler?.destroy()
     this.clickHandler = null
     this.resizeObserver?.disconnect()
     this.resizeObserver = null
     this.disposeSceneHandles()
+    this.portalWindows?.dispose()
+    this.portalWindows = null
     if (this.viewer && !this.viewer.isDestroyed()) {
       this.viewer.destroy()
     }

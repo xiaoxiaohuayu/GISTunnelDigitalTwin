@@ -79,6 +79,9 @@ export interface TunnelBoreConfig {
   visible: boolean
 }
 
+/** 隧道纵断面高程计算模式：linear 为平纵分离（按起止高程恒定纵坡），custom 为各控制点自由高程 */
+export type VerticalProfileMode = 'linear' | 'custom'
+
 /** 隧道本体几何与线形配置 */
 export interface TunnelBodyConfig {
   /** 隧道名称（同步显示在洞口拱形门头上） */
@@ -91,6 +94,8 @@ export interface TunnelBodyConfig {
   endPoint: GeoPoint
   /** 中线中间控制点列表（不含起终点；为空时退化为起终点直线） */
   controlPoints?: CenterlineControlPoint[]
+  /** 纵断面高程模式（默认 linear：平纵分离，洞身保持恒定纵坡，不随中间弯道点起伏） */
+  verticalProfileMode?: VerticalProfileMode
   /** 起点洞口外引道长度（米，默认 240，范围 60 ~ 1000） */
   startApproachLength?: number
   /** 终点洞口外引道长度（米，默认 240，范围 60 ~ 1000） */

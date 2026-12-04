@@ -9,7 +9,7 @@
  * 5. 三维点到弯曲中线的精确投影（用于弯道拖拽反算桩号、相机防穿山与「看哪加哪」定位）；
  * 6. 快捷弯道预设生成（直线 / 平缓单弯 / S 形弯道）与里程桩坐标文本解析。
  */
-import type { CenterlineControlPoint, GeoPoint } from '../schema/tunnelSchema'
+import type { CenterlineControlPoint, GeoPoint, VerticalProfileMode } from '../schema/tunnelSchema'
 
 const WGS84_A = 6_378_137.0
 const WGS84_F = 1 / 298.257223563
@@ -101,6 +101,8 @@ export interface CenterlineProjection {
 
 /** 完整的弯曲中线几何对象 */
 export interface CenterlineAlignment {
+  /** 纵断面高程计算模式（linear 为平纵分离恒定纵坡，custom 为自由高程） */
+  verticalProfileMode: VerticalProfileMode
   /** 是否包含有效弯曲（控制点偏离起终点直线超过 0.05m） */
   isCurved: boolean
   /** 原始全部控制点（起点 + 中间控制点 + 终点） */
@@ -249,6 +251,10 @@ function enuDist(a: EnuPoint, b: EnuPoint): number {
   return Math.hypot(b.e - a.e, b.n - a.n, b.u - a.u)
 }
 
+function enuHorizDist(a: EnuPoint, b: EnuPoint): number {
+  return Math.hypot(b.e - a.e, b.n - a.n)
+}
+
 function enuLerp(a: EnuPoint, b: EnuPoint, t: number): EnuPoint {
   return {
     e: a.e + (b.e - a.e) * t,
@@ -260,6 +266,7 @@ function enuLerp(a: EnuPoint, b: EnuPoint, t: number): EnuPoint {
 /**
  * 向心 Catmull-Rom 样条（alpha = 0.5）单点求值（Barry-Goldman 金字塔算法）
  * 优点：严格经过 P1、P2，且数学保证无过冲、无尖点、无自交。
+ * 当 ignoreVertical 为 true 时仅按平面距离参数化，防止高程差异干扰平面弯道形态。
  */
 function evalCentripetalCatmullRom(
   p0: EnuPoint,
@@ -267,11 +274,13 @@ function evalCentripetalCatmullRom(
   p2: EnuPoint,
   p3: EnuPoint,
   uRatio: number,
+  ignoreVertical = false,
 ): EnuPoint {
   const alpha = 0.5
-  const d01 = Math.max(1e-4, enuDist(p0, p1))
-  const d12 = Math.max(1e-4, enuDist(p1, p2))
-  const d23 = Math.max(1e-4, enuDist(p2, p3))
+  const distFn = ignoreVertical ? enuHorizDist : enuDist
+  const d01 = Math.max(1e-4, distFn(p0, p1))
+  const d12 = Math.max(1e-4, distFn(p1, p2))
+  const d23 = Math.max(1e-4, distFn(p2, p3))
 
   const t0 = 0
   const t1 = t0 + Math.pow(d01, alpha)
@@ -295,13 +304,22 @@ function headingFromTangent(te: number, tn: number): number {
   return wrapDegrees(Math.atan2(te, tn) * RAD_TO_DEG)
 }
 
+/** 弯曲中线构建可选项 */
+export interface CenterlineBuildOptions {
+  /** 纵断面高程计算模式（默认 linear：平纵分离，按起止高程恒定纵坡插值） */
+  verticalProfileMode?: VerticalProfileMode
+}
+
 /** 构造密集中线采样表与弯曲几何求解器 */
 export function buildCenterlineAlignment(
   startPoint: GeoPoint,
   endPoint: GeoPoint,
   controlPoints?: readonly GeoPoint[],
   sampleStepMeters = 2,
+  options?: CenterlineBuildOptions,
 ): CenterlineAlignment {
+  const verticalProfileMode: VerticalProfileMode = options?.verticalProfileMode ?? 'linear'
+  const isLinearVertical = verticalProfileMode === 'linear'
   const transform = createEnuTransform(startPoint)
   const rawControlGeo: GeoPoint[] = [startPoint, ...(controlPoints ?? []), endPoint]
 
@@ -334,7 +352,7 @@ export function buildCenterlineAlignment(
     }
   }
 
-  // 检测是否真的弯曲（任意中间控制点到起终点直线的水平垂直距离 > 0.05m，或纵坡有起伏）
+  // 检测是否真的弯曲：平纵分离模式下仅判平面侧偏；自由高程模式下同时考虑竖向变坡
   const firstEnu = enuControls[0]!
   const lastEnu = enuControls[enuControls.length - 1]!
   const chordE = lastEnu.e - firstEnu.e
@@ -352,7 +370,8 @@ export function buildCenterlineAlignment(
       maxVerticalDev = Math.max(maxVerticalDev, Math.abs(p.u - expectedU))
     }
   }
-  const isCurved = enuControls.length > 2 && (maxLateralDev > 0.05 || maxVerticalDev > 0.05)
+  const isCurved =
+    enuControls.length > 2 && (maxLateralDev > 0.05 || (!isLinearVertical && maxVerticalDev > 0.05))
 
   // 1. 沿控制点生成密集折线点
   const step = Math.max(0.5, sampleStepMeters)
@@ -387,38 +406,56 @@ export function buildCenterlineAlignment(
       const segChord = Math.hypot(p2.e - p1.e, p2.n - p1.n)
       const subdiv = Math.max(8, Math.ceil(segChord / step))
       for (let k = seg === 0 ? 0 : 1; k <= subdiv; k++) {
-        rawEnuSamples.push(evalCentripetalCatmullRom(p0, p1, p2, p3, k / subdiv))
+        rawEnuSamples.push(evalCentripetalCatmullRom(p0, p1, p2, p3, k / subdiv, isLinearVertical))
       }
     }
   }
 
   // 2. 构建累计水平弧长表并保证严格单调递增
-  const filteredEnu: EnuPoint[] = [rawEnuSamples[0]!]
+  const filteredEnu: EnuPoint[] = [{ ...rawEnuSamples[0]! }]
   const horizSList: number[] = [0]
-  const slopeSList: number[] = [0]
   for (let i = 1; i < rawEnuSamples.length; i++) {
     const cur = rawEnuSamples[i]!
     const prev = filteredEnu[filteredEnu.length - 1]!
     const dh = Math.hypot(cur.e - prev.e, cur.n - prev.n)
-    const ds = Math.hypot(dh, cur.u - prev.u)
     if (dh < 1e-4 && i < rawEnuSamples.length - 1) continue
-    filteredEnu.push(cur)
+    filteredEnu.push({ ...cur })
     horizSList.push(horizSList[horizSList.length - 1]! + dh)
-    slopeSList.push(slopeSList[slopeSList.length - 1]! + ds)
   }
 
   // 防极端退化（起终点重合）
   if (filteredEnu.length < 2) {
     filteredEnu.push({ e: 1, n: 0, u: 0 })
     horizSList.push(1)
-    slopeSList.push(1)
+  }
+
+  const count = filteredEnu.length
+  const totalHorizLength = horizSList[count - 1]!
+
+  // 平纵分离：高程与中间弯道控制点解耦，沿水平累计弧长从起点到终点严格线性过渡
+  if (isLinearVertical) {
+    const startU = firstEnu.u
+    const endU = lastEnu.u
+    for (let i = 0; i < count; i++) {
+      const ratio = totalHorizLength > 1e-6 ? horizSList[i]! / totalHorizLength : 0
+      filteredEnu[i]!.u = startU + (endU - startU) * ratio
+    }
+  }
+
+  const slopeSList: number[] = [0]
+  for (let i = 1; i < count; i++) {
+    const prev = filteredEnu[i - 1]!
+    const cur = filteredEnu[i]!
+    const dh = horizSList[i]! - horizSList[i - 1]!
+    slopeSList.push(slopeSList[i - 1]! + Math.hypot(dh, cur.u - prev.u))
   }
 
   // 3. 计算各点切线、水平左法向（无翻转平行移动公路标架）与局部纵坡
-  const count = filteredEnu.length
   const tangentEList = new Array<number>(count)
   const tangentNList = new Array<number>(count)
   const gradeList = new Array<number>(count)
+  const linearGradePercent =
+    totalHorizLength > 1e-6 ? ((lastEnu.u - firstEnu.u) / totalHorizLength) * 100 : 0
 
   for (let i = 0; i < count; i++) {
     const prevIdx = Math.max(0, i - 1)
@@ -432,11 +469,11 @@ export function buildCenterlineAlignment(
     if (dh > 1e-6) {
       tangentEList[i] = de / dh
       tangentNList[i] = dn / dh
-      gradeList[i] = (du / dh) * 100
+      gradeList[i] = isLinearVertical ? linearGradePercent : (du / dh) * 100
     } else {
       tangentEList[i] = i > 0 ? tangentEList[i - 1]! : 1
       tangentNList[i] = i > 0 ? tangentNList[i - 1]! : 0
-      gradeList[i] = 0
+      gradeList[i] = isLinearVertical ? linearGradePercent : 0
     }
   }
 
@@ -702,6 +739,7 @@ export function buildCenterlineAlignment(
   const midpoint = transform.enuToGeo(midEval.enu)
 
   return {
+    verticalProfileMode,
     isCurved,
     allControlPoints: cleanedGeo,
     transform,
@@ -814,6 +852,57 @@ export function createMidpointControlPoint(
     latitude: geo.latitude,
     elevation: geo.elevation,
   }
+}
+
+/**
+ * 将中间控制点的高程统一按起止高程沿水平弧长线性拉平（保持平面经纬度与弯道形状完全不变）
+ */
+export function flattenControlPointElevations(
+  startPoint: GeoPoint,
+  endPoint: GeoPoint,
+  controlPoints?: readonly CenterlineControlPoint[],
+): CenterlineControlPoint[] {
+  if (!controlPoints || controlPoints.length === 0) return []
+  const alignment = buildCenterlineAlignment(startPoint, endPoint, controlPoints, 2, {
+    verticalProfileMode: 'linear',
+  })
+  const samples = alignment.samples
+  const count = samples.length
+
+  return controlPoints.map(cp => {
+    const enu = alignment.transform.geoToEnu(cp)
+    // 仅按平面 (e, n) 投影到中线，避免原始异常高程干扰水平桩号匹配
+    let bestDistSq = Infinity
+    let bestStation = 0
+    for (let i = 0; i < count - 1; i++) {
+      const a = samples[i]!
+      const b = samples[i + 1]!
+      const se = b.enu.e - a.enu.e
+      const sn = b.enu.n - a.enu.n
+      const segLenSq = se * se + sn * sn
+      const t =
+        segLenSq > 1e-8
+          ? Math.max(0, Math.min(1, ((enu.e - a.enu.e) * se + (enu.n - a.enu.n) * sn) / segLenSq))
+          : 0
+      const pe = a.enu.e + se * t
+      const pn = a.enu.n + sn * t
+      const dSq = (enu.e - pe) ** 2 + (enu.n - pn) ** 2
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq
+        bestStation = a.s + (b.s - a.s) * t
+      }
+    }
+    const ev = alignment.evaluateAt(bestStation)
+    const projectedGeo = alignment.transform.enuToGeo({
+      e: enu.e,
+      n: enu.n,
+      u: ev.enu.u,
+    })
+    return {
+      ...cp,
+      elevation: projectedGeo.elevation,
+    }
+  })
 }
 
 /**

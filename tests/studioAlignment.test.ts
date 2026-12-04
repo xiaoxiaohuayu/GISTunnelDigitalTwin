@@ -8,6 +8,7 @@ import {
 import {
   buildCenterlineAlignment,
   ecefToGeo,
+  flattenControlPointElevations,
   generatePresetControlPoints,
   geoToEcef,
   parseCenterlinePointsText,
@@ -15,7 +16,9 @@ import {
 import {
   computeContinuedTunnelGeometry,
   resolveConnectorGeometry,
+  smoothTunnelGroupVerticalProfile,
 } from '../src/studio/geometry/tunnelGroupMath.ts'
+import type { TunnelConnectorConfig, TunnelUnitDocument } from '../src/studio/schema/tunnelSchema.ts'
 
 test('computeAlignmentMetrics 与 computeEndPointFromVector 双向解算一致', () => {
   const start = { longitude: 103.8195, latitude: 30.6586, elevation: 520 }
@@ -175,4 +178,260 @@ test('隧道群续接：间隔 400m 与 0m 紧邻计算的洞门净距与连接�
     `0m 紧邻连接段实测净距应接近 0，实际：${connBC.actualGapMeters}`,
   )
   assert.equal(connBC.isZeroGap, true)
+})
+
+test('平纵分离默认模式下中间控制点剧烈起伏不影响恒定纵坡，自由模式保留变坡能力', () => {
+  const start = { longitude: 103.56, latitude: 30.91, elevation: 700 }
+  const end = computeEndPointFromVector(start, 1000, 90, 2.0) // 终点约 720m
+  const baseControls = generatePresetControlPoints(start, end, 's_curve')
+  // 模拟贴地形采样产生的剧烈高程起伏（-90m 深谷 + +110m 山峰）
+  const bumpyControls = baseControls.map((cp, idx) => ({
+    ...cp,
+    elevation: idx === 0 ? 610 : 830,
+  }))
+
+  // 默认 linear（平纵分离）：纵坡应处处恒定等于平均纵坡，且洞身无过山车起伏
+  const linearAlign = buildCenterlineAlignment(start, end, bumpyControls, 2)
+  assert.equal(linearAlign.verticalProfileMode, 'linear')
+  assert.equal(linearAlign.isCurved, true)
+  assert.ok(
+    Math.abs(linearAlign.maxAbsGradePercent - Math.abs(linearAlign.averageGradePercent)) < 0.01,
+    `平纵分离下最大纵坡(${linearAlign.maxAbsGradePercent}%)应等于平均纵坡(${linearAlign.averageGradePercent}%)`,
+  )
+  const startU = linearAlign.samples[0]!.enu.u
+  const endU = linearAlign.samples[linearAlign.samples.length - 1]!.enu.u
+  const minU = Math.min(startU, endU) - 0.01
+  const maxU = Math.max(startU, endU) + 0.01
+  for (const s of linearAlign.samples) {
+    assert.ok(
+      s.enu.u >= minU && s.enu.u <= maxU,
+      `平纵分离下采样点高程越界：u=${s.enu.u}，范围 [${minU}, ${maxU}]`,
+    )
+  }
+
+  // 平面曲线长度与平滑控制点应一致（高程脏数据不干扰平面 Catmull-Rom 参数化）
+  const cleanLinearAlign = buildCenterlineAlignment(start, end, baseControls, 2)
+  assert.ok(
+    Math.abs(linearAlign.horizontalLength - cleanLinearAlign.horizontalLength) < 0.1,
+    `脏高程不应扭曲平面弧长：${linearAlign.horizontalLength} vs ${cleanLinearAlign.horizontalLength}`,
+  )
+
+  // 显式 custom 模式：保留自由高程变坡能力
+  const customAlign = buildCenterlineAlignment(start, end, bumpyControls, 2, {
+    verticalProfileMode: 'custom',
+  })
+  assert.equal(customAlign.verticalProfileMode, 'custom')
+  assert.ok(
+    customAlign.maxAbsGradePercent > 10,
+    `自由高程模式应反映控制点起伏纵坡，实际最大纵坡：${customAlign.maxAbsGradePercent}%`,
+  )
+})
+
+test('flattenControlPointElevations 按水平弧长拉平中间控制点高程并保持平面坐标不变', () => {
+  const start = { longitude: 103.56, latitude: 30.91, elevation: 700 }
+  const end = computeEndPointFromVector(start, 1000, 90, 2.0)
+  const baseControls = generatePresetControlPoints(start, end, 'gentle_arc')
+  const bumpy = baseControls.map((cp, idx) => ({
+    ...cp,
+    elevation: idx === 0 ? 520 : 940,
+  }))
+
+  const flattened = flattenControlPointElevations(start, end, bumpy)
+  assert.equal(flattened.length, bumpy.length)
+  for (let i = 0; i < flattened.length; i++) {
+    assert.equal(flattened[i]!.longitude, bumpy[i]!.longitude)
+    assert.equal(flattened[i]!.latitude, bumpy[i]!.latitude)
+    assert.ok(
+      flattened[i]!.elevation >= 700 && flattened[i]!.elevation <= end.elevation + 0.1,
+      `拉平后控制点高程应在起止高程区间内，实际：${flattened[i]!.elevation}`,
+    )
+  }
+  assert.ok(
+    flattened[0]!.elevation < flattened[1]!.elevation,
+    `上坡隧道控制点高程应沿里程递增：${flattened[0]!.elevation} -> ${flattened[1]!.elevation}`,
+  )
+})
+
+test('连接段单调 Hermite 竖向约束：前后隧道存在高差和相反坡度时绝不过冲', () => {
+  const startA = { longitude: 103.56, latitude: 30.91, elevation: 700 }
+  const endA = computeEndPointFromVector(startA, 800, 90, 4.0) // 出口陡上坡
+  const tunnelA = { startPoint: startA, endPoint: endA, controlPoints: [] }
+
+  // 制造后隧道起点比前隧道低、且呈下坡的极端衔接场景
+  const geomB = computeContinuedTunnelGeometry(tunnelA, {
+    gapMeters: 300,
+    lengthMeters: 800,
+    gradePercent: -4.0,
+  })
+  const tunnelB = {
+    startPoint: { ...geomB.startPoint, elevation: endA.elevation - 15 },
+    endPoint: { ...geomB.endPoint, elevation: endA.elevation - 47 },
+    controlPoints: [],
+  }
+
+  const conn = resolveConnectorGeometry(tunnelA, tunnelB, 'open_road')
+  const uStart = conn.samples[0]!.enu.u
+  const uEnd = conn.samples[conn.samples.length - 1]!.enu.u
+  const lo = Math.min(uStart, uEnd) - 0.05
+  const hi = Math.max(uStart, uEnd) + 0.05
+
+  for (const s of conn.samples) {
+    assert.ok(
+      s.enu.u >= lo && s.enu.u <= hi,
+      `连接段存在高程过冲：u=${s.enu.u}，应在 [${lo}, ${hi}] 内`,
+    )
+  }
+})
+
+test('smoothTunnelGroupVerticalProfile 一键顺平错层起伏隧道群，消除高程跳变并控制坡度上限', () => {
+  const startA = { longitude: 103.56, latitude: 30.91, elevation: 700 }
+  const endA = computeEndPointFromVector(startA, 900, 90, 0)
+  const ctrlA = generatePresetControlPoints(startA, endA, 's_curve')
+  const geomB = computeContinuedTunnelGeometry(
+    { startPoint: startA, endPoint: endA, controlPoints: ctrlA },
+    { gapMeters: 400, lengthMeters: 900, curvePreset: 'gentle_arc' },
+  )
+  const geomC = computeContinuedTunnelGeometry(geomB, {
+    gapMeters: 0,
+    lengthMeters: 800,
+    curvePreset: 'gentle_arc',
+  })
+
+  const makeUnit = (
+    id: string,
+    name: string,
+    startPoint: { longitude: number; latitude: number; elevation: number },
+    endPoint: { longitude: number; latitude: number; elevation: number },
+    controlPoints: ReturnType<typeof generatePresetControlPoints>,
+  ): TunnelUnitDocument => ({
+    id,
+    tunnel: {
+      name,
+      code: id,
+      startPoint,
+      endPoint,
+      controlPoints,
+      verticalProfileMode: 'custom',
+      portalArch: {
+        style: 'bamboo_cut',
+        archColor: '#b7c0c7',
+        textColor: '#e8eddf',
+        depth: 6,
+        headwallHeight: 2.6,
+        startPortalTitle: '',
+        endPortalTitle: '',
+      },
+      bores: [
+        {
+          id: 'bore-up',
+          name: '上行洞',
+          direction: 'upbound',
+          laneCount: 2,
+          laneWidth: 3.5,
+          lateralOffset: -12,
+          startChainage: 0,
+          visible: true,
+        },
+      ],
+    },
+    wall: {
+      visible: true,
+      opacity: 1,
+      materialPreset: 'concrete',
+      wallColor: '#8d969f',
+      archColor: '#5c646c',
+      wainscotHeight: 2.4,
+      wainscotColor: '#cfd6dc',
+      springLineHeight: 2.5,
+      archCrownHeight: 8.0,
+      sidewalkWidth: 0.9,
+      sidewalkHeight: 0.36,
+      jointSpacing: 6,
+    },
+    facilities: [],
+    devices: [],
+  })
+
+  // 复现用户截图的典型错层场景：1号低(700m)，2号整体飙高且中间深凹(840 -> 720 -> 860)，3号骤降(710m)
+  const unitA = makeUnit('t-a', '青山1号隧道', startA, endA, ctrlA)
+  const unitB = makeUnit(
+    't-b',
+    '青山2号隧道',
+    { ...geomB.startPoint, elevation: 840 },
+    { ...geomB.endPoint, elevation: 860 },
+    geomB.controlPoints.map((cp, i) => ({ ...cp, elevation: i === 0 ? 720 : 750 })),
+  )
+  const unitC = makeUnit(
+    't-c',
+    '青山3号隧道',
+    { ...geomC.startPoint, elevation: 710 },
+    { ...geomC.endPoint, elevation: 730 },
+    geomC.controlPoints.map(cp => ({ ...cp, elevation: 680 })),
+  )
+
+  const connectors: TunnelConnectorConfig[] = [
+    {
+      id: 'c-ab',
+      name: '1-2连接段',
+      fromTunnelId: 't-a',
+      toTunnelId: 't-b',
+      gapMeters: 400,
+      structureType: 'open_road',
+      ownership: 'none',
+      visible: true,
+      controlPoints: [],
+      facilities: [],
+      devices: [],
+    },
+    {
+      id: 'c-bc',
+      name: '2-3分界段',
+      fromTunnelId: 't-b',
+      toTunnelId: 't-c',
+      gapMeters: 0,
+      structureType: 'shed',
+      ownership: 'prev_tunnel',
+      visible: true,
+      controlPoints: [],
+      facilities: [],
+      devices: [],
+    },
+  ]
+
+  const smoothed = smoothTunnelGroupVerticalProfile([unitA, unitB, unitC], connectors, {
+    mode: 'uniform_grade',
+    maxGradePercent: 3.0,
+  })
+
+  assert.ok(Math.abs(smoothed.gradePercent) <= 3.0)
+  for (const unit of smoothed.tunnels) {
+    assert.equal(unit.tunnel.verticalProfileMode, 'linear')
+    const align = buildCenterlineAlignment(
+      unit.tunnel.startPoint,
+      unit.tunnel.endPoint,
+      unit.tunnel.controlPoints,
+      2,
+      { verticalProfileMode: unit.tunnel.verticalProfileMode },
+    )
+    assert.ok(
+      Math.abs(align.maxAbsGradePercent - Math.abs(smoothed.gradePercent)) < 0.08,
+      `顺平后每座隧道最大纵坡(${align.maxAbsGradePercent}%)应贴合全群纵坡(${smoothed.gradePercent}%)`,
+    )
+  }
+
+  // 检查 1-2 连接段与 2-3 分界段高程连续无跳变
+  const connAB = resolveConnectorGeometry(smoothed.tunnels[0]!.tunnel, smoothed.tunnels[1]!.tunnel)
+  const connBC = resolveConnectorGeometry(smoothed.tunnels[1]!.tunnel, smoothed.tunnels[2]!.tunnel)
+  assert.ok(Math.abs(connAB.midGradePercent - smoothed.gradePercent) < 0.2)
+  assert.ok(Math.abs(connBC.startGeo.elevation - connBC.endGeo.elevation) < 0.5)
+
+  // level 模式：整组隧道群水平拉平至首座隧道起点高程 700m
+  const leveled = smoothTunnelGroupVerticalProfile([unitA, unitB, unitC], connectors, {
+    mode: 'level',
+  })
+  assert.equal(leveled.gradePercent, 0)
+  for (const unit of leveled.tunnels) {
+    assert.equal(unit.tunnel.startPoint.elevation, 700)
+    assert.equal(unit.tunnel.endPoint.elevation, 700)
+  }
 })
