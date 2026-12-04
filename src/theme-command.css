@@ -373,7 +373,7 @@
   background: var(--atlas-shell);
   border: 1px solid var(--atlas-line);
   box-shadow: var(--atlas-shadow);
-  overflow-x: auto;
+  overflow: visible;
   scrollbar-width: none;
 }
 
@@ -396,6 +396,7 @@
 @media (max-width: 760px) {
   .twin-scene-dock {
     flex-wrap: nowrap;
+    overflow-x: auto;
     padding: 3px 4px;
     border-radius: var(--atlas-r-sm);
   }

@@ -453,9 +453,9 @@ function createStreetlightLampHandle(
     },
     fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
       vec3 pos = fsInput.attributes.positionMC;
-      bool nearLampHead = pos.y > 6.8;
-      float luma = dot(material.diffuse, vec3(0.299, 0.587, 0.114));
-      if (nearLampHead && (length(material.emissive) > 0.03 || luma > 0.52)) {
+      // 精准命中 streetlight.glb 中悬臂灯头发光面（prim 1: y≈7.76, z∈[0.85, 1.42]），避免灯杆顶球误发光
+      bool isLampLens = pos.y > 7.55 && pos.z > 0.70;
+      if (isLampLens && (length(material.emissive) > 0.03 || dot(material.diffuse, vec3(0.299, 0.587, 0.114)) > 0.45)) {
         vec3 warm = vec3(1.0, 0.88, 0.62);
         material.diffuse = mix(vec3(0.18, 0.2, 0.22), warm, clamp(u_lampPower, 0.0, 1.0));
         material.emissive = warm * u_lampPower * 4.5;
@@ -463,15 +463,18 @@ function createStreetlightLampHandle(
     }`,
   })
 
-  // 在路灯悬臂灯头正下方绘制柔和向下发光灯盘，直观体现路灯开关与亮度强弱
-  const haloHalf = 0.68 * scale
-  const haloZ = 7.45 * scale
-  const haloY = 1.25 * scale
+  // 按 Cesium upAxis=Y / forwardAxis=X 映射（Y_local = -z_gltf, Z_local = y_gltf），
+  // 将柔和发光灯盘精准置于悬臂灯头正下方（x≈-0.01, y≈-1.14, z≈7.70）
+  const haloHalfX = 0.54 * scale
+  const haloHalfY = 0.74 * scale
+  const haloX = -0.01 * scale
+  const haloY = -1.14 * scale
+  const haloZ = 7.70 * scale
   const pts = [
-    new Cartesian3(-haloHalf, haloY - haloHalf, haloZ),
-    new Cartesian3(haloHalf, haloY - haloHalf, haloZ),
-    new Cartesian3(haloHalf, haloY + haloHalf, haloZ),
-    new Cartesian3(-haloHalf, haloY + haloHalf, haloZ),
+    new Cartesian3(haloX - haloHalfX, haloY - haloHalfY, haloZ),
+    new Cartesian3(haloX + haloHalfX, haloY - haloHalfY, haloZ),
+    new Cartesian3(haloX + haloHalfX, haloY + haloHalfY, haloZ),
+    new Cartesian3(haloX - haloHalfX, haloY + haloHalfY, haloZ),
   ].map(p => Matrix4.multiplyByPoint(modelMatrix, p, new Cartesian3()))
   const posArr = pts.flatMap(p => [p.x, p.y, p.z])
 

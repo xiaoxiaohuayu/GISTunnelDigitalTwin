@@ -10,6 +10,7 @@ import {
   type StudioAtmosphereMode,
   type StudioCameraPreset,
   type StudioEnvironmentMode,
+  type StudioRoamingState,
 } from '../engine/StudioCesiumEngine'
 import {
   applyRealtimeCommand,
@@ -59,7 +60,102 @@ const wallsVisible = ref(store.doc.value.wall.visible)
 const atmosphereMode = ref<StudioAtmosphereMode>('sunny')
 const atmosphereMenuOpen = ref(false)
 const atmosphereMenuRef = ref<HTMLDivElement | null>(null)
+const atmospherePopoverRef = ref<HTMLDivElement | null>(null)
+const atmospherePopoverStyle = ref<Record<string, string>>({})
 const isFullscreen = ref(false)
+
+// 第一人称隧道巡检漫游状态
+const roamingState = ref<StudioRoamingState>({
+  active: false,
+  playing: false,
+  tube: 0,
+  speed: 60,
+  distance: -180,
+  length: 1000,
+  minDistance: -180,
+  maxDistance: 1180,
+})
+const roamingSpeedOptions = [30, 60, 90, 120] as const
+
+const roamingProgress = computed(() => {
+  const span = Math.max(1, roamingState.value.maxDistance - roamingState.value.minDistance)
+  return Math.max(0, Math.min(1, (roamingState.value.distance - roamingState.value.minDistance) / span))
+})
+
+const roamingLocationText = computed(() => {
+  const s = roamingState.value.distance
+  const len = roamingState.value.length
+  const bore = effectiveDoc.value.tunnel.bores[roamingState.value.tube] ?? effectiveDoc.value.tunnel.bores[0]
+  if (s < -60) return `起点引道 · 距洞口 ${Math.round(-60 - s)} m`
+  if (s > len + 60) return `出口引道 · 出洞 ${Math.round(s - len - 60)} m`
+  const chainage = formatChainage((bore?.startChainage ?? 0) + Math.max(0, Math.min(len, s)))
+  return `洞内巡检 · ${chainage}`
+})
+
+function computePopoverStyle(anchorEl: HTMLElement | null, menuWidth: number): Record<string, string> {
+  if (!anchorEl || typeof window === 'undefined') return {}
+  const rect = anchorEl.getBoundingClientRect()
+  const half = menuWidth / 2
+  const center = Math.max(half + 10, Math.min(window.innerWidth - half - 10, rect.left + rect.width / 2))
+  const bottom = Math.max(12, window.innerHeight - rect.top + 10)
+  return {
+    position: 'fixed',
+    left: `${Math.round(center)}px`,
+    bottom: `${Math.round(bottom)}px`,
+    transform: 'translateX(-50%)',
+    zIndex: '60',
+  }
+}
+
+function toggleAtmosphereMenu(): void {
+  const next = !atmosphereMenuOpen.value
+  if (next) {
+    trafficDensityMenuOpen.value = false
+    atmospherePopoverStyle.value = computePopoverStyle(atmosphereMenuRef.value, 232)
+  }
+  atmosphereMenuOpen.value = next
+}
+
+function toggleTrafficDensityMenu(): void {
+  const next = !trafficDensityMenuOpen.value
+  if (next) {
+    atmosphereMenuOpen.value = false
+    trafficDensityPopoverStyle.value = computePopoverStyle(trafficDensityMenuRef.value, 212)
+  }
+  trafficDensityMenuOpen.value = next
+}
+
+function toggleRoaming(): void {
+  if (roamingState.value.active) {
+    engine?.stopRoaming()
+  } else {
+    atmosphereMenuOpen.value = false
+    trafficDensityMenuOpen.value = false
+    engine?.startRoaming({ tube: roamingState.value.tube, speed: roamingState.value.speed })
+  }
+}
+
+function toggleRoamingPlaying(): void {
+  engine?.setRoamingPlaying(!roamingState.value.playing)
+}
+
+function setRoamingTube(tubeIndex: number): void {
+  engine?.updateRoamingOptions({ tube: tubeIndex })
+}
+
+function setRoamingSpeed(speed: number): void {
+  engine?.updateRoamingOptions({ speed })
+}
+
+function handleRoamingSeek(event: Event): void {
+  const target = event.target as HTMLInputElement | null
+  if (!target) return
+  engine?.seekRoaming(Number(target.value))
+}
+
+function closeRoaming(): void {
+  engine?.stopRoaming()
+}
 
 // 实时联动运行态（WebSocket / 本地 BroadcastChannel，不污染编辑器基准配置）
 const runtimeState = ref<TunnelRuntimeState>(createInitialRuntimeState())
@@ -112,6 +208,8 @@ const trafficPerf = ref<LiveTrafficPerfStats>({
 })
 const trafficDensityMenuOpen = ref(false)
 const trafficDensityMenuRef = ref<HTMLDivElement | null>(null)
+const trafficDensityPopoverRef = ref<HTMLDivElement | null>(null)
+const trafficDensityPopoverStyle = ref<Record<string, string>>({})
 
 const trafficDensityOptions: readonly {
   key: TrafficDensity
@@ -282,6 +380,7 @@ const cameraPresets = computed<readonly { value: StudioCameraPreset; label: stri
 })
 
 function switchPreviewTunnel(tunnelId: string): void {
+  engine?.stopRoaming()
   if (!store.setActiveTunnel(tunnelId)) return
   closeEntityDetail()
   void engine?.syncScene(effectiveDoc.value).then(() => {
@@ -448,15 +547,18 @@ function selectAtmosphere(mode: StudioAtmosphereMode): void {
 }
 
 function handleDocumentPointerDown(event: PointerEvent): void {
+  if (!(event.target instanceof Node)) return
   if (atmosphereMenuOpen.value) {
-    const root = atmosphereMenuRef.value
-    if (root && event.target instanceof Node && !root.contains(event.target)) {
+    const inTrigger = atmosphereMenuRef.value?.contains(event.target)
+    const inMenu = atmospherePopoverRef.value?.contains(event.target)
+    if (!inTrigger && !inMenu) {
       atmosphereMenuOpen.value = false
     }
   }
   if (trafficDensityMenuOpen.value) {
-    const root = trafficDensityMenuRef.value
-    if (root && event.target instanceof Node && !root.contains(event.target)) {
+    const inTrigger = trafficDensityMenuRef.value?.contains(event.target)
+    const inMenu = trafficDensityPopoverRef.value?.contains(event.target)
+    if (!inTrigger && !inMenu) {
       trafficDensityMenuOpen.value = false
     }
   }
@@ -968,6 +1070,9 @@ onMounted(async () => {
       },
       onSelectConnector: connectorId => {
         engine?.focusConnector(connectorId)
+      },
+      onRoamingChange: state => {
+        roamingState.value = state
       },
     },
     {
@@ -1782,11 +1887,109 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
-    <!-- 底部居中悬浮控制条：视角预设 + 地形/透视切换 + 车流/墙体/昼夜 -->
+    <!-- 底部居中悬浮控制条：巡检漫游控制面板 + 视角预设 + 地形/透视切换 + 天气 + 车流/墙体 -->
     <div
       v-if="!isLoading && !errorMessage"
       class="pointer-events-none absolute bottom-4 inset-x-3 z-20 flex flex-col items-center gap-2"
     >
+      <!-- 第一人称巡检漫游悬浮控制条（开启巡检漫游后自动展开） -->
+      <aside
+        v-if="roamingState.active"
+        aria-label="巡检漫游控制条"
+        class="pointer-events-auto w-[560px] max-w-full px-3.5 py-2.5 rounded-[10px] bg-atlas-shell/94 backdrop-blur-md border border-solid border-atlas-accent/45 shadow-2xl space-y-2"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span
+              class="w-2 h-2 rounded-full shrink-0"
+              :class="roamingState.playing ? 'bg-atlas-ok animate-pulse' : 'bg-atlas-warn'"
+            />
+            <span class="text-[12.5px] font-600 text-white shrink-0">巡检漫游</span>
+            <span class="text-[11.5px] text-atlas-accent tabular truncate">{{ roamingLocationText }}</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              class="px-2.5 py-1 rounded-[6px] border border-solid text-[11.5px] font-600 cursor-pointer transition"
+              :class="
+                roamingState.playing
+                  ? 'border-atlas-warn/65 bg-atlas-warn/20 text-atlas-warn hover:bg-atlas-warn/30'
+                  : 'border-atlas-accent/65 bg-atlas-accent/25 text-white hover:bg-atlas-accent/38'
+              "
+              @click="toggleRoamingPlaying"
+            >
+              {{ roamingState.playing ? '暂停巡检' : '继续巡检' }}
+            </button>
+            <button
+              type="button"
+              class="w-6 h-6 rounded-[6px] border border-solid border-white/12 bg-white/5 hover:bg-white/14 text-[var(--ide-text-secondary)] hover:text-white cursor-pointer flex items-center justify-center"
+              aria-label="退出巡检漫游"
+              title="退出巡检漫游"
+              @click="closeRoaming"
+            >
+              <StudioIcon name="x" :size="12" />
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-1.5">
+            <span class="text-[11px] text-[var(--ide-text-muted)]">洞筒</span>
+            <div class="flex items-center gap-1">
+              <button
+                v-for="(bore, idx) in effectiveDoc.tunnel.bores"
+                :key="bore.id"
+                type="button"
+                class="px-2 py-0.5 rounded-[5px] border border-solid text-[11px] cursor-pointer transition"
+                :class="
+                  roamingState.tube === idx
+                    ? 'border-atlas-accent/70 bg-atlas-accent/24 text-white font-600'
+                    : 'border-white/10 bg-white/4 text-[var(--ide-text-secondary)] hover:bg-white/10'
+                "
+                @click="setRoamingTube(idx)"
+              >
+                {{ bore.name }}
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <span class="text-[11px] text-[var(--ide-text-muted)]">车速</span>
+            <div class="flex items-center gap-1">
+              <button
+                v-for="spd in roamingSpeedOptions"
+                :key="spd"
+                type="button"
+                class="px-2 py-0.5 rounded-[5px] border border-solid text-[11px] tabular cursor-pointer transition"
+                :class="
+                  roamingState.speed === spd
+                    ? 'border-atlas-ok/70 bg-atlas-ok/20 text-[#9af7c4] font-600'
+                    : 'border-white/10 bg-white/4 text-[var(--ide-text-secondary)] hover:bg-white/10'
+                "
+                @click="setRoamingSpeed(spd)"
+              >
+                {{ spd }} km/h
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2.5 text-[11px] text-[var(--ide-text-muted)] tabular">
+          <span class="shrink-0">起点引道</span>
+          <input
+            type="range"
+            aria-label="巡检漫游线路进度"
+            class="flex-1 accent-[#4ea8ff] cursor-pointer h-1.5"
+            min="0"
+            max="1"
+            step="0.001"
+            :value="roamingProgress"
+            @input="handleRoamingSeek"
+          />
+          <span class="shrink-0">出口引道</span>
+        </div>
+      </aside>
+
       <div
         class="pointer-events-auto twin-scene-dock"
       >
@@ -1797,11 +2000,21 @@ onBeforeUnmount(() => {
             :key="preset.value"
             type="button"
             class="studio-tool-btn"
-            :class="{ 'studio-tool-btn--active': activePreset === preset.value }"
+            :class="{ 'studio-tool-btn--active': !roamingState.active && activePreset === preset.value }"
             :title="`${preset.label} (快捷键 ${preset.key})`"
             @click="selectPreset(preset.value)"
           >
             <span>{{ preset.label }}</span>
+          </button>
+          <button
+            type="button"
+            class="studio-tool-btn"
+            :class="{ 'studio-tool-btn--active': roamingState.active }"
+            title="开启或关闭第一人称隧道巡检漫游"
+            @click="toggleRoaming"
+          >
+            <StudioIcon name="eye" :size="13" />
+            <span>{{ roamingState.active ? '退出漫游' : '巡检漫游' }}</span>
           </button>
         </div>
 
@@ -1825,7 +2038,7 @@ onBeforeUnmount(() => {
 
         <span class="twin-dock-divider" aria-hidden="true" />
 
-        <!-- 紧凑悬浮弹层：独立六态天气与时段环境（晴天 / 黄昏 / 夜间 / 大雾 / 下雨 / 下雪） -->
+        <!-- 紧凑悬浮弹层：独立六态天气与时段环境（Teleport 到 body 防止任何容器裁切） -->
         <div ref="atmosphereMenuRef" class="relative">
           <button
             type="button"
@@ -1834,7 +2047,7 @@ onBeforeUnmount(() => {
             aria-haspopup="menu"
             :aria-expanded="atmosphereMenuOpen"
             :title="`当前环境：${activeAtmospherePreset.label}，点击切换天气与时段`"
-            @click="atmosphereMenuOpen = !atmosphereMenuOpen"
+            @click="toggleAtmosphereMenu"
           >
             <StudioIcon :name="activeAtmospherePreset.icon" :size="13" />
             <span>{{ activeAtmospherePreset.label }}</span>
@@ -1846,37 +2059,41 @@ onBeforeUnmount(() => {
             />
           </button>
 
-          <div
-            v-if="atmosphereMenuOpen"
-            role="menu"
-            aria-label="选择环境天气与时段"
-            class="absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 z-30 w-[232px] p-2 rounded-[10px] bg-atlas-shell/96 backdrop-blur-md border border-solid border-atlas-line/90 shadow-2xl"
-          >
-            <div class="px-1.5 pb-1.5 mb-1.5 flex items-center justify-between border-0 border-b border-solid border-white/8 text-[11px] text-[var(--ide-text-muted)]">
-              <span>天气与时段</span>
-              <span v-if="environmentMode !== 'terrain'" class="text-[11px] text-atlas-warn">实景山体下全效</span>
+          <Teleport to="body">
+            <div
+              v-if="atmosphereMenuOpen"
+              ref="atmospherePopoverRef"
+              role="menu"
+              aria-label="选择环境天气与时段"
+              :style="atmospherePopoverStyle"
+              class="w-[232px] p-2 rounded-[10px] bg-atlas-shell/96 backdrop-blur-md border border-solid border-atlas-line/90 shadow-2xl"
+            >
+              <div class="px-1.5 pb-1.5 mb-1.5 flex items-center justify-between border-0 border-b border-solid border-white/8 text-[11px] text-[var(--ide-text-muted)]">
+                <span>天气与时段</span>
+                <span v-if="environmentMode !== 'terrain'" class="text-[11px] text-atlas-warn">实景山体下全效</span>
+              </div>
+              <div class="grid grid-cols-3 gap-1">
+                <button
+                  v-for="preset in STUDIO_ATMOSPHERE_PRESETS"
+                  :key="preset.value"
+                  type="button"
+                  role="menuitemradio"
+                  :aria-checked="atmosphereMode === preset.value"
+                  :title="preset.title"
+                  class="px-2 py-2 rounded-[6px] border border-solid text-[12px] cursor-pointer transition-colors flex flex-col items-center justify-center gap-1"
+                  :class="
+                    atmosphereMode === preset.value
+                      ? 'bg-atlas-accent/28 border-atlas-accent/75 text-white font-600'
+                      : 'bg-white/4 border-white/8 text-[var(--ide-text-secondary)] hover:bg-white/10 hover:text-white'
+                  "
+                  @click="selectAtmosphere(preset.value)"
+                >
+                  <StudioIcon :name="preset.icon" :size="15" />
+                  <span>{{ preset.label }}</span>
+                </button>
+              </div>
             </div>
-            <div class="grid grid-cols-3 gap-1">
-              <button
-                v-for="preset in STUDIO_ATMOSPHERE_PRESETS"
-                :key="preset.value"
-                type="button"
-                role="menuitemradio"
-                :aria-checked="atmosphereMode === preset.value"
-                :title="preset.title"
-                class="px-2 py-2 rounded-[6px] border border-solid text-[12px] cursor-pointer transition-colors flex flex-col items-center justify-center gap-1"
-                :class="
-                  atmosphereMode === preset.value
-                    ? 'bg-atlas-accent/28 border-atlas-accent/75 text-white font-600'
-                    : 'bg-white/4 border-white/8 text-[var(--ide-text-secondary)] hover:bg-white/10 hover:text-white'
-                "
-                @click="selectAtmosphere(preset.value)"
-              >
-                <StudioIcon :name="preset.icon" :size="15" />
-                <span>{{ preset.label }}</span>
-              </button>
-            </div>
-          </div>
+          </Teleport>
         </div>
 
         <span class="twin-dock-divider" aria-hidden="true" />
@@ -1902,7 +2119,7 @@ onBeforeUnmount(() => {
               aria-haspopup="menu"
               :aria-expanded="trafficDensityMenuOpen"
               :title="`当前车流档位：${activeTrafficDensityOption.hint}，点击切换车流密度`"
-              @click="trafficDensityMenuOpen = !trafficDensityMenuOpen"
+              @click="toggleTrafficDensityMenu"
             >
               <span class="tabular">{{ activeTrafficDensityOption.label }}</span>
               <StudioIcon
@@ -1913,37 +2130,41 @@ onBeforeUnmount(() => {
               />
             </button>
 
-            <div
-              v-if="trafficDensityMenuOpen"
-              role="menu"
-              aria-label="选择车流密度档位"
-              class="absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 z-30 w-[212px] p-2 rounded-[10px] bg-atlas-shell/96 backdrop-blur-md border border-solid border-atlas-line/90 shadow-2xl"
-            >
-              <div class="px-1.5 pb-1.5 mb-1.5 flex items-center justify-between border-0 border-b border-solid border-white/8 text-[11px] text-[var(--ide-text-muted)]">
-                <span>车流密度</span>
-                <span class="text-[11px] text-atlas-accent tabular">在途 {{ liveVehicles.length }} 辆</span>
+            <Teleport to="body">
+              <div
+                v-if="trafficDensityMenuOpen"
+                ref="trafficDensityPopoverRef"
+                role="menu"
+                aria-label="选择车流密度档位"
+                :style="trafficDensityPopoverStyle"
+                class="w-[212px] p-2 rounded-[10px] bg-atlas-shell/96 backdrop-blur-md border border-solid border-atlas-line/90 shadow-2xl"
+              >
+                <div class="px-1.5 pb-1.5 mb-1.5 flex items-center justify-between border-0 border-b border-solid border-white/8 text-[11px] text-[var(--ide-text-muted)]">
+                  <span>车流密度</span>
+                  <span class="text-[11px] text-atlas-accent tabular">在途 {{ liveVehicles.length }} 辆</span>
+                </div>
+                <div class="space-y-1">
+                  <button
+                    v-for="opt in trafficDensityOptions"
+                    :key="opt.key"
+                    type="button"
+                    role="menuitemradio"
+                    :aria-checked="trafficDensity === opt.key"
+                    :title="opt.hint"
+                    class="w-full px-2.5 py-1.5 rounded-[6px] border border-solid text-[12px] cursor-pointer transition-colors flex items-center justify-between"
+                    :class="
+                      trafficDensity === opt.key
+                        ? 'bg-atlas-accent/28 border-atlas-accent/75 text-white font-600'
+                        : 'bg-white/4 border-white/8 text-[var(--ide-text-secondary)] hover:bg-white/10 hover:text-white'
+                    "
+                    @click="setTrafficDensity(opt.key)"
+                  >
+                    <span>{{ opt.label }}</span>
+                    <span class="text-[11px] opacity-80 tabular">{{ opt.badge }}</span>
+                  </button>
+                </div>
               </div>
-              <div class="space-y-1">
-                <button
-                  v-for="opt in trafficDensityOptions"
-                  :key="opt.key"
-                  type="button"
-                  role="menuitemradio"
-                  :aria-checked="trafficDensity === opt.key"
-                  :title="opt.hint"
-                  class="w-full px-2.5 py-1.5 rounded-[6px] border border-solid text-[12px] cursor-pointer transition-colors flex items-center justify-between"
-                  :class="
-                    trafficDensity === opt.key
-                      ? 'bg-atlas-accent/28 border-atlas-accent/75 text-white font-600'
-                      : 'bg-white/4 border-white/8 text-[var(--ide-text-secondary)] hover:bg-white/10 hover:text-white'
-                  "
-                  @click="setTrafficDensity(opt.key)"
-                >
-                  <span>{{ opt.label }}</span>
-                  <span class="text-[11px] opacity-80 tabular">{{ opt.badge }}</span>
-                </button>
-              </div>
-            </div>
+            </Teleport>
           </div>
 
           <button

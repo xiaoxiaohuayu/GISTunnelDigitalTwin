@@ -25,6 +25,7 @@ import {
   ScreenSpaceEventHandler,
   ScreenSpaceEventType,
   SingleTileImageryProvider,
+  Transforms,
   UrlTemplateImageryProvider,
   VerticalOrigin,
   Viewer,
@@ -36,7 +37,7 @@ import type { Entity } from 'cesium'
 import type { ImageryProvider, TerrainProvider } from 'cesium'
 import { loadRuntimeConfig, type ImageryConfig, type TerrainConfig } from '../../config/runtimeConfig'
 import type { TunnelSurvey } from '../../types/tunnel'
-import { boreIndices, surveyFrameAt, surveyHeadingAt } from '../../engines/projectSurvey'
+import { boreIndices, lanePositions, surveyFrameAt, surveyHeadingAt } from '../../engines/projectSurvey'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import { addCameraGuard } from '../../engines/cameraGuard'
 import { addTunnelOrbitController, type TunnelOrbitController } from '../../engines/tunnelOrbitController'
@@ -121,6 +122,25 @@ export { STUDIO_ATMOSPHERE_PRESETS }
 export type { LiveTrafficPerfStats, StudioAtmosphereMode, StudioEnvironmentMode }
 export type StudioCameraPreset = 'overview' | 'group_overview' | 'start_portal' | 'end_portal' | 'interior'
 
+export interface StudioRoamingState {
+  /** 是否处于巡检漫游模式（控制漫游悬浮条显隐） */
+  active: boolean
+  /** 是否正在自动向前播放 */
+  playing: boolean
+  /** 当前漫游所在洞筒索引 */
+  tube: number
+  /** 巡检车速（km/h） */
+  speed: number
+  /** 当前所在里程（米，负值表示起点洞外引道，超出 length 表示出口引道） */
+  distance: number
+  /** 隧道主体长度（米） */
+  length: number
+  /** 漫游起点里程（米） */
+  minDistance: number
+  /** 漫游终点里程（米） */
+  maxDistance: number
+}
+
 export interface StudioEngineOptions {
   /** 渲染模式：editor（CAD 编辑） | preview（含地图与地形的实景预览） */
   mode?: 'editor' | 'preview'
@@ -145,6 +165,7 @@ export interface StudioEngineCallbacks {
   onSelectConnector?: (connectorId: string) => void
   onSelectConnectorDevice?: (connectorId: string, deviceId: string) => void
   onSelectConnectorFacility?: (connectorId: string, facilityId: string) => void
+  onRoamingChange?: (state: StudioRoamingState) => void
 }
 
 async function buildImageryProvider(config: ImageryConfig): Promise<ImageryProvider> {
@@ -318,6 +339,14 @@ export class StudioCesiumEngine {
   private environmentMode: StudioEnvironmentMode = 'grid'
   private atmosphereMode: StudioAtmosphereMode = 'sunny'
   private wallsVisible = true
+  private roamingActive = false
+  private roamingPlaying = false
+  private roamingTube = 0
+  private roamingSpeed = 60
+  private roamingDistance = -180
+  private roamingRafId: number | null = null
+  private roamingLastFrameTs = 0
+  private roamingLastReportTs = 0
   private callbacks: StudioEngineCallbacks = {}
 
   async mount(
@@ -416,7 +445,7 @@ export class StudioCesiumEngine {
         viewer,
         getSurvey: () => this.currentSurvey!,
         isIntroPlaying: () => false,
-        isRoaming: () => false,
+        isRoaming: () => this.roamingPlaying,
         isUnderground: () => this.environmentMode !== 'terrain',
         isWallsVisible: () => this.wallsVisible,
       })
@@ -426,7 +455,7 @@ export class StudioCesiumEngine {
         viewer,
         getSurvey: () => this.currentSurvey!,
         isIntroPlaying: () => false,
-        isRoaming: () => false,
+        isRoaming: () => this.roamingPlaying,
         isUnderground: () => this.environmentMode !== 'terrain',
       })
 
@@ -1193,6 +1222,7 @@ export class StudioCesiumEngine {
 
   /** 切换常用相机视角预设 */
   focusPreset(preset: StudioCameraPreset, animate = true): void {
+    this.pauseRoamingSilently()
     const viewer = this.viewer
     const survey = this.currentSurvey
     if (!viewer || viewer.isDestroyed() || !survey) return
@@ -1792,8 +1822,212 @@ export class StudioCesiumEngine {
     this.tunnelModel = null
   }
 
+  /** 计算当前隧道巡检漫游的起止里程与行车方向 */
+  private getRoamingBounds(): { minDistance: number; maxDistance: number; length: number } {
+    const survey = this.currentSurvey
+    const length = survey?.length ?? 1000
+    const startExt = Math.min(200, Math.max(PORTAL_EXTENSION + 20, this.currentDoc?.tunnel.startApproachLength ?? 180))
+    const endExt = Math.min(200, Math.max(PORTAL_EXTENSION + 20, this.currentDoc?.tunnel.endApproachLength ?? 180))
+    return {
+      minDistance: -startExt,
+      maxDistance: length + endExt,
+      length,
+    }
+  }
+
+  /** 解析指定洞筒的行车方向（+1 顺桩号，-1 逆桩号）与右侧巡检车道横向偏移 */
+  private resolveRoamingLane(tube: number): { direction: 1 | -1; lateral: number } {
+    const survey = this.currentSurvey
+    if (!survey) return { direction: 1, lateral: 2.15 }
+    const bore = this.currentDoc?.tunnel.bores[tube]
+    const direction: 1 | -1 = bore?.direction === 'downbound' ? -1 : 1
+    const lanes = lanePositions(survey, tube)
+    const matched = lanes.filter(l => l.direction === direction)
+    const pool = matched.length > 0 ? matched : lanes
+    if (pool.length === 0) {
+      return { direction, lateral: direction === 1 ? -1.85 : 1.85 }
+    }
+    // 顺向行车取最右侧车道（局部 Y 最小），逆向行车取最右侧车道（局部 Y 最大）
+    const chosen =
+      direction === 1
+        ? pool.reduce((best, cur) => (cur.lateral < best.lateral ? cur : best), pool[0]!)
+        : pool.reduce((best, cur) => (cur.lateral > best.lateral ? cur : best), pool[0]!)
+    return { direction, lateral: chosen.lateral }
+  }
+
+  private emitRoamingState(): void {
+    const bounds = this.getRoamingBounds()
+    this.callbacks.onRoamingChange?.({
+      active: this.roamingActive,
+      playing: this.roamingPlaying,
+      tube: this.roamingTube,
+      speed: this.roamingSpeed,
+      distance: this.roamingDistance,
+      length: bounds.length,
+      minDistance: bounds.minDistance,
+      maxDistance: bounds.maxDistance,
+    })
+  }
+
+  /** 将第一人称巡检相机精确贴合到弯曲隧道当前里程处，并前瞻 24m 平滑对准弯道切线 */
+  private applyRoamingCamera(): void {
+    const viewer = this.viewer
+    const survey = this.currentSurvey
+    if (!viewer || viewer.isDestroyed() || !survey) return
+
+    const tubeCount = Math.max(1, survey.tubes.length)
+    const safeTube = Math.max(0, Math.min(tubeCount - 1, this.roamingTube))
+    this.roamingTube = safeTube
+
+    const { direction, lateral } = this.resolveRoamingLane(safeTube)
+    const eye = tunnelPoint(survey, safeTube, this.roamingDistance, lateral, 2.2)
+    const lookTarget = tunnelPoint(survey, safeTube, this.roamingDistance + direction * 24, lateral, 1.95)
+
+    const enu = Transforms.eastNorthUpToFixedFrame(eye)
+    const invEnu = Matrix4.inverseTransformation(enu, new Matrix4())
+    const localLook = Matrix4.multiplyByPoint(invEnu, lookTarget, new Cartesian3())
+    const horiz = Math.hypot(localLook.x, localLook.y)
+    const heading = horiz > 1e-4 ? Math.atan2(localLook.x, localLook.y) : 0
+    const pitch = horiz > 1e-4 ? Math.atan2(localLook.z, horiz) : -0.02
+
+    viewer.camera.setView({
+      destination: eye,
+      orientation: { heading, pitch, roll: 0 },
+    })
+    this.orbit?.setTarget(lookTarget)
+    viewer.scene.requestRender()
+  }
+
+  private stopRoamingRaf(): void {
+    if (this.roamingRafId !== null) {
+      window.cancelAnimationFrame(this.roamingRafId)
+      this.roamingRafId = null
+    }
+  }
+
+  private startRoamingRaf(): void {
+    this.stopRoamingRaf()
+    this.roamingLastFrameTs = performance.now()
+    const step = (now: number) => {
+      if (this.disposed || !this.roamingPlaying || !this.viewer || this.viewer.isDestroyed()) {
+        this.roamingRafId = null
+        return
+      }
+      const deltaSec = Math.min(0.1, Math.max(0, (now - this.roamingLastFrameTs) / 1000))
+      this.roamingLastFrameTs = now
+
+      const { direction } = this.resolveRoamingLane(this.roamingTube)
+      const bounds = this.getRoamingBounds()
+      this.roamingDistance += deltaSec * (this.roamingSpeed / 3.6) * direction
+      if (this.roamingDistance > bounds.maxDistance) {
+        this.roamingDistance = bounds.minDistance
+      } else if (this.roamingDistance < bounds.minDistance) {
+        this.roamingDistance = bounds.maxDistance
+      }
+
+      this.applyRoamingCamera()
+      if (now - this.roamingLastReportTs >= 120) {
+        this.roamingLastReportTs = now
+        this.emitRoamingState()
+      }
+      this.roamingRafId = window.requestAnimationFrame(step)
+    }
+    this.roamingRafId = window.requestAnimationFrame(step)
+  }
+
+  private pauseRoamingSilently(): void {
+    if (!this.roamingPlaying) return
+    this.roamingPlaying = false
+    this.stopRoamingRaf()
+    this.emitRoamingState()
+  }
+
+  /** 启动或切回隧道第一人称巡检漫游 */
+  startRoaming(options?: { tube?: number; speed?: number }): void {
+    const viewer = this.viewer
+    const survey = this.currentSurvey
+    if (!viewer || viewer.isDestroyed() || !survey) return
+    viewer.camera.cancelFlight()
+    if (options?.tube !== undefined) {
+      this.roamingTube = Math.max(0, Math.min(survey.tubes.length - 1, options.tube))
+    }
+    if (options?.speed !== undefined) {
+      this.roamingSpeed = Math.max(15, Math.min(140, options.speed))
+    }
+    const bounds = this.getRoamingBounds()
+    const { direction } = this.resolveRoamingLane(this.roamingTube)
+    if (!this.roamingActive) {
+      this.roamingDistance = direction === 1 ? bounds.minDistance : bounds.maxDistance
+    } else {
+      this.roamingDistance = Math.max(bounds.minDistance, Math.min(bounds.maxDistance, this.roamingDistance))
+    }
+    this.roamingActive = true
+    this.roamingPlaying = true
+    this.applyRoamingCamera()
+    this.startRoamingRaf()
+    this.emitRoamingState()
+  }
+
+  /** 暂停或继续巡检漫游 */
+  setRoamingPlaying(playing: boolean): void {
+    if (!this.roamingActive) {
+      if (playing) this.startRoaming()
+      return
+    }
+    this.roamingPlaying = playing
+    if (playing) {
+      this.viewer?.camera.cancelFlight()
+      this.applyRoamingCamera()
+      this.startRoamingRaf()
+    } else {
+      this.stopRoamingRaf()
+    }
+    this.emitRoamingState()
+  }
+
+  /** 修改巡检漫游洞筒或车速 */
+  updateRoamingOptions(patch: { tube?: number; speed?: number }): void {
+    const survey = this.currentSurvey
+    if (!survey) return
+    if (patch.tube !== undefined && patch.tube !== this.roamingTube) {
+      this.roamingTube = Math.max(0, Math.min(survey.tubes.length - 1, patch.tube))
+      const bounds = this.getRoamingBounds()
+      const { direction } = this.resolveRoamingLane(this.roamingTube)
+      this.roamingDistance = direction === 1 ? bounds.minDistance : bounds.maxDistance
+    }
+    if (patch.speed !== undefined) {
+      this.roamingSpeed = Math.max(15, Math.min(140, patch.speed))
+    }
+    if (this.roamingActive) {
+      this.applyRoamingCamera()
+    }
+    this.emitRoamingState()
+  }
+
+  /** 拖动进度条（0 ~ 1）将巡检相机瞬移至指定线路位置 */
+  seekRoaming(progress: number): void {
+    if (!this.currentSurvey) return
+    const bounds = this.getRoamingBounds()
+    const clamped = Math.max(0, Math.min(1, progress))
+    this.roamingDistance = bounds.minDistance + clamped * (bounds.maxDistance - bounds.minDistance)
+    if (this.roamingActive) {
+      this.viewer?.camera.cancelFlight()
+      this.applyRoamingCamera()
+    }
+    this.emitRoamingState()
+  }
+
+  /** 退出巡检漫游并恢复自由视角操作 */
+  stopRoaming(): void {
+    this.roamingActive = false
+    this.roamingPlaying = false
+    this.stopRoamingRaf()
+    this.emitRoamingState()
+  }
+
   dispose(): void {
     this.disposed = true
+    this.stopRoamingRaf()
     this.pendingDoc = null
     this.clearHighlightBeacon()
     this.clearPreviewSelectionHighlight()
