@@ -126,6 +126,13 @@ function onFileChange(event: Event): void {
       <span class="text-[var(--ide-text-muted)]" aria-hidden="true">·</span>
       <span class="whitespace-nowrap">纵坡 {{ alignment.gradePercent.toFixed(2) }}%</span>
       <span
+        v-if="alignment.isCurved"
+        class="inline-flex items-center px-1.5 py-0.5 rounded bg-[#0f3a2c] text-[#7ef2d4] border border-solid border-[#38e8c6]/35 text-[10.5px] font-600 shrink-0 whitespace-nowrap"
+        :title="`弯曲中线（${alignment.controlPointCount} 个中间控制点，方位 ${alignment.headingDeg}° → ${alignment.endHeadingDeg}°）`"
+      >
+        弯道 R{{ Number.isFinite(alignment.minCurveRadius) ? Math.round(alignment.minCurveRadius) : '∞' }}m
+      </span>
+      <span
         v-if="validationCount > 0"
         role="status"
         class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#f06e64]/16 text-[#ffb8b2] border border-solid border-[#f06e64]/38 text-[11px] font-500 shrink-0"

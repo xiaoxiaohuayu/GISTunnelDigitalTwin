@@ -10,7 +10,7 @@
 import { Matrix3, Matrix4 } from 'cesium'
 import type { Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
-import { boreIndices, surveyFrame } from '../../engines/projectSurvey'
+import { boreIndices, surveyFrameAt, surveyGradeAt } from '../../engines/projectSurvey'
 import { tunnelPoint } from '../../engines/tunnelDetails'
 import {
   createChainageMarker,
@@ -52,7 +52,6 @@ export function addStudioChainageMarkers(
   let currentIsDay = options.isDay ?? true
 
   const markers: ChainageMarkerHandle[] = []
-  const gradePitch = -Math.atan(survey.grade / 100)
 
   for (const tube of boreIndices(survey)) {
     const bore = doc.tunnel.bores[tube]
@@ -62,18 +61,19 @@ export function addStudioChainageMarkers(
     // 牌面默认朝向局部 +Y；外墙在 -Y 侧时 angle=0 面向车道，外墙在 +Y 侧时旋转 180° 面向车道
     const angle = outer === -1 ? 0 : Math.PI
     const startChainage = bore?.startChainage ?? 0
-    const rotation = Matrix3.multiply(
-      Matrix3.fromRotationY(gradePitch),
-      Matrix3.fromRotationZ(angle),
-      new Matrix3(),
-    )
 
     for (let s = spacing; s < survey.length; s += spacing) {
       const layByExtra = studioLayByWidthAt(s, doc, survey, tube, outer)
       const lateral = outer * (MILESTONE_WALL_OFFSET + layByExtra)
       const point = tunnelPoint(survey, tube, s, lateral, MILESTONE_MOUNT_HEIGHT)
+      const gradePitch = -Math.atan(surveyGradeAt(survey, s) / 100)
+      const rotation = Matrix3.multiply(
+        Matrix3.fromRotationY(gradePitch),
+        Matrix3.fromRotationZ(angle),
+        new Matrix3(),
+      )
       const matrix = Matrix4.multiply(
-        surveyFrame(survey, point),
+        surveyFrameAt(survey, s, point),
         Matrix4.fromRotationTranslation(rotation),
         new Matrix4(),
       )

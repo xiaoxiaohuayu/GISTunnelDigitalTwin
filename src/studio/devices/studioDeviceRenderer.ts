@@ -35,7 +35,7 @@ import {
 import type { Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
 import { modelAssetUrl } from '../../engines/modelAssets'
-import { surveyFrame } from '../../engines/projectSurvey'
+import { surveyFrameAt, surveyGradeAt } from '../../engines/projectSurvey'
 import { tunnelPoint } from '../../engines/tunnelDetails'
 import { ledPlane } from '../../engines/ledScreen'
 import { equipmentShader, setEquipmentLighting } from '../../engines/tunnelSystems'
@@ -263,7 +263,7 @@ export function computeDeviceAnchorPoint(survey: TunnelSurvey, device: TunnelDev
 
   const scale = device.scale || 1
   const headingRad = (device.heading * Math.PI) / 180
-  const baseFrame = surveyFrame(survey, basePoint)
+  const baseFrame = surveyFrameAt(survey, device.station, basePoint)
   const localRot = Matrix3.multiply(
     Matrix4.getMatrix3(baseFrame, new Matrix3()),
     Matrix3.fromRotationZ(headingRad),
@@ -303,8 +303,9 @@ function buildDeviceModelMatrix(survey: TunnelSurvey, device: TunnelDeviceItem):
   const pitchRad = ((device.pitch ?? 0) * Math.PI) / 180
   const rollRad = ((device.roll ?? 0) * Math.PI) / 180
 
+  const localGrade = surveyGradeAt(survey, device.station)
   let rotation = Matrix3.multiply(
-    Matrix3.fromRotationY(-Math.atan(survey.grade / 100)),
+    Matrix3.fromRotationY(-Math.atan(localGrade / 100)),
     Matrix3.fromRotationZ(headingRad),
     new Matrix3(),
   )
@@ -315,7 +316,7 @@ function buildDeviceModelMatrix(survey: TunnelSurvey, device: TunnelDeviceItem):
     rotation = Matrix3.multiply(rotation, Matrix3.fromRotationX(rollRad), new Matrix3())
   }
   const matrix = Matrix4.multiply(
-    surveyFrame(survey, point),
+    surveyFrameAt(survey, device.station, point),
     Matrix4.fromRotationTranslation(rotation),
     new Matrix4(),
   )
@@ -584,6 +585,7 @@ function deviceSignature(device: TunnelDeviceItem): string {
 
 export class StudioDeviceRenderer {
   private readonly viewer: Viewer
+  private readonly pickPrefix: string
   private readonly entries = new Map<string, MountedDeviceEntry>()
   private readonly fanAngles = new Map<string, number>()
   private stopAnimation: (() => void) | null = null
@@ -591,8 +593,9 @@ export class StudioDeviceRenderer {
   private elapsedSeconds = 0
   private disposed = false
 
-  constructor(viewer: Viewer) {
+  constructor(viewer: Viewer, pickPrefix = STUDIO_DEVICE_PICK_PREFIX) {
     this.viewer = viewer
+    this.pickPrefix = pickPrefix
     this.startAnimationLoop()
   }
 
@@ -665,7 +668,7 @@ export class StudioDeviceRenderer {
   /** 挂载单台设备：同时装配辅助 LED 屏、程序化几何体（灯具/卷帘门/信号灯芯/路灯光晕）与异步 GLB 模型 */
   private mountDevice(survey: TunnelSurvey, device: TunnelDeviceItem, signature: string): void {
     const spec = DEVICE_CATALOG[device.kind]
-    const pickId = `${STUDIO_DEVICE_PICK_PREFIX}${device.id}`
+    const pickId = `${this.pickPrefix}${device.id}`
     const modelMatrix = buildDeviceModelMatrix(survey, device)
     let shader = equipmentShader()
     const screens: ReturnType<typeof ledPlane>[] = []

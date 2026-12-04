@@ -1,10 +1,14 @@
 import {
   STUDIO_SCHEMA_VERSION,
+  type TunnelConnectorConfig,
   type TunnelSceneDocument,
+  type TunnelUnitDocument,
   type WallMaterialPreset,
 } from './tunnelSchema'
 import { DEMO_HEADING, DEMO_LATITUDE, DEMO_LONGITUDE } from '../../engines/sceneFrame'
-import { computeAlignmentMetrics, computeEndPointFromVector } from '../geometry/alignmentMath'
+import { computeEndPointFromVector, computeTunnelAlignmentMetrics } from '../geometry/alignmentMath'
+import { generatePresetControlPoints } from '../geometry/centerlineMath'
+import { computeContinuedTunnelGeometry } from '../geometry/tunnelGroupMath'
 import { FACILITY_REGISTRY } from '../registry/facilityRegistry'
 
 export const WALL_MATERIAL_PRESETS: Record<
@@ -49,16 +53,17 @@ export function createDefaultSceneDocument(): TunnelSceneDocument {
     elevation: 700,
   }
   const endPoint = computeEndPointFromVector(startPoint, 1200, DEMO_HEADING, 0)
+  // 默认配置符合山区高速线形规范的平缓 S 形弯道控制点，开箱即呈现自然弯曲隧道
+  const controlPoints = generatePresetControlPoints(startPoint, endPoint, 's_curve')
 
-  return {
-    schemaVersion: STUDIO_SCHEMA_VERSION,
-    id: 'studio-tunnel-01',
-    updatedAt: new Date().toISOString(),
+  const unitA: TunnelUnitDocument = {
+    id: 'tunnel-a',
     tunnel: {
-      name: '青山隧道',
+      name: '青山1号隧道',
       code: 'G42-QS-01',
       startPoint,
       endPoint,
+      controlPoints,
       startApproachLength: 240,
       endApproachLength: 240,
       portalArch: {
@@ -223,7 +228,7 @@ export function createDefaultSceneDocument(): TunnelSceneDocument {
         offsetFromPortal: 35,
         mountType: 'cantilever',
         title: '',
-        subtitle: 'Qingshan Tunnel',
+        subtitle: 'Qingshan Tunnel No.1',
         lengthText: '',
         notice: '请开灯行驶',
         backgroundColor: '#007d65',
@@ -244,8 +249,178 @@ export function createDefaultSceneDocument(): TunnelSceneDocument {
         ],
       },
     ],
+    devices: [],
+  }
+
+  // B 隧道：距离 A 隧道出口 400m（露天路基连接段，不属于隧道）
+  const geomB = computeContinuedTunnelGeometry(unitA.tunnel, {
+    gapMeters: 400,
+    lengthMeters: 920,
+    turnAngleDeg: -10,
+    curvePreset: 'gentle_arc',
+  })
+  const unitB: TunnelUnitDocument = {
+    id: 'tunnel-b',
+    tunnel: {
+      name: '青山2号隧道',
+      code: 'G42-QS-02',
+      startPoint: geomB.startPoint,
+      endPoint: geomB.endPoint,
+      controlPoints: geomB.controlPoints,
+      startApproachLength: 120,
+      endApproachLength: 120,
+      portalArch: { ...unitA.tunnel.portalArch },
+      bores: unitA.tunnel.bores.map(b => ({ ...b, startChainage: 1750 })),
+    },
+    wall: { ...unitA.wall },
+    facilities: [
+      {
+        id: 'b-ped-1',
+        type: 'pedestrian_passage',
+        name: '2号隧道人行横洞 #1',
+        visible: true,
+        station: 320,
+        width: 2.2,
+        height: 2.8,
+        hasFireDoor: true,
+        wallColor: '#d5dde5',
+      },
+      {
+        id: 'b-veh-1',
+        type: 'vehicle_passage',
+        name: '2号隧道车行横洞 #1',
+        visible: true,
+        station: 580,
+        width: 4.5,
+        height: 5.0,
+        skewAngle: 60,
+        hasRollerDoor: true,
+        wallColor: '#cfd8e3',
+      },
+    ],
+    devices: [],
+  }
+
+  // C 隧道：紧邻 B 隧道出口 0m（保留分界门头/明洞棚架，业务归属 2 号隧道）
+  const geomC = computeContinuedTunnelGeometry(unitB.tunnel, {
+    gapMeters: 0,
+    lengthMeters: 860,
+    turnAngleDeg: 8,
+    curvePreset: 'gentle_arc',
+  })
+  const unitC: TunnelUnitDocument = {
+    id: 'tunnel-c',
+    tunnel: {
+      name: '青山3号隧道',
+      code: 'G42-QS-03',
+      startPoint: geomC.startPoint,
+      endPoint: geomC.endPoint,
+      controlPoints: geomC.controlPoints,
+      startApproachLength: 120,
+      endApproachLength: 240,
+      portalArch: { ...unitA.tunnel.portalArch },
+      bores: unitA.tunnel.bores.map(b => ({ ...b, startChainage: 2800 })),
+    },
+    wall: { ...unitA.wall },
+    facilities: [
+      {
+        id: 'c-ped-1',
+        type: 'pedestrian_passage',
+        name: '3号隧道人行横洞 #1',
+        visible: true,
+        station: 420,
+        width: 2.2,
+        height: 2.8,
+        hasFireDoor: true,
+        wallColor: '#d5dde5',
+      },
+    ],
+    devices: [],
+  }
+
+  const connectors: TunnelConnectorConfig[] = [
+    {
+      id: 'conn-a-b',
+      name: '1号–2号隧道连接段',
+      fromTunnelId: unitA.id,
+      toTunnelId: unitB.id,
+      gapMeters: 400,
+      structureType: 'open_road',
+      ownership: 'none',
+      visible: true,
+      controlPoints: [],
+      facilities: [],
+      devices: [],
+    },
+    {
+      id: 'conn-b-c',
+      name: '2号–3号隧道分界段',
+      fromTunnelId: unitB.id,
+      toTunnelId: unitC.id,
+      gapMeters: 0,
+      structureType: 'shed',
+      ownership: 'prev_tunnel',
+      visible: true,
+      controlPoints: [],
+      facilities: [],
+      devices: [],
+    },
+  ]
+
+  return {
+    schemaVersion: STUDIO_SCHEMA_VERSION,
+    id: 'studio-tunnel-group-01',
+    updatedAt: new Date().toISOString(),
+    tunnel: JSON.parse(JSON.stringify(unitA.tunnel)),
+    wall: JSON.parse(JSON.stringify(unitA.wall)),
+    facilities: JSON.parse(JSON.stringify(unitA.facilities)),
+    devices: [],
+    group: {
+      name: '青山隧道群',
+      activeTunnelId: unitA.id,
+      tunnels: [unitA, unitB, unitC],
+      connectors,
+    },
     extensions: {},
   }
+}
+
+/**
+ * 确保任意场景文档（含旧版单隧道存档）都具备完整的 group 容器，且顶层字段与当前激活隧道保持同步
+ */
+export function ensureTunnelGroup(doc: TunnelSceneDocument): TunnelSceneDocument {
+  if (!doc.group || !Array.isArray(doc.group.tunnels) || doc.group.tunnels.length === 0) {
+    const unitId = doc.id || 'tunnel-1'
+    const unit: TunnelUnitDocument = {
+      id: unitId,
+      tunnel: JSON.parse(JSON.stringify(doc.tunnel)),
+      wall: JSON.parse(JSON.stringify(doc.wall)),
+      facilities: JSON.parse(JSON.stringify(doc.facilities)),
+      devices: JSON.parse(JSON.stringify(doc.devices ?? [])),
+    }
+    return {
+      ...doc,
+      group: {
+        name: `${doc.tunnel.name || '未命名隧道'}群`,
+        activeTunnelId: unitId,
+        tunnels: [unit],
+        connectors: [],
+      },
+    }
+  }
+  const active =
+    doc.group.tunnels.find(t => t.id === doc.group!.activeTunnelId) ?? doc.group.tunnels[0]!
+  doc.group.activeTunnelId = active.id
+  // 向后兼容旧存档：将已移除的 portal_divider 形态归一化为 shed，并补齐连接段弯曲/设施/设备字段
+  for (const conn of doc.group.connectors) {
+    if ((conn.structureType as string) === 'portal_divider') {
+      conn.structureType = 'shed'
+    }
+    if (!Array.isArray(conn.controlPoints)) conn.controlPoints = []
+    if (!Array.isArray(conn.facilities)) conn.facilities = []
+    if (!Array.isArray(conn.devices)) conn.devices = []
+  }
+  return doc
 }
 
 /**
@@ -259,12 +434,17 @@ export function validateSceneDocument(doc: TunnelSceneDocument): string[] {
     errors.push('请填写隧道名称')
   }
 
-  const metrics = computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint)
+  const metrics = computeTunnelAlignmentMetrics(tunnel)
   if (!Number.isFinite(metrics.horizontalLength) || metrics.horizontalLength < 50 || metrics.horizontalLength > 20000) {
-    errors.push(`隧道起止经纬度计算的水平长度为 ${metrics.horizontalLength} m，须在 50 ~ 20000 m 之间`)
+    errors.push(`隧道中线计算的水平长度为 ${metrics.horizontalLength} m，须在 50 ~ 20000 m 之间`)
   }
-  if (Math.abs(metrics.gradePercent) > 12) {
-    errors.push(`隧道纵坡为 ${metrics.gradePercent}%，建议控制在 ±12% 以内`)
+  if (Math.abs(metrics.gradePercent) > 12 || metrics.maxAbsGradePercent > 15) {
+    errors.push(`隧道局部最大纵坡达 ${metrics.maxAbsGradePercent}%（平均 ${metrics.gradePercent}%），建议控制在 ±12% 以内`)
+  }
+  const maxBoreOffset = tunnel.bores.reduce((acc, b) => Math.max(acc, Math.abs(b.lateralOffset)), 12)
+  const minSafeRadius = Math.max(80, maxBoreOffset * 3.5)
+  if (Number.isFinite(metrics.minCurveRadius) && metrics.minCurveRadius < minSafeRadius) {
+    errors.push(`隧道中线最小弯曲半径为 ${metrics.minCurveRadius} m，过急弯道可能导致内侧洞筒重叠，建议调整控制点使半径大于 ${Math.round(minSafeRadius)} m`)
   }
 
   if (tunnel.bores.length === 0) {

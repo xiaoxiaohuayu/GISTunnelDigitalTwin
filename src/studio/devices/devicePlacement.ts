@@ -151,7 +151,7 @@ export function resolveNonOverlappingPlacement(
 
   const horizontalLength = Math.max(
     120,
-    computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint).horizontalLength,
+    computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints).horizontalLength,
   )
   const minStation = -200
   const maxStation = Math.round(horizontalLength + 200)

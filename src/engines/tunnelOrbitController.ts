@@ -71,8 +71,14 @@ export function addTunnelOrbitController(options: TunnelOrbitControllerOptions):
     const survey = getSurvey()
     const minStation = -PORTAL_EXTENSION - 20
     const maxStation = survey.length + PORTAL_EXTENSION + 20
-    const gradeRatio = survey.grade / 100
 
+    if (survey.projectWorldPoint) {
+      const proj = survey.projectWorldPoint(point)
+      if (!proj || proj.station < minStation || proj.station > maxStation) return false
+      return Math.abs(proj.lateral) <= 10.5 && proj.height >= -1.5 && proj.height <= 10.5
+    }
+
+    const gradeRatio = survey.grade / 100
     for (const tube of boreIndices(survey)) {
       const origin = tunnelPoint(survey, tube, 0, 0, 0)
       const frame = surveyFrame(survey, origin)

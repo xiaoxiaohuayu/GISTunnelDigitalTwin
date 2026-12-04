@@ -96,8 +96,25 @@ export function addTunnelDetails(viewer: Viewer, survey: TunnelSurvey) {
       surfaces.push({id,station,tube,lateral:lane,color})
       boxes.push(new GeometryInstance({id,geometry,attributes:{color:ColorGeometryInstanceAttribute.fromColor(color)}}))
     }
-    for (let station = -240; station < survey.length + 240; station += 12) {
-        for(let i=1;i<(survey.project?.bores[tube]?.lanes.length??2);i++)box(`lane-${tube}-${station}-${i}`, tube, station + 2, -4.3+i*8.6/(survey.project?.bores[tube]?.lanes.length??2), 0.235, 4, 0.15, 0.025, roadPaint)
+    // 洞内车道分界线按规范绘连续白色实线（禁止变道超车），洞外引道保持虚线
+    const laneCount = survey.project?.bores[tube]?.lanes.length ?? 2
+    const tunnelSolidStart = -PORTAL_EXTENSION
+    const tunnelSolidEnd = survey.length + PORTAL_EXTENSION
+    for (let i = 1; i < laneCount; i++) {
+      const laneY = -4.3 + (i * 8.6) / laneCount
+      for (let station = -240; station + 4 <= tunnelSolidStart; station += 12) {
+        box(`lane-${tube}-pre-${station}-${i}`, tube, station + 2, laneY, 0.235, 4, 0.15, 0.025, roadPaint)
+      }
+      for (let station = tunnelSolidStart; station < tunnelSolidEnd; station += 12) {
+        const extent = Math.min(12, tunnelSolidEnd - station)
+        box(`lane-${tube}-solid-${station}-${i}`, tube, station + extent / 2, laneY, 0.235, extent + 0.04, 0.15, 0.025, roadPaint)
+      }
+      for (let station = tunnelSolidEnd + 4; station < survey.length + 240; station += 12) {
+        const dashLen = Math.min(4, survey.length + 240 - station)
+        if (dashLen >= 1) {
+          box(`lane-${tube}-post-${station}-${i}`, tube, station + dashLen / 2, laneY, 0.235, dashLen, 0.15, 0.025, roadPaint)
+        }
+      }
     }
     for (const side of [-1, 1]) {
       const outer = side === -innerSide

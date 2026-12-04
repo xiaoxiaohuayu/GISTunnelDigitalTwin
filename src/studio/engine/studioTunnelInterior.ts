@@ -23,7 +23,7 @@ import {
 } from 'cesium'
 import type { Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
-import { boreIndices, surveyFrame } from '../../engines/projectSurvey'
+import { boreIndices, surveyFrameAt } from '../../engines/projectSurvey'
 import { basicSpacing } from '../../engines/sectionProfile'
 import { tunnelPoint } from '../../engines/tunnelDetails'
 import { addTunnelContactOcclusion } from '../../engines/tunnelContactOcclusion'
@@ -194,6 +194,7 @@ function createSurface(
   length: number,
   tube: number,
   opacity = 1,
+  pickId?: string,
 ) {
   const attributes = new GeometryAttributes()
   attributes.position = new GeometryAttribute({
@@ -251,7 +252,7 @@ function createSurface(
     new Primitive({
       asynchronous: false,
       compressVertices: false,
-      geometryInstances: new GeometryInstance({ geometry }),
+      geometryInstances: new GeometryInstance({ id: pickId, geometry }),
       appearance: new MaterialAppearance({
         material,
         fragmentShaderSource: surfaceFragmentShader,
@@ -265,9 +266,24 @@ function createSurface(
   return { material, primitive, tube, isLining }
 }
 
-export function addStudioTunnelInterior(viewer: Viewer, survey: TunnelSurvey, doc: TunnelSceneDocument) {
+export interface StudioTunnelInteriorOptions {
+  /** 是否创建接触遮挡后处理（非活跃上下文隧道设为 false，避免与主隧道重复叠加） */
+  enableContactOcclusion?: boolean
+  /** 统一点击拾取 ID（供上下文隧道点击墙体/路面直接切换） */
+  pickId?: string
+}
+
+export function addStudioTunnelInterior(
+  viewer: Viewer,
+  survey: TunnelSurvey,
+  doc: TunnelSceneDocument,
+  options: StudioTunnelInteriorOptions = {},
+) {
   const materials: { material: Material; primitive: Primitive; tube: number; isLining: boolean }[] = []
   const walls: Primitive[] = []
+  const allPrimitives: Primitive[] = []
+  let groupVisible = true
+  let wallsVisibleState = doc.wall.visible
   const passages = studioLayoutPassages(doc, survey)
 
   for (const tube of boreIndices(survey)) {
@@ -352,9 +368,21 @@ export function addStudioTunnelInterior(viewer: Viewer, survey: TunnelSurvey, do
 
     positions.push(...cutPositions)
     uv.push(...cutUv)
-    const lining = createSurface(viewer, positions, uv, indices, concreteShader, 'StudioConcreteLining', survey.length, tube, doc.wall.opacity)
+    const lining = createSurface(
+      viewer,
+      positions,
+      uv,
+      indices,
+      concreteShader,
+      'StudioConcreteLining',
+      survey.length,
+      tube,
+      doc.wall.opacity,
+      options.pickId,
+    )
     materials.push(lining)
     walls.push(lining.primitive)
+    allPrimitives.push(lining.primitive)
 
     // 沥青路面（支持起终点独立引道长度与多停车带平滑加宽）
     const { start: startApproach, end: endApproach } = resolveApproachLengths(doc.tunnel)
@@ -375,7 +403,20 @@ export function addStudioTunnelInterior(viewer: Viewer, survey: TunnelSurvey, do
         roadIndices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
       }
     })
-    materials.push(createSurface(viewer, roadPositions, roadUv, roadIndices, asphaltShader, 'StudioAsphalt', survey.length, tube))
+    const roadSurf = createSurface(
+      viewer,
+      roadPositions,
+      roadUv,
+      roadIndices,
+      asphaltShader,
+      'StudioAsphalt',
+      survey.length,
+      tube,
+      1,
+      options.pickId,
+    )
+    materials.push(roadSurf)
+    allPrimitives.push(roadSurf.primitive)
 
     // 两侧黄黑警示路缘石
     for (const side of [-1, 1] as const) {
@@ -395,14 +436,30 @@ export function addStudioTunnelInterior(viewer: Viewer, survey: TunnelSurvey, do
         const a = (row - 1) * 2
         curbIndices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
       })
-      materials.push(createSurface(viewer, curbPositions, curbUv, curbIndices, curbShader, 'StudioHazardCurb', survey.length, tube))
+      const curbSurf = createSurface(
+        viewer,
+        curbPositions,
+        curbUv,
+        curbIndices,
+        curbShader,
+        'StudioHazardCurb',
+        survey.length,
+        tube,
+        1,
+        options.pickId,
+      )
+      materials.push(curbSurf)
+      allPrimitives.push(curbSurf.primitive)
     }
   }
 
   const sample = lightSampleRange(survey.length)
-  const sampleInverse = Matrix4.inverse(surveyFrame(survey, tunnelPoint(survey, 0, sample.start)), new Matrix4())
+  const sampleInverse = Matrix4.inverse(
+    surveyFrameAt(survey, sample.start, tunnelPoint(survey, 0, sample.start)),
+    new Matrix4(),
+  )
   const eyeToSample = new Matrix4()
-  const ownsOcclusion = materials.some(item => item.tube === 0)
+  const ownsOcclusion = options.enableContactOcclusion !== false && materials.some(item => item.tube === 0)
   const occlusion = ownsOcclusion ? addTunnelContactOcclusion(viewer) : undefined
 
   const removeSampleFrame = viewer.scene.preRender.addEventListener(() => {
@@ -411,11 +468,20 @@ export function addStudioTunnelInterior(viewer: Viewer, survey: TunnelSurvey, do
       if (tube === 0) material.uniforms.u_eyeToSample = eyeToSample
     }
     if (occlusion) {
-      const camera = Matrix4.getTranslation(eyeToSample, new Cartesian3())
-      const edge = Math.max(0, Math.min(1, camera.x / 8, (sample.length - camera.x) / 8))
-      const height = camera.z - (camera.x * survey.grade) / 100
-      occlusion.enabled = edge > 0 && Math.abs(camera.y) < 12 && height > 0 && height < 12 && walls.some(wall => wall.show)
-      occlusion.uniforms.intensity = 1.2 * edge * edge * (3 - 2 * edge)
+      const projected = survey.projectWorldPoint?.(viewer.camera.positionWC, 0)
+      if (projected) {
+        const along = projected.station - sample.start
+        const edge = Math.max(0, Math.min(1, along / 8, (sample.length - along) / 8))
+        occlusion.enabled =
+          edge > 0 && Math.abs(projected.lateral) < 12 && projected.height > 0 && projected.height < 12 && walls.some(wall => wall.show)
+        occlusion.uniforms.intensity = 1.2 * edge * edge * (3 - 2 * edge)
+      } else {
+        const camera = Matrix4.getTranslation(eyeToSample, new Cartesian3())
+        const edge = Math.max(0, Math.min(1, camera.x / 8, (sample.length - camera.x) / 8))
+        const height = camera.z - (camera.x * survey.grade) / 100
+        occlusion.enabled = edge > 0 && Math.abs(camera.y) < 12 && height > 0 && height < 12 && walls.some(wall => wall.show)
+        occlusion.uniforms.intensity = 1.2 * edge * edge * (3 - 2 * edge)
+      }
     }
   })
 
@@ -530,12 +596,28 @@ export function addStudioTunnelInterior(viewer: Viewer, survey: TunnelSurvey, do
     setStudioLights,
     dispose() {
       removeSampleFrame()
-      if (occlusion && !viewer.isDestroyed()) {
-        viewer.scene.postProcessStages.remove(occlusion)
+      if (!viewer.isDestroyed()) {
+        for (const prim of allPrimitives) {
+          if (viewer.scene.primitives.contains(prim)) {
+            viewer.scene.primitives.remove(prim)
+          }
+        }
+        if (occlusion) {
+          viewer.scene.postProcessStages.remove(occlusion)
+        }
       }
     },
+    setVisible(visible: boolean) {
+      groupVisible = visible
+      for (const prim of allPrimitives) {
+        const isWall = walls.includes(prim)
+        prim.show = visible && (!isWall || wallsVisibleState)
+      }
+      viewer.scene.requestRender()
+    },
     setWallsVisible(visible: boolean) {
-      for (const wall of walls) wall.show = visible
+      wallsVisibleState = visible
+      for (const wall of walls) wall.show = groupVisible && visible
       viewer.scene.requestRender()
     },
     setWallOpacity(opacity: number) {

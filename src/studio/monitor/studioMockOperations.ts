@@ -148,7 +148,7 @@ export function pickRandomCruiseSpeed(
  */
 export function createMockVehiclesForDoc(doc: TunnelSceneDocument): MockVehicleConfig[] {
   const TARGET_POOL_SIZE = 500
-  const length = Math.max(120, Math.round(computeAlignmentMetrics(doc.tunnel.startPoint, doc.tunnel.endPoint).horizontalLength))
+  const length = Math.max(120, Math.round(computeAlignmentMetrics(doc.tunnel.startPoint, doc.tunnel.endPoint, doc.tunnel.controlPoints).horizontalLength))
   const visibleBores = doc.tunnel.bores.filter(b => b.visible)
   const bores = visibleBores.length > 0 ? visibleBores : doc.tunnel.bores
   const totalLanes = Math.max(1, bores.reduce((acc, b) => acc + Math.max(1, b.laneCount), 0))
@@ -291,7 +291,7 @@ export function createMockDeviceAlertsForDoc(doc: TunnelSceneDocument): MockDevi
   const devices = (doc.devices ?? []).filter(d => d.visible)
   const bores = doc.tunnel.bores
   const boreMap = new Map(bores.map(b => [b.id, b]))
-  const length = Math.max(120, Math.round(computeAlignmentMetrics(doc.tunnel.startPoint, doc.tunnel.endPoint).horizontalLength))
+  const length = Math.max(120, Math.round(computeAlignmentMetrics(doc.tunnel.startPoint, doc.tunnel.endPoint, doc.tunnel.controlPoints).horizontalLength))
 
   const alerts: MockDeviceAlert[] = []
   const usedDeviceIds = new Set<string>()
@@ -425,7 +425,7 @@ export function createMockDeviceAlertsForDoc(doc: TunnelSceneDocument): MockDevi
  * 3. 按当前隧道洞筒与长度生成典型交通事件 Mock（含阻断车道触发后方车辆排队）
  */
 export function createMockTrafficEventsForDoc(doc: TunnelSceneDocument): MockTrafficEvent[] {
-  const length = Math.max(120, Math.round(computeAlignmentMetrics(doc.tunnel.startPoint, doc.tunnel.endPoint).horizontalLength))
+  const length = Math.max(120, Math.round(computeAlignmentMetrics(doc.tunnel.startPoint, doc.tunnel.endPoint, doc.tunnel.controlPoints).horizontalLength))
   const visibleBores = doc.tunnel.bores.filter(b => b.visible)
   const bores = visibleBores.length > 0 ? visibleBores : doc.tunnel.bores
   if (bores.length === 0) return []

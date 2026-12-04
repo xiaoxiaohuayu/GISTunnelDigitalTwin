@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { GeoPoint, TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
 import { StudioCesiumEngine, type StudioCameraPreset } from '../engine/StudioCesiumEngine'
+import type { CenterlinePointKey } from '../engine/studioCenterlineEditor'
 import type { StudioGizmoMode } from '../engine/studioTransformGizmo'
 import { GRID_CHAINAGE_SPACING_OPTIONS } from '../engine/studioGridChainageRuler'
 
@@ -10,6 +11,9 @@ const props = defineProps<{
   doc: TunnelSceneDocument
   selectedFacilityId: string | null
   selectedDeviceId: string | null
+  centerlineEditVisible?: boolean
+  selectedControlPointKey?: CenterlinePointKey | null
+  editingConnectorId?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -17,6 +21,14 @@ const emit = defineEmits<{
   moveFacility: [facilityId: string, patch: Partial<TunnelFacilityItem>]
   selectDevice: [deviceId: string]
   moveDevice: [deviceId: string, patch: Partial<TunnelDeviceItem>]
+  toggleCenterlineEdit: []
+  selectControlPoint: [key: CenterlinePointKey | null]
+  moveControlPoint: [key: CenterlinePointKey, nextPoint: GeoPoint]
+  insertControlPoint: [segmentIndex: number]
+  selectGroupTunnel: [tunnelId: string]
+  selectConnector: [connectorId: string]
+  selectConnectorDevice: [connectorId: string, deviceId: string]
+  selectConnectorFacility: [connectorId: string, facilityId: string]
 }>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
@@ -24,8 +36,15 @@ const isLoading = ref(true)
 const isRebuilding = ref(false)
 const errorMessage = ref('')
 const gizmoMode = ref<StudioGizmoMode>('all')
-const chainageMarkersVisible = ref(true)
+const chainageMarkersVisible = ref(false)
 const chainageSpacing = ref<number>(100)
+const groupContextVisible = ref(true)
+const hasTunnelGroup = computed(() => (props.doc.group?.tunnels.length ?? 0) > 1)
+
+function toggleGroupContext(): void {
+  groupContextVisible.value = !groupContextVisible.value
+  engine?.setGroupContextVisible(groupContextVisible.value)
+}
 
 const gizmoModeOptions: readonly { value: StudioGizmoMode; label: string; key: string }[] = [
   { value: 'all', label: '平移+旋转', key: 'Q' },
@@ -77,6 +96,10 @@ onMounted(async () => {
       engine?.setChainageMarkersVisible(chainageMarkersVisible.value)
       engine?.setSelectedFacility(props.selectedFacilityId)
       engine?.setSelectedDevice(props.selectedDeviceId)
+      engine?.setCenterlineEditVisible(Boolean(props.centerlineEditVisible))
+      engine?.setEditingConnectorId(props.editingConnectorId ?? null)
+      engine?.setSelectedControlPoint(props.selectedControlPointKey ?? null)
+      engine?.setGroupContextVisible(groupContextVisible.value)
     },
     onRebuilding: rebuilding => {
       isRebuilding.value = rebuilding
@@ -97,6 +120,27 @@ onMounted(async () => {
     },
     onMoveDevice: (deviceId, patch) => {
       emit('moveDevice', deviceId, patch)
+    },
+    onSelectControlPoint: key => {
+      emit('selectControlPoint', key)
+    },
+    onMoveControlPoint: (key, nextPoint) => {
+      emit('moveControlPoint', key, nextPoint)
+    },
+    onInsertControlPoint: segmentIndex => {
+      emit('insertControlPoint', segmentIndex)
+    },
+    onSelectGroupTunnel: tunnelId => {
+      emit('selectGroupTunnel', tunnelId)
+    },
+    onSelectConnector: connectorId => {
+      emit('selectConnector', connectorId)
+    },
+    onSelectConnectorDevice: (connectorId, deviceId) => {
+      emit('selectConnectorDevice', connectorId, deviceId)
+    },
+    onSelectConnectorFacility: (connectorId, facilityId) => {
+      emit('selectConnectorFacility', connectorId, facilityId)
     },
   })
 })
@@ -128,6 +172,27 @@ watch(
   },
 )
 
+watch(
+  () => props.centerlineEditVisible,
+  visible => {
+    engine?.setCenterlineEditVisible(Boolean(visible))
+  },
+)
+
+watch(
+  () => props.selectedControlPointKey,
+  nextKey => {
+    engine?.setSelectedControlPoint(nextKey ?? null)
+  },
+)
+
+watch(
+  () => props.editingConnectorId,
+  nextId => {
+    engine?.setEditingConnectorId(nextId ?? null)
+  },
+)
+
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleShortcutKey)
   if (syncTimer !== null) window.clearTimeout(syncTimer)
@@ -151,22 +216,26 @@ function getCameraPlacementHint(): { boreId: string; station: number } | null {
   return engine?.getCameraPlacementHint() ?? null
 }
 
-function samplePortalTerrainElevations(
-  startPoint: { longitude: number; latitude: number },
-  endPoint: { longitude: number; latitude: number },
-) {
-  return (
-    engine?.samplePortalTerrainElevations(startPoint, endPoint) ??
-    Promise.resolve({ ok: false as const, reason: '3D 视口尚未就绪，请稍后再试' })
-  )
+function focusControlPoint(point: GeoPoint): void {
+  engine?.focusControlPoint(point)
+}
+
+function focusConnector(connectorId: string): void {
+  engine?.focusConnector(connectorId)
+}
+
+function focusConnectorDevice(connectorId: string, deviceId: string): void {
+  engine?.focusConnectorDevice(connectorId, deviceId)
 }
 
 defineExpose({
   focusPreset,
   focusFacility,
   focusDevice,
+  focusControlPoint,
+  focusConnector,
+  focusConnectorDevice,
   getCameraPlacementHint,
-  samplePortalTerrainElevations,
 })
 </script>
 
@@ -216,6 +285,62 @@ defineExpose({
         class="px-3 py-1.5 rounded-[8px] bg-[#0d1c38]/88 border border-solid border-[#6cbaff]/45 text-[12px] text-twin-ink"
       >
         正在同步更新 3D 隧道结构…
+      </div>
+      <div
+        v-if="hasTunnelGroup"
+        class="flex items-center gap-1 p-1 rounded-[9px] bg-[#091326]/86 backdrop-blur-md border border-solid border-[#78b6fc]/28 shadow-twin"
+      >
+        <button
+          type="button"
+          class="px-2 py-1 rounded-[6px] border-0 bg-transparent hover:bg-white/10 text-[#9cc8ff] hover:text-white text-[11.5px] font-500 cursor-pointer transition"
+          title="拉远视角查看整条隧道群与连接段全貌"
+          @click="focusPreset('group_overview')"
+        >
+          全群总览
+        </button>
+        <span class="w-[1px] h-3.5 bg-white/15" aria-hidden="true" />
+        <button
+          type="button"
+          class="px-2 py-1 rounded-[6px] border-0 text-[11.5px] cursor-pointer transition flex items-center gap-1.5"
+          :class="
+            groupContextVisible
+              ? 'bg-[#162d4f] text-[#a7d2ff] font-600'
+              : 'bg-transparent text-twin-muted hover:text-twin-text'
+          "
+          :aria-pressed="groupContextVisible"
+          title="显示或隐藏相邻隧道与连接段同屏上下文"
+          @click="toggleGroupContext"
+        >
+          <span
+            class="w-1.5 h-1.5 rounded-full shrink-0"
+            :class="groupContextVisible ? 'bg-[#52b8ff]' : 'bg-white/30'"
+            aria-hidden="true"
+          />
+          <span>全群 {{ groupContextVisible ? '开' : '关' }}</span>
+        </button>
+      </div>
+      <div
+        class="flex items-center gap-1 p-1 rounded-[9px] bg-[#091326]/86 backdrop-blur-md border border-solid border-[#78b6fc]/28 shadow-twin"
+      >
+        <button
+          type="button"
+          class="px-2 py-1 rounded-[6px] border-0 text-[11.5px] cursor-pointer transition flex items-center gap-1.5"
+          :class="
+            props.centerlineEditVisible
+              ? 'bg-[#103846] text-[#9bf6ea] font-600'
+              : 'bg-transparent text-twin-muted hover:text-twin-text'
+          "
+          :aria-pressed="Boolean(props.centerlineEditVisible)"
+          title="在 3D 视口中显示弯曲中线与控制点，可直接拖拽控制点掰弯隧道或点击 + 号加点"
+          @click="emit('toggleCenterlineEdit')"
+        >
+          <span
+            class="w-1.5 h-1.5 rounded-full shrink-0"
+            :class="props.centerlineEditVisible ? 'bg-[#38e8c6]' : 'bg-white/30'"
+            aria-hidden="true"
+          />
+          <span>弯道编辑 {{ props.centerlineEditVisible ? '开' : '关' }}</span>
+        </button>
       </div>
       <div
         class="flex items-center gap-1 p-1 rounded-[9px] bg-[#091326]/86 backdrop-blur-md border border-solid border-[#78b6fc]/28 shadow-twin"
@@ -268,7 +393,12 @@ defineExpose({
     </div>
 
     <div class="absolute bottom-3 left-3 px-3 py-1.5 rounded-[8px] bg-[#091326]/78 backdrop-blur-md border border-solid border-[#78b6fc]/25 text-[11px] text-twin-muted pointer-events-none">
-      左键平移 · 右键旋转 · 滚轮缩放 · 选中设备后可直接拖箭头移动、拖圆环三轴旋转（按住 Shift 15° 吸附）
+      <template v-if="props.centerlineEditVisible">
+        弯道编辑已开启 · 按住中线上的控制点直接拖拽掰弯（按住 Shift 调高程，Esc 取消）· 点击「+ 加弯点」插入控制点
+      </template>
+      <template v-else>
+        左键平移 · 右键旋转 · 滚轮缩放 · 选中设备后可直接拖箭头移动、拖圆环三轴旋转（按住 Shift 15° 吸附）
+      </template>
     </div>
   </section>
 </template>

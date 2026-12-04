@@ -26,7 +26,7 @@ import {
 import type { Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
 import { mouthName } from '../../engines/projectConfig'
-import { surveyFrame } from '../../engines/projectSurvey'
+import { surveyFrameAt, surveyGradeAt } from '../../engines/projectSurvey'
 import { modelAssetUrl } from '../../engines/modelAssets'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import type { SystemsState } from '../../engines/tunnelSystemsState'
@@ -37,23 +37,34 @@ import {
 } from './studioPortalGeometry'
 import { addStudioPortalLandscape } from './studioPortalLandscape'
 
-export async function addStudioPortalSite(viewer: Viewer, survey: TunnelSurvey, end: 0 | 1 = 0) {
-  const origin = survey.actualPointAt
-    ? survey.actualPointAt(
-        0,
-        end === 0 ? -PORTAL_EXTENSION : survey.length + PORTAL_EXTENSION,
-        survey.project!.bores[0]!.offset,
-        0,
-      )
-    : tunnelPoint(survey, 0, end === 0 ? -PORTAL_EXTENSION : survey.length + PORTAL_EXTENSION, 12)
+export interface StudioPortalSiteOptions {
+  /** 自定义点击拾取 ID（供隧道群上下文隧道点击洞门切换目标） */
+  pickId?: string
+  /** 该洞口接隧道群连接段时隐藏烘焙的洞外联络通道 */
+  hideCrossover?: boolean
+  /** 上下文隧道可跳过洞口周边景观树石以提升全群渲染性能 */
+  skipLandscape?: boolean
+}
 
+export async function addStudioPortalSite(
+  viewer: Viewer,
+  survey: TunnelSurvey,
+  end: 0 | 1 = 0,
+  options: StudioPortalSiteOptions = {},
+) {
+  const portalStation = end === 0 ? -PORTAL_EXTENSION : survey.length + PORTAL_EXTENSION
+  const origin = survey.actualPointAt
+    ? survey.actualPointAt(0, portalStation, survey.project!.bores[0]!.offset, 0)
+    : tunnelPoint(survey, 0, portalStation, 12)
+
+  const localGrade = surveyGradeAt(survey, portalStation)
   const rotation = Matrix3.multiply(
-    Matrix3.fromRotationY(-Math.atan(survey.grade / 100)),
+    Matrix3.fromRotationY(-Math.atan(localGrade / 100)),
     Matrix3.fromRotationZ(end * Math.PI),
     new Matrix3(),
   )
   const frame = Matrix4.multiply(
-    surveyFrame(survey, origin),
+    surveyFrameAt(survey, portalStation, origin),
     Matrix4.fromRotationTranslation(rotation),
     new Matrix4(),
   )
@@ -73,10 +84,14 @@ export async function addStudioPortalSite(viewer: Viewer, survey: TunnelSurvey, 
       : []
 
   const [structuresUrl, extraUrls] = await Promise.all([
-    studioPortalGeometryUrl(modelAssetUrl('portal-structures'), primaryProject, end),
+    studioPortalGeometryUrl(modelAssetUrl('portal-structures'), primaryProject, end, {
+      hideCrossover: options.hideCrossover,
+    }),
     Promise.all(
       extraBores.map(({ project }) =>
-        studioPortalGeometryUrl(modelAssetUrl('portal-structures'), project, end),
+        studioPortalGeometryUrl(modelAssetUrl('portal-structures'), project, end, {
+          hideCrossover: options.hideCrossover,
+        }),
       ),
     ),
   ])
@@ -87,7 +102,7 @@ export async function addStudioPortalSite(viewer: Viewer, survey: TunnelSurvey, 
       modelMatrix: frame,
       upAxis: Axis.Y,
       forwardAxis: Axis.X,
-      id: `portal-structures:${end}`,
+      id: options.pickId ?? `portal-structures:${end}`,
       enableVerticalExaggeration: false,
       allowPicking: true,
     }),
@@ -98,7 +113,7 @@ export async function addStudioPortalSite(viewer: Viewer, survey: TunnelSurvey, 
           modelMatrix: frame,
           upAxis: Axis.Y,
           forwardAxis: Axis.X,
-          id: `portal-structures:${end}:extra-${extraBores[idx]!.tube}`,
+          id: options.pickId ?? `portal-structures:${end}:extra-${extraBores[idx]!.tube}`,
           enableVerticalExaggeration: false,
           allowPicking: true,
         }),
@@ -162,7 +177,9 @@ export async function addStudioPortalSite(viewer: Viewer, survey: TunnelSurvey, 
   })
 
   // 道路外侧安全区真实冷杉树与山石景观（异步提取项目自有 GLB 模型，绝不落到道路或洞口内）
-  const landscape = await addStudioPortalLandscape(viewer, frame, survey, end)
+  const landscape = options.skipLandscape
+    ? { setVisible: () => {}, dispose: () => {} }
+    : await addStudioPortalLandscape(viewer, frame, survey, end)
 
   // 各洞口门头独立题字牌
   const nameMaterials = survey.tubes.map(() => new ImageMaterialProperty({ transparent: true }))
@@ -180,6 +197,8 @@ export async function addStudioPortalSite(viewer: Viewer, survey: TunnelSurvey, 
       },
     })
   })
+  const namePanelVisible = survey.tubes.map(() => false)
+  let siteVisible = true
 
   function paintName(name: string, textColor = '#e8eddf'): string {
     const canvas = document.createElement('canvas')
@@ -215,7 +234,8 @@ export async function addStudioPortalSite(viewer: Viewer, survey: TunnelSurvey, 
         )
       }
       if (custom) nameMaterials[tube]!.image = new ConstantProperty(paintName(name, textColor))
-      namePanels[tube]!.show = custom
+      namePanelVisible[tube] = custom
+      namePanels[tube]!.show = siteVisible && custom
     })
     lighting.setUniform('u_hideZ0', hideZ[0])
     lighting.setUniform('u_hideZ1', hideZ[1])
@@ -237,8 +257,26 @@ export async function addStudioPortalSite(viewer: Viewer, survey: TunnelSurvey, 
     excavations,
     frame,
     structures,
+    setVisible(visible: boolean) {
+      siteVisible = visible
+      structures.show = visible
+      for (const m of extraModels) m.show = visible
+      namePanels.forEach((panel, idx) => {
+        panel.show = visible && Boolean(namePanelVisible[idx])
+      })
+      if (!visible) landscape.setVisible(false)
+    },
     dispose() {
       landscape.dispose()
+      if (!viewer.isDestroyed()) {
+        if (viewer.scene.primitives.contains(structures)) viewer.scene.primitives.remove(structures)
+        for (const m of extraModels) {
+          if (viewer.scene.primitives.contains(m)) viewer.scene.primitives.remove(m)
+        }
+        for (const p of namePanels) {
+          viewer.entities.remove(p)
+        }
+      }
       ;[structuresUrl, ...extraUrls].filter(u => u.startsWith('blob:')).forEach(u => URL.revokeObjectURL(u))
     },
     setLighting(state: SystemsState) {

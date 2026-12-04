@@ -535,7 +535,7 @@ export function createDefaultDevice(
   const serial = sameKindCount + 1
   const horizontalLength = Math.max(
     120,
-    computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint).horizontalLength,
+    computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints).horizontalLength,
   )
 
   const defaultBoreId = overrides?.boreId ?? tunnel.bores[0]?.id ?? 'bore-up'

@@ -28,7 +28,7 @@ import {
 import type { Entity, Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
 import { boreLength } from '../../engines/projectConfig'
-import { surveyFrame } from '../../engines/projectSurvey'
+import { surveyFrameAt, surveyGradeAt } from '../../engines/projectSurvey'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import type { PortalTrafficSignFacility, TunnelSceneDocument } from '../schema/tunnelSchema'
 import { renderTrafficSignBadgeCanvas } from './signCanvasTextures'
@@ -82,13 +82,13 @@ export function addStudioPortalTrafficSigns(
   for (const facility of trafficFacilities) {
     if (facility.signs.length === 0) continue
 
-    const { tube, end, pivotWorld, beamSpan } = resolvePortalTrafficSignPlacement(survey, facility)
+    const { tube, end, station, pivotWorld, beamSpan } = resolvePortalTrafficSignPlacement(survey, facility)
     if (!survey.tubes[tube]) continue
 
     const headingRad = ((facility.heading ?? 0) * Math.PI) / 180
-    const baseFrame = surveyFrame(survey, pivotWorld)
+    const baseFrame = surveyFrameAt(survey, station, pivotWorld)
     const rotation = Matrix3.multiply(
-      Matrix3.fromRotationY(-Math.atan(survey.grade / 100)),
+      Matrix3.fromRotationY(-Math.atan(surveyGradeAt(survey, station) / 100)),
       Matrix3.fromRotationZ(end * Math.PI + headingRad),
       new Matrix3(),
     )

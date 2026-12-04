@@ -24,6 +24,14 @@ export interface GeoPoint {
   elevation: number
 }
 
+/** 隧道中线中间控制点（按起点 -> 终点顺序排列，驱动弯曲中线样条插值） */
+export interface CenterlineControlPoint extends GeoPoint {
+  /** 稳定唯一标识 */
+  id: string
+  /** 可选备注名称（例如：缓和弯道顶点） */
+  label?: string
+}
+
 /** 洞筒行车方向：上行、下行或双向 */
 export type BoreDirection = 'upbound' | 'downbound' | 'bidirectional'
 
@@ -81,6 +89,8 @@ export interface TunnelBodyConfig {
   startPoint: GeoPoint
   /** 结束点经纬度与高程 */
   endPoint: GeoPoint
+  /** 中线中间控制点列表（不含起终点；为空时退化为起终点直线） */
+  controlPoints?: CenterlineControlPoint[]
   /** 起点洞口外引道长度（米，默认 240，范围 60 ~ 1000） */
   startApproachLength?: number
   /** 终点洞口外引道长度（米，默认 240，范围 60 ~ 1000） */
@@ -310,6 +320,64 @@ export type TunnelFacilityItem =
   | PortalSignFacility
   | PortalTrafficSignFacility
 
+/** 单座隧道完整数据单元（用于隧道群中的每一座独立隧道） */
+export interface TunnelUnitDocument {
+  id: string
+  tunnel: TunnelBodyConfig
+  wall: TunnelWallConfig
+  facilities: TunnelFacilityItem[]
+  devices?: TunnelDeviceItem[]
+}
+
+/** 相邻两座隧道之间连接段的结构形态 */
+export type ConnectorStructureType =
+  | 'open_road' // 露天高速路基（沥青路面 + 护栏 + 虚线车道线）
+  | 'bridge'    // 桥梁连接段（桥面 + 混凝土防撞护栏 + 桥墩）
+  | 'shed'      // 明洞 / 棚洞（半封闭采光顶棚 + 钢拱肋；0m 紧邻时自动形成连拱过渡）
+
+/** 连接段在业务台账中的归属方式 */
+export type ConnectorOwnership =
+  | 'none'        // 不属于任何隧道（仅做道路/桥梁连接展示）
+  | 'prev_tunnel' // 归属前一座隧道（如 A 隧道出口管辖段）
+  | 'next_tunnel' // 归属后一座隧道（如 B 隧道进口管辖段）
+  | 'group'       // 归属隧道群公共管辖段
+
+/** 相邻隧道之间的连接段配置（描述 A -> B 或 B -> C 之间的 0m / 400m / 800m 等间隔段） */
+export interface TunnelConnectorConfig {
+  id: string
+  name: string
+  /** 前一座隧道 ID */
+  fromTunnelId: string
+  /** 后一座隧道 ID */
+  toTunnelId: string
+  /** 设定的参考间隔距离（米，0 表示紧邻直连） */
+  gapMeters: number
+  /** 连接段物理结构形态 */
+  structureType: ConnectorStructureType
+  /** 业务归属（决定是否计入隧道管辖与台账） */
+  ownership: ConnectorOwnership
+  /** 是否在 3D 视口中显示 */
+  visible: boolean
+  /** 连接段弯曲中线控制点（为空时自动按前后隧道洞门切线生成光滑曲线） */
+  controlPoints?: CenterlineControlPoint[]
+  /** 布设在该连接段道路上的设施列表（如中央联络通道、路侧紧急停车带等） */
+  facilities?: TunnelFacilityItem[]
+  /** 布设在该连接段道路上的机电设备列表（如路灯、情报板、信号灯、摄像头等） */
+  devices?: TunnelDeviceItem[]
+}
+
+/** 隧道群配置容器（包含按路线顺序排列的多座隧道与相邻连接段） */
+export interface TunnelGroupConfig {
+  /** 隧道群名称（例如：青山隧道群） */
+  name: string
+  /** 当前正在编辑/聚焦的隧道 ID */
+  activeTunnelId: string
+  /** 隧道列表（按 A -> D 行车/里程顺序排列） */
+  tunnels: TunnelUnitDocument[]
+  /** 相邻隧道连接段列表（与相邻隧道一一对应） */
+  connectors: TunnelConnectorConfig[]
+}
+
 /** 完整的隧道数字孪生场景配置文档 */
 export interface TunnelSceneDocument {
   schemaVersion: typeof STUDIO_SCHEMA_VERSION
@@ -320,6 +388,8 @@ export interface TunnelSceneDocument {
   facilities: TunnelFacilityItem[]
   /** 隧道机电设备列表（按插件目录独立建模，向后兼容旧存档） */
   devices?: TunnelDeviceItem[]
+  /** 隧道群多隧道容器（存在时表示隧道群项目；顶层 tunnel/wall/facilities/devices 与当前激活隧道实时同步） */
+  group?: TunnelGroupConfig
   /** 顶层扩展字段：预留给传感器遥测绑定、视角书签、环境光影等模块 */
   extensions: Record<string, unknown>
 }

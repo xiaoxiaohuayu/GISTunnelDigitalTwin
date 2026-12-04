@@ -62,12 +62,18 @@ function createSingleCanopyEntities(
     Math.max(0.15, Math.min(0.95, facility.roofOpacity)),
   )
 
+  const roofSampleCount = Math.max(2, Math.ceil(facility.length / 2))
+  const roofStations = Array.from(
+    { length: roofSampleCount + 1 },
+    (_, idx) => startStation + ((endStation - startStation) * idx) / roofSampleCount,
+  )
+
   created.push(
     viewer.entities.add({
       id: `studio-facility:${facility.id}:roof`,
       name: facility.name,
       polylineVolume: {
-        positions: [startStation, endStation].map(s =>
+        positions: roofStations.map(s =>
           tunnelPoint(survey, tubeIndex, s, lateralOffset, roofBaseElevation + heightOffset),
         ),
         shape: roofShape,
@@ -110,13 +116,15 @@ function createSingleCanopyEntities(
 
   for (let idx = 0; idx < ribCount; idx++) {
     const dist = Math.min(facility.length, idx * spacing)
-    const station = startStation + outward * dist
+    // 避开洞门端面(dist=0)处跨界采样，保证所有拱肋法向严格贴合洞外引道/弯曲连接段切线
+    const safeDist = Math.max(0.15, Math.min(Math.max(0.15, facility.length - 0.15), dist))
+    const station = startStation + outward * safeDist
     created.push(
       viewer.entities.add({
         id: `studio-facility:${facility.id}:rib:${idx}`,
         name: facility.name,
         polylineVolume: {
-          positions: [station - 0.06, station + 0.06].map(s =>
+          positions: [station - outward * 0.06, station + outward * 0.06].map(s =>
             tunnelPoint(survey, tubeIndex, s, lateralOffset, heightOffset),
           ),
           shape: ribShape,

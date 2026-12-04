@@ -5,6 +5,10 @@ import { useAppRouter } from '../../router'
 import { useTunnelStudioStore } from '../store/useTunnelStudioStore'
 import { FACILITY_REGISTRY } from '../registry/facilityRegistry'
 import { DEVICE_CATALOG } from '../devices/deviceCatalog'
+import type { GeoPoint } from '../schema/tunnelSchema'
+import { resolveConnectorGeometry } from '../geometry/tunnelGroupMath'
+import type { CenterlinePresetKind } from '../geometry/centerlineMath'
+import type { CenterlinePointKey } from '../engine/studioCenterlineEditor'
 import StudioTopBar from '../components/StudioTopBar.vue'
 import StudioAssetLibrary from '../components/StudioAssetLibrary.vue'
 import StudioSceneTree from '../components/StudioSceneTree.vue'
@@ -12,10 +16,14 @@ import StudioViewport from '../components/StudioViewport.vue'
 import StudioIcon, { type StudioIconName } from '../components/StudioIcon.vue'
 import TunnelBodyInspector from '../components/inspectors/TunnelBodyInspector.vue'
 import BoreInspector from '../components/inspectors/BoreInspector.vue'
-import TunnelWallInspector from '../components/inspectors/TunnelWallInspector.vue'
 import FacilityInspector from '../components/inspectors/FacilityInspector.vue'
 import DeviceInspector from '../components/inspectors/DeviceInspector.vue'
 import DeviceBatchInspector from '../components/inspectors/DeviceBatchInspector.vue'
+import ConnectorInspector from '../components/inspectors/ConnectorInspector.vue'
+import type {
+  ConnectorOwnership,
+  ConnectorStructureType,
+} from '../schema/tunnelSchema'
 import '../studio-theme.css'
 
 const { navigateTo } = useAppRouter()
@@ -25,7 +33,38 @@ const viewportRef = ref<InstanceType<typeof StudioViewport> | null>(null)
 const isCompactViewport = ref(false)
 const leftDrawerOpen = ref(true)
 const rightOpen = ref(true)
-const isSamplingTerrain = ref(false)
+const centerlineEditVisible = ref(false)
+const selectedControlPointKey = ref<CenterlinePointKey | null>(null)
+const addTunnelDialogOpen = ref(false)
+const newTunnelForm = ref<{
+  name: string
+  mode: 'continue' | 'coordinates'
+  gapMeters: number
+  lengthMeters: number
+  turnAngleDeg: number
+  structureType: ConnectorStructureType
+  ownership: ConnectorOwnership
+  startLon: number
+  startLat: number
+  startElev: number
+  endLon: number
+  endLat: number
+  endElev: number
+}>({
+  name: '',
+  mode: 'continue',
+  gapMeters: 400,
+  lengthMeters: 900,
+  turnAngleDeg: 0,
+  structureType: 'open_road',
+  ownership: 'none',
+  startLon: 103.59,
+  startLat: 30.91,
+  startElev: 700,
+  endLon: 103.60,
+  endLat: 30.91,
+  endElev: 700,
+})
 
 const toast = ref<{ message: string; canUndo: boolean; tone: 'info' | 'error' } | null>(null)
 let toastTimer: number | null = null
@@ -128,24 +167,59 @@ function handleToastUndo(): void {
   showNotice('已撤销刚才的操作')
 }
 
+const editingConnectorId = computed(() => store.selectedConnector.value?.id ?? null)
+
+const editingConnectorLength = computed(() => {
+  const conn = store.selectedConnector.value
+  if (!conn) return 400
+  const fromUnit = store.groupTunnels.value.find(t => t.id === conn.fromTunnelId)
+  const toUnit = store.groupTunnels.value.find(t => t.id === conn.toTunnelId)
+  if (!fromUnit || !toUnit) return Math.max(20, conn.gapMeters)
+  return Math.max(
+    20,
+    resolveConnectorGeometry(
+      fromUnit.tunnel,
+      toUnit.tunnel,
+      conn.structureType,
+      conn.controlPoints,
+    ).actualGapMeters,
+  )
+})
+
 const inspectorMeta = computed<{
   badge: string
   title: string
   icon: StudioIconName
 }>(() => {
   const sel = store.selection.value
-  if (sel.kind === 'tunnel') {
+  if (sel.kind === 'connector' && store.selectedConnector.value) {
+    return {
+      badge: '连接段',
+      title: store.selectedConnector.value.name,
+      icon: 'layers',
+    }
+  }
+  if (sel.kind === 'connector_facility' && store.selectedConnectorFacility.value) {
+    const f = store.selectedConnectorFacility.value
+    return {
+      badge: `连接段·${FACILITY_REGISTRY[f.type]?.shortLabel ?? '设施'}`,
+      title: f.name,
+      icon: 'layers',
+    }
+  }
+  if (sel.kind === 'connector_device' && store.selectedConnectorDevice.value) {
+    const d = store.selectedConnectorDevice.value
+    return {
+      badge: `连接段·${DEVICE_CATALOG[d.kind]?.shortLabel ?? '设备'}`,
+      title: d.name,
+      icon: 'cpu',
+    }
+  }
+  if (sel.kind === 'tunnel' || sel.kind === 'wall') {
     return {
       badge: '隧道本体',
       title: store.doc.value.tunnel.name || '未命名隧道',
       icon: 'tunnel',
-    }
-  }
-  if (sel.kind === 'wall') {
-    return {
-      badge: '衬砌结构',
-      title: '隧道墙体与衬砌',
-      icon: 'wall',
     }
   }
   if (sel.kind === 'bore' && store.selectedBore.value) {
@@ -280,6 +354,171 @@ function handleApplyTunnel(nextTunnel: import('../schema/tunnelSchema').TunnelBo
   showNotice('已应用隧道本体配置并刷新 3D 场景', { canUndo: true })
 }
 
+function handleToggleCenterlineEdit(): void {
+  centerlineEditVisible.value = !centerlineEditVisible.value
+  if (centerlineEditVisible.value) {
+    selectedControlPointKey.value = null
+    if (editingConnectorId.value) {
+      viewportRef.value?.focusConnector(editingConnectorId.value)
+      showNotice('已开启连接段 3D 弯道编辑：按住控制点直接拖拽掰弯，点击「+ 加弯点」插入新弯道点')
+    } else {
+      store.select({ kind: 'tunnel' })
+      viewportRef.value?.focusPreset('overview')
+      showNotice('已开启 3D 弯道编辑：按住中线上的控制点直接拖拽掰弯，点击「+ 加弯点」插入新控制点')
+    }
+  } else {
+    selectedControlPointKey.value = null
+  }
+}
+
+function handleApplyCenterlinePreset(preset: CenterlinePresetKind): void {
+  store.applyCenterlinePreset(preset)
+  selectedControlPointKey.value = null
+  const label = preset === 'straight' ? '直线中线' : preset === 'gentle_arc' ? '平缓单弯' : 'S 形弯道'
+  showNotice(`已切换为「${label}」，全部设施与设备已自动沿新中线桩号贴合`, { canUndo: true })
+}
+
+function handleMoveControlPoint(key: CenterlinePointKey, nextPoint: GeoPoint): void {
+  if (editingConnectorId.value) {
+    if (key === 'start' || key === 'end') {
+      showNotice('连接段起终点与相邻隧道洞门绑定，请拖动中间控制点或点击「+ 加弯点」调整弯曲')
+      return
+    }
+    store.moveConnectorControlPoint(editingConnectorId.value, key, nextPoint)
+    showNotice('已更新连接段弯曲中线与全部设备位置', { canUndo: true })
+    return
+  }
+  store.moveCenterlineControlPoint(key, nextPoint)
+  showNotice('已更新中线控制点位置，隧道与全部设备已自动跟随弯曲', { canUndo: true })
+}
+
+function handleInsertControlPoint(segmentIndex: number): void {
+  if (editingConnectorId.value) {
+    const created = store.insertConnectorControlPoint(editingConnectorId.value, segmentIndex)
+    if (created) {
+      selectedControlPointKey.value = created.id
+      showNotice(`已在连接段插入「${created.label ?? '连接弯点'}」，直接拖动控制点即可掰弯道路`, { canUndo: true })
+    }
+    return
+  }
+  const created = store.insertCenterlineControlPoint(segmentIndex)
+  selectedControlPointKey.value = created.id
+  showNotice(`已插入中间控制点「${created.label ?? '弯道点'}」，可拖动箭头调整弯道形状`, { canUndo: true })
+}
+
+function handleFocusControlPoint(key: CenterlinePointKey, point: GeoPoint): void {
+  centerlineEditVisible.value = true
+  selectedControlPointKey.value = key
+  viewportRef.value?.focusControlPoint(point)
+}
+
+function handleImportCenterline(points: GeoPoint[]): void {
+  store.importCenterlinePoints(points)
+  selectedControlPointKey.value = null
+  window.setTimeout(() => {
+    viewportRef.value?.focusPreset('overview')
+  }, 240)
+  showNotice(`已导入 ${points.length} 个里程桩坐标并生成弯曲隧道`, { canUndo: true })
+}
+
+function handleSelectGroupTunnel(tunnelId: string): void {
+  const prevId = store.activeTunnelId.value
+  const switched = store.setActiveTunnel(tunnelId)
+  if (!switched) return
+  selectedControlPointKey.value = null
+  if (prevId !== tunnelId) {
+    window.setTimeout(() => {
+      viewportRef.value?.focusPreset('start_portal')
+    }, 320)
+    const target = store.groupTunnels.value.find(t => t.id === tunnelId)
+    showNotice(`已切换至「${target?.tunnel.name ?? '隧道'}」`)
+  }
+}
+
+function handleSelectConnector(connectorId: string): void {
+  selectedControlPointKey.value = null
+  store.select({ kind: 'connector', id: connectorId })
+  viewportRef.value?.focusConnector(connectorId)
+}
+
+function openAddTunnelDialog(): void {
+  const count = store.groupTunnels.value.length
+  const last = store.groupTunnels.value[count - 1]?.tunnel
+  const baseEnd = last?.endPoint ?? store.doc.value.tunnel.endPoint
+  newTunnelForm.value = {
+    name: `青山${count + 1}号隧道`,
+    mode: 'continue',
+    gapMeters: 400,
+    lengthMeters: 900,
+    turnAngleDeg: 0,
+    structureType: 'open_road',
+    ownership: 'none',
+    startLon: Number((baseEnd.longitude + 0.005).toFixed(6)),
+    startLat: baseEnd.latitude,
+    startElev: baseEnd.elevation,
+    endLon: Number((baseEnd.longitude + 0.015).toFixed(6)),
+    endLat: baseEnd.latitude,
+    endElev: baseEnd.elevation,
+  }
+  addTunnelDialogOpen.value = true
+}
+
+function handleQuickGapSelect(gap: number): void {
+  newTunnelForm.value.gapMeters = gap
+  if (gap === 0) {
+    newTunnelForm.value.structureType = 'shed'
+    newTunnelForm.value.ownership = 'prev_tunnel'
+  } else if (newTunnelForm.value.structureType === 'shed') {
+    newTunnelForm.value.structureType = 'open_road'
+    newTunnelForm.value.ownership = 'none'
+  }
+}
+
+function handleConfirmAddTunnel(): void {
+  const form = newTunnelForm.value
+  const created = store.addTunnelToGroup({
+    name: form.name.trim() || `隧道 #${store.groupTunnels.value.length + 1}`,
+    mode: form.mode,
+    gapMeters: form.gapMeters,
+    lengthMeters: form.lengthMeters,
+    turnAngleDeg: form.turnAngleDeg,
+    structureType: form.structureType,
+    ownership: form.ownership,
+    startPoint:
+      form.mode === 'coordinates'
+        ? { longitude: form.startLon, latitude: form.startLat, elevation: form.startElev }
+        : undefined,
+    endPoint:
+      form.mode === 'coordinates'
+        ? { longitude: form.endLon, latitude: form.endLat, elevation: form.endElev }
+        : undefined,
+  })
+  addTunnelDialogOpen.value = false
+  selectedControlPointKey.value = null
+  window.setTimeout(() => {
+    viewportRef.value?.focusPreset('group_overview')
+  }, 360)
+  showNotice(`已新增「${created.tunnel.name}」并自动生成连接段`, { canUndo: true })
+}
+
+async function handleRemoveTunnel(tunnelId: string): Promise<void> {
+  const target = store.groupTunnels.value.find(t => t.id === tunnelId)
+  if (!target || store.groupTunnels.value.length <= 1) return
+  try {
+    await ElMessageBox.confirm(
+      `确认从隧道群移除「${target.tunnel.name}」？操作支持「撤销」恢复。`,
+      '移除隧道',
+      { confirmButtonText: '确认移除', cancelButtonText: '取消', type: 'warning' },
+    )
+    if (store.removeTunnelFromGroup(tunnelId)) {
+      selectedControlPointKey.value = null
+      showNotice(`已移除「${target.tunnel.name}」`, { canUndo: true })
+    }
+  } catch {
+    // 用户取消
+  }
+}
+
 async function handleAutoPopulate(): Promise<void> {
   const len = Math.round(store.alignment.value.horizontalLength)
   const boreCount = store.doc.value.tunnel.bores.length
@@ -326,30 +565,6 @@ async function handleResetDefault(): Promise<void> {
 function handleOpenControl(): void {
   if (typeof window !== 'undefined') {
     window.open('#/studio/control', '_blank', 'noopener')
-  }
-}
-
-async function handleSampleTerrainElevation(): Promise<void> {
-  if (isSamplingTerrain.value) return
-  isSamplingTerrain.value = true
-  try {
-    const { startPoint, endPoint } = store.doc.value.tunnel
-    const res = await viewportRef.value?.samplePortalTerrainElevations(startPoint, endPoint)
-    if (!res) {
-      showNotice('3D 视口尚未就绪，请稍后再试', { tone: 'error' })
-      return
-    }
-    if (!res.ok) {
-      showNotice(res.reason, { tone: 'error', duration: 4000 })
-      return
-    }
-    store.updatePortalElevations(res.startElevation, res.endElevation)
-    showNotice(
-      `已对齐实景地形高程：起点 ${res.startElevation} m，终点 ${res.endElevation} m`,
-      { canUndo: true },
-    )
-  } finally {
-    isSamplingTerrain.value = false
   }
 }
 </script>
@@ -407,17 +622,33 @@ async function handleSampleTerrainElevation(): Promise<void> {
             store.addBore()
             showNotice('已新增洞筒')
           }"
-          @swap-directions="() => {
-            store.swapBoreDirections()
-            showNotice('已互换双洞上下行方向')
-          }"
           @add-facility="type => {
+            if (editingConnectorId && store.selectedConnector.value) {
+              const created = store.addConnectorFacility(editingConnectorId, type)
+              if (created) {
+                showNotice(`已向「${store.selectedConnector.value.name}」添加设施「${created.name}」`, { canUndo: true })
+              }
+              if (isCompactViewport) leftDrawerOpen = false
+              return
+            }
             const created = store.addFacility(type)
             viewportRef?.focusFacility(created)
             showNotice(`已添加「${created.name}」`)
             if (isCompactViewport) leftDrawerOpen = false
           }"
           @add-device="kind => {
+            if (editingConnectorId && store.selectedConnector.value) {
+              const res = store.addConnectorDevice(editingConnectorId, kind)
+              if (res) {
+                viewportRef?.focusConnectorDevice(editingConnectorId, res.item.id)
+                showNotice(
+                  `已向「${store.selectedConnector.value.name}」布设设备「${res.item.name}」`,
+                  { canUndo: true },
+                )
+              }
+              if (isCompactViewport) leftDrawerOpen = false
+              return
+            }
             const hint = viewportRef?.getCameraPlacementHint() ?? null
             const { item, notice } = store.addDevice(kind, hint)
             viewportRef?.focusDevice(item)
@@ -433,13 +664,33 @@ async function handleSampleTerrainElevation(): Promise<void> {
         :doc="store.doc.value"
         :selected-facility-id="store.selection.value.kind === 'facility' ? store.selection.value.id : null"
         :selected-device-id="store.selection.value.kind === 'device' ? store.selection.value.id : null"
+        :centerline-edit-visible="centerlineEditVisible"
+        :selected-control-point-key="selectedControlPointKey"
+        :editing-connector-id="editingConnectorId"
         :wall-visible="store.doc.value.wall.visible"
-        @select-facility="id => store.select({ kind: 'facility', id })"
+        @select-facility="id => { selectedControlPointKey = null; store.select({ kind: 'facility', id }) }"
         @move-facility="(id, patch) => store.updateFacility(id, patch)"
-        @select-device="id => store.select({ kind: 'device', id })"
+        @select-device="id => { selectedControlPointKey = null; store.select({ kind: 'device', id }) }"
         @move-device="(id, patch) => {
           const res = store.updateDevice(id, patch)
           if (res.notice) showNotice(res.notice)
+        }"
+        @toggle-centerline-edit="handleToggleCenterlineEdit"
+        @select-control-point="key => {
+          selectedControlPointKey = key
+          if (!editingConnectorId) store.select({ kind: 'tunnel' })
+        }"
+        @move-control-point="handleMoveControlPoint"
+        @insert-control-point="handleInsertControlPoint"
+        @select-group-tunnel="handleSelectGroupTunnel"
+        @select-connector="handleSelectConnector"
+        @select-connector-device="(connId, devId) => {
+          selectedControlPointKey = null
+          store.select({ kind: 'connector_device', connectorId: connId, id: devId })
+        }"
+        @select-connector-facility="(connId, facId) => {
+          selectedControlPointKey = null
+          store.select({ kind: 'connector_facility', connectorId: connId, id: facId })
         }"
         @toggle-wall-visible="store.updateWall({ visible: !store.doc.value.wall.visible })"
       />
@@ -462,6 +713,10 @@ async function handleSampleTerrainElevation(): Promise<void> {
             :doc="store.doc.value"
             :selection="store.selection.value"
             @select="store.select"
+            @select-tunnel="handleSelectGroupTunnel"
+            @select-connector="handleSelectConnector"
+            @add-tunnel="openAddTunnelDialog"
+            @remove-tunnel="handleRemoveTunnel"
             @select-devices="store.selectDevices"
             @toggle-device-selection="store.toggleDeviceSelection"
             @toggle-facility-visible="(id, visible) => store.updateFacility(id, { visible })"
@@ -509,13 +764,142 @@ async function handleSampleTerrainElevation(): Promise<void> {
                 </ul>
               </div>
 
+              <ConnectorInspector
+                v-if="store.selection.value.kind === 'connector' && store.selectedConnector.value"
+                :connector="store.selectedConnector.value"
+                :tunnels="store.groupTunnels.value"
+                :centerline-edit-visible="centerlineEditVisible"
+                @update="patch => store.updateConnector(store.selectedConnector.value!.id, patch)"
+                @reposition-gap="gap => {
+                  store.repositionAfterConnectorGap(store.selectedConnector.value!.id, gap)
+                  showNotice(`已按 ${gap} m 间隔重新衔接后续隧道`, { canUndo: true })
+                }"
+                @focus="viewportRef?.focusConnector(store.selectedConnector.value!.id)"
+                @select-tunnel="handleSelectGroupTunnel"
+                @toggle-centerline-edit="handleToggleCenterlineEdit"
+                @apply-centerline-preset="preset => {
+                  store.applyConnectorCenterlinePreset(store.selectedConnector.value!.id, preset)
+                  showNotice('已应用连接段弯道形态', { canUndo: true })
+                }"
+                @insert-control-point="segIdx => handleInsertControlPoint(segIdx)"
+                @move-control-point="(key, pt) => handleMoveControlPoint(key, pt)"
+                @remove-control-point="ptId => {
+                  store.removeConnectorControlPoint(store.selectedConnector.value!.id, ptId)
+                  showNotice('已删除连接段弯道点', { canUndo: true })
+                }"
+                @focus-control-point="handleFocusControlPoint"
+                @add-facility="type => {
+                  const created = store.addConnectorFacility(store.selectedConnector.value!.id, type)
+                  if (created) showNotice(`已向连接段添加设施「${created.name}」`, { canUndo: true })
+                }"
+                @select-facility="facId => store.select({ kind: 'connector_facility', connectorId: store.selectedConnector.value!.id, id: facId })"
+                @remove-facility="facId => {
+                  store.removeConnectorFacility(store.selectedConnector.value!.id, facId)
+                  showNotice('已删除连接段设施', { canUndo: true })
+                }"
+                @add-device="kind => {
+                  const res = store.addConnectorDevice(store.selectedConnector.value!.id, kind)
+                  if (res) {
+                    viewportRef?.focusConnectorDevice(store.selectedConnector.value!.id, res.item.id)
+                    showNotice(`已向连接段布设设备「${res.item.name}」`, { canUndo: true })
+                  }
+                }"
+                @select-device="devId => {
+                  store.select({ kind: 'connector_device', connectorId: store.selectedConnector.value!.id, id: devId })
+                  viewportRef?.focusConnectorDevice(store.selectedConnector.value!.id, devId)
+                }"
+                @remove-device="devId => {
+                  store.removeConnectorDevice(store.selectedConnector.value!.id, devId)
+                  showNotice('已删除连接段设备', { canUndo: true })
+                }"
+              />
+
+              <div
+                v-else-if="
+                  store.selection.value.kind === 'connector_facility' &&
+                  store.selectedConnector.value &&
+                  store.selectedConnectorFacility.value
+                "
+                class="space-y-2"
+              >
+                <div class="px-3 pt-2.5">
+                  <button
+                    type="button"
+                    class="w-full px-2.5 py-1.5 rounded-[7px] border border-solid border-white/15 bg-white/5 hover:bg-white/10 text-[11.5px] text-[#9cc8ff] cursor-pointer text-left"
+                    @click="store.select({ kind: 'connector', id: store.selectedConnector.value!.id })"
+                  >
+                    ← 返回连接段「{{ store.selectedConnector.value.name }}」
+                  </button>
+                </div>
+                <FacilityInspector
+                  :facility="store.selectedConnectorFacility.value"
+                  :bores="store.doc.value.tunnel.bores"
+                  :tunnel-length="editingConnectorLength"
+                  @update="patch => store.updateConnectorFacility(store.selectedConnector.value!.id, store.selectedConnectorFacility.value!.id, patch)"
+                  @focus="viewportRef?.focusConnector(store.selectedConnector.value!.id)"
+                  @duplicate="() => {
+                    const created = store.addConnectorFacility(store.selectedConnector.value!.id, store.selectedConnectorFacility.value!.type)
+                    if (created) showNotice(`已复制设施「${created.name}」`, { canUndo: true })
+                  }"
+                  @remove="() => {
+                    store.removeConnectorFacility(store.selectedConnector.value!.id, store.selectedConnectorFacility.value!.id)
+                    showNotice('已删除连接段设施', { canUndo: true })
+                  }"
+                />
+              </div>
+
+              <div
+                v-else-if="
+                  store.selection.value.kind === 'connector_device' &&
+                  store.selectedConnector.value &&
+                  store.selectedConnectorDevice.value
+                "
+                class="space-y-2"
+              >
+                <div class="px-3 pt-2.5">
+                  <button
+                    type="button"
+                    class="w-full px-2.5 py-1.5 rounded-[7px] border border-solid border-white/15 bg-white/5 hover:bg-white/10 text-[11.5px] text-[#9cc8ff] cursor-pointer text-left"
+                    @click="store.select({ kind: 'connector', id: store.selectedConnector.value!.id })"
+                  >
+                    ← 返回连接段「{{ store.selectedConnector.value.name }}」
+                  </button>
+                </div>
+                <DeviceInspector
+                  :device="store.selectedConnectorDevice.value"
+                  :bores="store.doc.value.tunnel.bores"
+                  :tunnel-length="editingConnectorLength"
+                  :all-devices="store.selectedConnector.value.devices ?? []"
+                  @update="patch => store.updateConnectorDevice(store.selectedConnector.value!.id, store.selectedConnectorDevice.value!.id, patch)"
+                  @focus="viewportRef?.focusConnectorDevice(store.selectedConnector.value!.id, store.selectedConnectorDevice.value!.id)"
+                  @duplicate="() => {
+                    const res = store.addConnectorDevice(store.selectedConnector.value!.id, store.selectedConnectorDevice.value!.kind)
+                    if (res) showNotice(`已复制设备「${res.item.name}」`, { canUndo: true })
+                  }"
+                  @remove="() => {
+                    store.removeConnectorDevice(store.selectedConnector.value!.id, store.selectedConnectorDevice.value!.id)
+                    showNotice('已删除连接段设备', { canUndo: true })
+                  }"
+                />
+              </div>
+
               <TunnelBodyInspector
-                v-if="store.selection.value.kind === 'tunnel'"
+                v-else-if="store.selection.value.kind === 'tunnel' || store.selection.value.kind === 'wall'"
                 :tunnel="store.doc.value.tunnel"
+                :wall="store.doc.value.wall"
                 :alignment="store.alignment.value"
-                :sampling-terrain="isSamplingTerrain"
+                :centerline-edit-visible="centerlineEditVisible"
+                :selected-control-point-key="selectedControlPointKey"
                 @apply-tunnel="handleApplyTunnel"
-                @sample-terrain="handleSampleTerrainElevation"
+                @update-wall="store.updateWall"
+                @swap-directions="() => {
+                  store.swapBoreDirections()
+                  showNotice('已互换双洞上下行方向', { canUndo: true })
+                }"
+                @apply-preset="handleApplyCenterlinePreset"
+                @toggle-centerline-edit="handleToggleCenterlineEdit"
+                @focus-control-point="handleFocusControlPoint"
+                @import-centerline="handleImportCenterline"
               />
 
               <BoreInspector
@@ -527,12 +911,6 @@ async function handleSampleTerrainElevation(): Promise<void> {
                 @update="patch => store.updateBore(store.selectedBore.value!.id, patch)"
                 @swap-directions="store.swapBoreDirections"
                 @remove="handleRemoveBore(store.selectedBore.value!.id)"
-              />
-
-              <TunnelWallInspector
-                v-else-if="store.selection.value.kind === 'wall'"
-                :wall="store.doc.value.wall"
-                @update="store.updateWall"
               />
 
               <FacilityInspector
@@ -583,6 +961,176 @@ async function handleSampleTerrainElevation(): Promise<void> {
         </aside>
       </div>
     </main>
+
+    <!-- 新增隧道到隧道群深色模态弹窗 -->
+    <Teleport to="body">
+      <div
+        v-if="addTunnelDialogOpen"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+        @click.self="addTunnelDialogOpen = false"
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="向隧道群新增隧道"
+          class="w-[460px] max-w-full rounded-[12px] bg-[#121928] border border-solid border-[#2d3c57] shadow-2xl overflow-hidden text-[var(--ide-text)]"
+        >
+          <div class="px-4 py-3 bg-[#172033] border-0 border-b border-solid border-white/10 flex items-center justify-between">
+            <div class="flex items-center gap-2 text-[13.5px] font-600">
+              <StudioIcon name="tunnel" :size="15" class="text-[#52b8ff]" />
+              <span>向隧道群新增隧道</span>
+            </div>
+            <button
+              type="button"
+              class="w-6 h-6 rounded flex items-center justify-center bg-transparent hover:bg-white/10 border-0 text-twin-muted hover:text-white cursor-pointer"
+              aria-label="关闭弹窗"
+              @click="addTunnelDialogOpen = false"
+            >
+              <StudioIcon name="x" :size="14" />
+            </button>
+          </div>
+
+          <div class="p-4 space-y-3 text-[12px]">
+            <div class="space-y-1">
+              <label class="text-twin-muted block">隧道名称</label>
+              <el-input v-model="newTunnelForm.name" size="small" placeholder="例如：青山4号隧道" />
+            </div>
+
+            <div class="space-y-1">
+              <label class="text-twin-muted block">位置创建方式</label>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  class="px-2.5 py-1.5 rounded-[7px] border border-solid text-[11.5px] font-600 cursor-pointer transition"
+                  :class="
+                    newTunnelForm.mode === 'continue'
+                      ? 'border-[#4ea8ff]/65 bg-[#2b74ff]/24 text-white'
+                      : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10'
+                  "
+                  @click="newTunnelForm.mode = 'continue'"
+                >
+                  沿上一座隧道按间隔续接
+                </button>
+                <button
+                  type="button"
+                  class="px-2.5 py-1.5 rounded-[7px] border border-solid text-[11.5px] font-600 cursor-pointer transition"
+                  :class="
+                    newTunnelForm.mode === 'coordinates'
+                      ? 'border-[#4ea8ff]/65 bg-[#2b74ff]/24 text-white'
+                      : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10'
+                  "
+                  @click="newTunnelForm.mode = 'coordinates'"
+                >
+                  独立输入起止经纬度
+                </button>
+              </div>
+            </div>
+
+            <template v-if="newTunnelForm.mode === 'continue'">
+              <div class="space-y-1.5">
+                <label class="text-twin-muted block">与上一座隧道的净间隔（米）</label>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    v-for="gap in [0, 400, 800]"
+                    :key="gap"
+                    type="button"
+                    class="px-2.5 py-1 rounded-[6px] border border-solid text-[11.5px] font-500 cursor-pointer transition tabular"
+                    :class="
+                      newTunnelForm.gapMeters === gap
+                        ? 'border-[#38e8c6]/65 bg-[#0f3a2c] text-[#9bf6ea]'
+                        : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10'
+                    "
+                    @click="handleQuickGapSelect(gap)"
+                  >
+                    {{ gap === 0 ? '0 m（紧邻）' : `${gap} m` }}
+                  </button>
+                  <el-input-number
+                    v-model="newTunnelForm.gapMeters"
+                    size="small"
+                    class="flex-1"
+                    :min="0"
+                    :max="10000"
+                    :step="50"
+                    :controls="false"
+                  />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <label class="text-twin-muted block">新隧道长度（米）</label>
+                  <el-input-number
+                    v-model="newTunnelForm.lengthMeters"
+                    size="small"
+                    class="w-full"
+                    :min="120"
+                    :max="15000"
+                    :step="50"
+                    :controls="false"
+                  />
+                </div>
+                <div class="space-y-1">
+                  <label class="text-twin-muted block">偏转角（度，左负右正）</label>
+                  <el-input-number
+                    v-model="newTunnelForm.turnAngleDeg"
+                    size="small"
+                    class="w-full"
+                    :min="-60"
+                    :max="60"
+                    :step="2"
+                    :controls="false"
+                  />
+                </div>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="space-y-1">
+                <div class="text-twin-accent font-600 text-[11.5px]">起点坐标（经度 / 纬度 / 高程）</div>
+                <div class="grid grid-cols-3 gap-2">
+                  <el-input-number v-model="newTunnelForm.startLon" size="small" :precision="6" :controls="false" />
+                  <el-input-number v-model="newTunnelForm.startLat" size="small" :precision="6" :controls="false" />
+                  <el-input-number v-model="newTunnelForm.startElev" size="small" :precision="1" :controls="false" />
+                </div>
+              </div>
+              <div class="space-y-1">
+                <div class="text-twin-accent font-600 text-[11.5px]">终点坐标（经度 / 纬度 / 高程）</div>
+                <div class="grid grid-cols-3 gap-2">
+                  <el-input-number v-model="newTunnelForm.endLon" size="small" :precision="6" :controls="false" />
+                  <el-input-number v-model="newTunnelForm.endLat" size="small" :precision="6" :controls="false" />
+                  <el-input-number v-model="newTunnelForm.endElev" size="small" :precision="1" :controls="false" />
+                </div>
+              </div>
+            </template>
+
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <div class="space-y-1">
+                <label class="text-twin-muted block">间隔段结构形态</label>
+                <el-select v-model="newTunnelForm.structureType" size="small" class="w-full">
+                  <el-option value="open_road" label="露天路基" />
+                  <el-option value="bridge" label="桥梁连接段" />
+                  <el-option value="shed" label="明洞 / 棚洞" />
+                </el-select>
+              </div>
+              <div class="space-y-1">
+                <label class="text-twin-muted block">间隔段业务归属</label>
+                <el-select v-model="newTunnelForm.ownership" size="small" class="w-full">
+                  <el-option value="none" label="不属于隧道" />
+                  <el-option value="prev_tunnel" label="归属前隧道" />
+                  <el-option value="next_tunnel" label="归属后隧道" />
+                  <el-option value="group" label="隧道群公共段" />
+                </el-select>
+              </div>
+            </div>
+          </div>
+
+          <div class="px-4 py-3 bg-[#151d2e] border-0 border-t border-solid border-white/10 flex justify-end gap-2">
+            <el-button size="small" @click="addTunnelDialogOpen = false">取消</el-button>
+            <el-button size="small" type="primary" @click="handleConfirmAddTunnel">确认添加</el-button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
 
     <!-- 轻量级操作反馈条（带撤销窗口） -->
     <div

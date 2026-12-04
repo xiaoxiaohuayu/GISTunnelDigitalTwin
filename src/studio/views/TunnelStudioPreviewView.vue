@@ -99,7 +99,7 @@ const activeAtmospherePreset = computed(
 const monitorPanelOpen = ref(true)
 const activeMonitorTab = ref<'events' | 'alerts' | 'vehicles'>('events')
 const alertFilter = ref<'all' | 'alarm' | 'fault'>('all')
-const trafficVisible = ref(true)
+const trafficVisible = ref(false)
 const trafficPaused = ref(false)
 const trafficDensity = ref<TrafficDensity>('normal')
 const trafficLodEnabled = ref(false)
@@ -268,12 +268,27 @@ const selectedEntityDetail = computed<LiveEntityDetail | null>(() => {
 
 let engine: StudioCesiumEngine | null = null
 
-const cameraPresets: readonly { value: StudioCameraPreset; label: string; key: string }[] = [
-  { value: 'overview', label: '全景鸟瞰', key: '1' },
-  { value: 'start_portal', label: '起点洞口', key: '2' },
-  { value: 'end_portal', label: '终点洞口', key: '3' },
-  { value: 'interior', label: '洞内视角', key: '4' },
-]
+const cameraPresets = computed<readonly { value: StudioCameraPreset; label: string; key: string }[]>(() => {
+  const base: { value: StudioCameraPreset; label: string; key: string }[] = [
+    { value: 'overview', label: '全景鸟瞰', key: '1' },
+    { value: 'start_portal', label: '起点洞口', key: '2' },
+    { value: 'end_portal', label: '终点洞口', key: '3' },
+    { value: 'interior', label: '洞内视角', key: '4' },
+  ]
+  if (store.groupTunnels.value.length > 1) {
+    base.unshift({ value: 'group_overview', label: '全群总览', key: '0' })
+  }
+  return base
+})
+
+function switchPreviewTunnel(tunnelId: string): void {
+  if (!store.setActiveTunnel(tunnelId)) return
+  closeEntityDetail()
+  void engine?.syncScene(effectiveDoc.value).then(() => {
+    initLiveOperations()
+    engine?.focusPreset('overview', true)
+  })
+}
 
 const environmentOptions: readonly {
   value: StudioEnvironmentMode
@@ -948,11 +963,17 @@ onMounted(async () => {
       onSelectFacility: facilityId => {
         openFacilityDetail(facilityId)
       },
+      onSelectGroupTunnel: tunnelId => {
+        switchPreviewTunnel(tunnelId)
+      },
+      onSelectConnector: connectorId => {
+        engine?.focusConnector(connectorId)
+      },
     },
     {
       mode: 'preview',
       initialEnvironment: 'terrain',
-      initialPreset: 'overview',
+      initialPreset: store.groupTunnels.value.length > 1 ? 'group_overview' : 'overview',
     },
   )
 })
@@ -1023,10 +1044,24 @@ onBeforeUnmount(() => {
             <h1 class="m-0 text-[13.5px] font-600 text-[var(--ide-text)] truncate max-w-[200px]">
               {{ store.doc.value.tunnel.name || '未命名隧道' }}
             </h1>
+            <el-select
+              v-if="store.groupTunnels.value.length > 1"
+              size="small"
+              class="w-[136px]"
+              :model-value="store.activeTunnelId.value"
+              @update:model-value="(id: unknown) => typeof id === 'string' && switchPreviewTunnel(id)"
+            >
+              <el-option
+                v-for="(unit, idx) in store.groupTunnels.value"
+                :key="unit.id"
+                :value="unit.id"
+                :label="`${idx + 1}. ${unit.tunnel.name}`"
+              />
+            </el-select>
             <span
               class="px-1.5 py-0.5 rounded bg-[#34c98e]/16 border border-solid border-[#34c98e]/40 text-[#7ee8bd] text-[10.5px] font-600 shrink-0"
             >
-              实景运行监控
+              {{ store.groupTunnels.value.length > 1 ? `${store.groupTunnels.value.length}座隧道群` : '实景运行监控' }}
             </span>
           </div>
           <div class="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--ide-text-secondary)] tabular flex-wrap">

@@ -25,3 +25,15 @@ export function lanePositions(survey:TunnelSurvey,tube:number):{id:string;latera
 export function surveyFrame(survey:TunnelSurvey,point:Cartesian3):Matrix4 {
   return Matrix4.multiply(Transforms.eastNorthUpToFixedFrame(point),Matrix4.fromRotationTranslation(Matrix3.fromRotationZ(CesiumMath.toRadians(90-(survey.heading??90)))),new Matrix4())
 }
+/** 获取指定里程处的局部水平标架（弯曲中线按切线动态旋转，直线退化为 surveyFrame） */
+export function surveyFrameAt(survey:TunnelSurvey,station:number,point:Cartesian3):Matrix4 {
+  return survey.frameAt ? survey.frameAt(station, point) : surveyFrame(survey, point)
+}
+/** 获取指定里程处的局部切线方位角（度，正北为 0° 顺时针） */
+export function surveyHeadingAt(survey:TunnelSurvey,station:number):number {
+  return survey.sampleAt ? survey.sampleAt(station).headingDeg : (survey.heading ?? 90)
+}
+/** 获取指定里程处的局部纵坡（%） */
+export function surveyGradeAt(survey:TunnelSurvey,station:number):number {
+  return survey.sampleAt ? survey.sampleAt(station).gradePercent : survey.grade
+}

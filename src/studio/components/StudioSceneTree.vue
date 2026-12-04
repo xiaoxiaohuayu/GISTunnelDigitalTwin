@@ -4,7 +4,8 @@ import type { TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { SelectionTarget } from '../store/useTunnelStudioStore'
 import { FACILITY_REGISTRY } from '../registry/facilityRegistry'
 import { DEVICE_CATALOG } from '../devices/deviceCatalog'
-import { formatChainage, getBoreDirectionLabel } from '../geometry/alignmentMath'
+import { formatChainage, getBoreDirectionLabel, computeTunnelAlignmentMetrics } from '../geometry/alignmentMath'
+import { getConnectorOwnershipLabel, getConnectorStructureLabel } from '../geometry/tunnelGroupMath'
 import StudioIcon from './StudioIcon.vue'
 import { deviceIconName, facilityIconName } from './studioIcons'
 import { deviceCategoryColor, facilityAccentColor } from './studioTone'
@@ -16,6 +17,10 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [target: SelectionTarget]
+  selectTunnel: [tunnelId: string]
+  selectConnector: [connectorId: string]
+  addTunnel: []
+  removeTunnel: [tunnelId: string]
   selectDevices: [ids: string[]]
   toggleDeviceSelection: [deviceId: string]
   toggleFacilityVisible: [facilityId: string, visible: boolean]
@@ -41,6 +46,62 @@ const openBranches = ref({
 
 const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase())
 const devices = computed(() => props.doc.devices ?? [])
+const groupTunnels = computed(() => props.doc.group?.tunnels ?? [])
+const groupConnectors = computed(() => props.doc.group?.connectors ?? [])
+const activeTunnelId = computed(() => props.doc.group?.activeTunnelId ?? props.doc.id)
+
+/** 隧道群下拉框当前选中键（tunnel:<id> 或 connector:<id>） */
+const activeDropdownKey = computed(() => {
+  if (props.selection.kind === 'connector') {
+    return `connector:${props.selection.id}`
+  }
+  if (
+    props.selection.kind === 'connector_facility' ||
+    props.selection.kind === 'connector_device'
+  ) {
+    return `connector:${props.selection.connectorId}`
+  }
+  return `tunnel:${activeTunnelId.value}`
+})
+
+/** 按 A -> D 路线顺序编排下拉选项：隧道 -> 连接段 -> 下一隧道 */
+const groupDropdownItems = computed(() => {
+  const items: Array<{
+    value: string
+    kind: 'tunnel' | 'connector'
+    label: string
+    meta: string
+  }> = []
+  groupTunnels.value.forEach((unit, idx) => {
+    const len = Math.round(computeTunnelAlignmentMetrics(unit.tunnel).horizontalLength)
+    items.push({
+      value: `tunnel:${unit.id}`,
+      kind: 'tunnel',
+      label: `${idx + 1}. ${unit.tunnel.name || '未命名隧道'}`,
+      meta: `${len}m`,
+    })
+    const conn = groupConnectors.value.find(c => c.fromTunnelId === unit.id)
+    if (conn) {
+      const nextUnit = groupTunnels.value.find(t => t.id === conn.toTunnelId)
+      const ownerTag = getConnectorOwnershipLabel(conn.ownership, unit.tunnel.name, nextUnit?.tunnel.name)
+      items.push({
+        value: `connector:${conn.id}`,
+        kind: 'connector',
+        label: `↳ ${conn.name}`,
+        meta: `${conn.gapMeters}m · ${getConnectorStructureLabel(conn.structureType)} · ${ownerTag}`,
+      })
+    }
+  })
+  return items
+})
+
+function handleDropdownChange(val: string): void {
+  if (val.startsWith('tunnel:')) {
+    emit('selectTunnel', val.slice('tunnel:'.length))
+  } else if (val.startsWith('connector:')) {
+    emit('selectConnector', val.slice('connector:'.length))
+  }
+}
 
 const filteredBores = computed(() => {
   const q = normalizedQuery.value
@@ -183,6 +244,62 @@ function selectSameKindInBore(): void {
     </div>
 
     <template v-if="treeExpanded">
+      <!-- 隧道群切换下拉栏（按 A -> D 路线顺序快速切换单座隧道或相邻连接段） -->
+      <div class="px-2.5 py-2 border-0 border-b border-solid border-[var(--ide-border-subtle)] bg-[#0f1624] space-y-1.5 shrink-0">
+        <div class="flex items-center justify-between gap-1 text-[10.5px] text-[var(--ide-text-muted)]">
+          <span class="font-600 text-[#9cc8ff] truncate">
+            {{ doc.group?.name || '隧道群' }}（{{ Math.max(1, groupTunnels.length) }}座）
+          </span>
+          <div class="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              class="px-1.5 py-0.5 rounded bg-[#2b74ff]/20 hover:bg-[#2b74ff]/34 border border-solid border-[#4ea8ff]/40 text-[#9cc8ff] hover:text-white text-[10.5px] font-600 cursor-pointer transition"
+              title="向隧道群新增一座隧道（支持按 0m/400m/800m 续接或独立录入起止经纬度）"
+              @click="emit('addTunnel')"
+            >
+              + 新增隧道
+            </button>
+            <button
+              v-if="groupTunnels.length > 1 && selection.kind !== 'connector'"
+              type="button"
+              class="studio-tree-action studio-tree-action--danger"
+              title="从隧道群删除当前隧道"
+              aria-label="删除当前隧道"
+              @click="emit('removeTunnel', activeTunnelId)"
+            >
+              <StudioIcon name="trash" :size="11" />
+            </button>
+          </div>
+        </div>
+
+        <el-select
+          size="small"
+          class="w-full"
+          :model-value="activeDropdownKey"
+          placeholder="选择要编辑的隧道或连接段"
+          @update:model-value="(val: unknown) => typeof val === 'string' && handleDropdownChange(val)"
+        >
+          <el-option
+            v-for="opt in groupDropdownItems"
+            :key="opt.value"
+            :value="opt.value"
+            :label="opt.label"
+          >
+            <div class="flex items-center justify-between gap-2 w-full">
+              <span
+                class="truncate text-[12px]"
+                :class="opt.kind === 'connector' ? 'pl-2 text-[#94a3b8]' : 'font-600'"
+              >
+                {{ opt.label }}
+              </span>
+              <span class="text-[10.5px] text-[#7c93b0] shrink-0 tabular">
+                {{ opt.meta }}
+              </span>
+            </div>
+          </el-option>
+        </el-select>
+      </div>
+
       <!-- 大纲搜索框（对标 Realibox 右上角搜索） -->
       <div class="px-2.5 py-2 border-0 border-b border-solid border-[var(--ide-border-subtle)] shrink-0">
         <div class="relative flex items-center">
@@ -229,7 +346,7 @@ function selectSameKindInBore(): void {
         </div>
 
         <ul v-else class="m-0 p-0 list-none space-y-0.5">
-          <!-- 根节点：隧道本体 & 墙体 -->
+          <!-- 根节点：隧道本体（含墙体衬砌配置） -->
           <template v-if="!normalizedQuery">
             <li>
               <button
@@ -244,23 +361,8 @@ function selectSameKindInBore(): void {
                     {{ doc.tunnel.name || '未命名隧道' }}
                   </span>
                 </span>
-                <span class="text-[10.5px] text-[var(--ide-text-muted)] shrink-0">本体</span>
-              </button>
-            </li>
-
-            <li>
-              <button
-                type="button"
-                class="studio-tree-root"
-                :class="{ 'is-selected': isSelected('wall') }"
-                @click="emit('select', { kind: 'wall' })"
-              >
-                <span class="flex items-center gap-1.5 min-w-0">
-                  <StudioIcon name="wall" :size="13" class="text-[#aa96ff]" />
-                  <span class="studio-tree-root__title text-[12px] truncate">隧道墙体与衬砌</span>
-                </span>
                 <span class="text-[10.5px] text-[var(--ide-text-muted)] tabular shrink-0">
-                  {{ doc.wall.visible ? `${Math.round(doc.wall.opacity * 100)}%` : '透视' }}
+                  {{ doc.wall.visible ? `本体 · 墙${Math.round(doc.wall.opacity * 100)}%` : '本体 · 透视' }}
                 </span>
               </button>
             </li>

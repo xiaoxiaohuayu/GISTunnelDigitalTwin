@@ -9,7 +9,7 @@ import StudioIcon, { type StudioIconName } from './StudioIcon.vue'
 import { deviceCategoryIconName, deviceIconName, facilityCategoryIconName, facilityIconName } from './studioIcons'
 import { deviceCategoryColor, facilityAccentColor, facilityCategoryColor } from './studioTone'
 
-type RailTab = 'facilities' | 'devices' | 'structure'
+type RailTab = 'structure' | 'facilities' | 'devices'
 
 const props = defineProps<{
   doc: TunnelSceneDocument
@@ -22,19 +22,18 @@ const emit = defineEmits<{
   select: [target: SelectionTarget]
   'update:targetBoreId': [boreId: 'auto' | string]
   addBore: []
-  swapDirections: []
   addFacility: [type: FacilityType]
   addDevice: [kind: DeviceKind]
 }>()
 
-const activeRail = ref<RailTab>('facilities')
+const activeRail = ref<RailTab>('structure')
 const searchQuery = ref('')
 const collapsedGroups = ref<Record<string, boolean>>({})
 
 const RAIL_ITEMS: Array<{ key: RailTab; label: string; icon: StudioIconName }> = [
+  { key: 'structure', label: '结构', icon: 'tunnel' },
   { key: 'facilities', label: '设施', icon: 'layers' },
   { key: 'devices', label: '设备', icon: 'cpu' },
-  { key: 'structure', label: '结构', icon: 'tunnel' },
 ]
 
 function onRailClick(tab: RailTab): void {
@@ -363,17 +362,6 @@ const deviceGroups = computed(() => {
               <button
                 type="button"
                 class="studio-asset-tile"
-                @click="emit('select', { kind: 'wall' })"
-              >
-                <span class="studio-asset-tile__icon" style="--tile-accent: #aa96ff">
-                  <StudioIcon name="wall" :size="19" />
-                </span>
-                <span class="studio-asset-tile__label">墙体衬砌</span>
-              </button>
-
-              <button
-                type="button"
-                class="studio-asset-tile"
                 @click="emit('addBore')"
               >
                 <span class="studio-asset-tile__icon" style="--tile-accent: #45d19e">
@@ -381,23 +369,11 @@ const deviceGroups = computed(() => {
                 </span>
                 <span class="studio-asset-tile__label">新增洞筒</span>
               </button>
-
-              <button
-                v-if="doc.tunnel.bores.length >= 2"
-                type="button"
-                class="studio-asset-tile"
-                @click="emit('swapDirections')"
-              >
-                <span class="studio-asset-tile__icon" style="--tile-accent: #f0b15b">
-                  <StudioIcon name="swap" :size="19" />
-                </span>
-                <span class="studio-asset-tile__label">互换上下行</span>
-              </button>
             </div>
           </section>
 
           <p class="m-0 px-1 text-[11px] leading-relaxed text-[var(--ide-text-muted)]">
-            提示：点击左侧卡片可直接添加设施或机电设备到 3D 场景，并在右侧「场景大纲」与「属性配置」中微调参数。
+            提示：先在「结构」中配置隧道本体、弯曲中线、墙体衬砌与洞筒，再依次在「设施」「设备」中按桩号布设附属物。
           </p>
         </template>
       </div>

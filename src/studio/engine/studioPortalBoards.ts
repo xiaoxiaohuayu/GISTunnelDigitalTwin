@@ -26,7 +26,7 @@ import {
 import type { Entity, Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
 import { boreLength } from '../../engines/projectConfig'
-import { surveyFrame } from '../../engines/projectSurvey'
+import { surveyFrameAt } from '../../engines/projectSurvey'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import type { PortalSignFacility, TunnelSceneDocument } from '../schema/tunnelSchema'
 import { renderPortalSignBoardCanvas } from './signCanvasTextures'
@@ -63,7 +63,7 @@ export function addStudioPortalBoards(
     const heightOffset = facility.heightOffset ?? 0
     const headingRad = ((facility.heading ?? 0) * Math.PI) / 180
     const center = tunnelPoint(survey, tube, station, (direction === 1 ? -4.8 : 4.8) + lateralOffset, heightOffset)
-    const baseFrame = surveyFrame(survey, center)
+    const baseFrame = surveyFrameAt(survey, station, center)
     const frame =
       headingRad !== 0
         ? Matrix4.multiply(

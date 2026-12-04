@@ -73,6 +73,26 @@ export function addCameraGuard(options: CameraGuardOptions): { setEnabled: (enab
     const survey = getSurvey()
     const minStation = -PORTAL_EXTENSION
     const maxStation = survey.length + PORTAL_EXTENSION
+
+    if (survey.projectWorldPoint) {
+      const proj = survey.projectWorldPoint(cameraPos)
+      if (!proj || proj.station < minStation || proj.station > maxStation) return null
+      const halfWidth = boreHalfWidth(survey, proj.tube)
+      const outer: -1 | 1 = proj.tube === 0 ? -1 : 1
+      const layByWidth = projectLayByWidth(proj.station, survey, proj.tube)
+      return {
+        tube: proj.tube,
+        station: proj.station,
+        lateral: proj.lateral,
+        height: proj.height,
+        frame: surveyFrame(survey, cameraPos),
+        gradeRatio: proj.gradePercent / 100,
+        halfWidth,
+        outer,
+        layByWidth,
+      }
+    }
+
     const gradeRatio = survey.grade / 100
     let best: LocalSample | null = null
     let bestLateralDist = Infinity
@@ -131,12 +151,18 @@ export function addCameraGuard(options: CameraGuardOptions): { setEnabled: (enab
   }
 
   function applyLocalPosition(sample: LocalSample, station: number, lateral: number, height: number): void {
-    const localZ = height + station * sample.gradeRatio
-    const world = Matrix4.multiplyByPoint(
-      sample.frame,
-      Cartesian3.fromElements(station, lateral, localZ, scratchPoint),
-      scratchPoint,
-    )
+    const survey = getSurvey()
+    let world: Cartesian3
+    if (survey.actualPointAt) {
+      world = survey.actualPointAt(sample.tube, station, lateral, height)
+    } else {
+      const localZ = height + station * sample.gradeRatio
+      world = Matrix4.multiplyByPoint(
+        sample.frame,
+        Cartesian3.fromElements(station, lateral, localZ, scratchPoint),
+        scratchPoint,
+      )
+    }
     viewer.camera.setView({
       destination: world,
       orientation: {

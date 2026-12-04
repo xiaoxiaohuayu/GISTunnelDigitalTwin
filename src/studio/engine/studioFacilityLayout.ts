@@ -187,7 +187,9 @@ export function studioProjectStations(
   tubeIndex: number,
 ): number[] {
   const stations: number[] = [-60, survey.length + 60]
-  for (let x = -60; x < survey.length + 60; x += 2) {
+  // 弯曲中线在曲率较大段自动加密到 1 m 步长，避免弯道衬砌与路面产生折线感
+  const baseStep = survey.isCurved && (survey.minCurveRadius ?? Infinity) < 350 ? 1 : 2
+  for (let x = -60; x < survey.length + 60; x += baseStep) {
     stations.push(x)
   }
 

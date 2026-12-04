@@ -11,7 +11,6 @@ import {
   BoundingSphere,
   Cartesian2,
   Cartesian3,
-  Cartographic,
   CesiumTerrainProvider,
   Color,
   createWorldImageryAsync,
@@ -22,7 +21,6 @@ import {
   Ion,
   IonWorldImageryStyle,
   Matrix4,
-  sampleTerrainMostDetailed,
   SceneTransforms,
   ScreenSpaceEventHandler,
   ScreenSpaceEventType,
@@ -38,8 +36,7 @@ import type { Entity } from 'cesium'
 import type { ImageryProvider, TerrainProvider } from 'cesium'
 import { loadRuntimeConfig, type ImageryConfig, type TerrainConfig } from '../../config/runtimeConfig'
 import type { TunnelSurvey } from '../../types/tunnel'
-import { surveyFrame } from '../../engines/projectSurvey'
-import { boreIndices } from '../../engines/projectSurvey'
+import { boreIndices, surveyFrameAt, surveyHeadingAt } from '../../engines/projectSurvey'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import { addCameraGuard } from '../../engines/cameraGuard'
 import { addTunnelOrbitController, type TunnelOrbitController } from '../../engines/tunnelOrbitController'
@@ -49,8 +46,29 @@ import {
   type SelectionHighlightTone,
   type StudioSelectionHighlightHandle,
 } from './studioSelectionHighlight'
-import type { TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
+import type { GeoPoint, TunnelFacilityItem, TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
+import type { CenterlineAlignment } from '../geometry/centerlineMath'
+import {
+  CENTERLINE_CP_PICK_PREFIX,
+  CENTERLINE_INSERT_PICK_PREFIX,
+  createStudioCenterlineEditor,
+  type CenterlinePointKey,
+  type StudioCenterlineEditorHandle,
+} from './studioCenterlineEditor'
+import {
+  addStudioTunnelGroupContext,
+  GROUP_CONNECTOR_DEVICE_PREFIX,
+  GROUP_CONNECTOR_FACILITY_PREFIX,
+  GROUP_CONNECTOR_PICK_PREFIX,
+  GROUP_TUNNEL_PICK_PREFIX,
+  isPortalDividerConnector,
+  type StudioTunnelGroupHandle,
+} from './studioTunnelGroupRenderer'
+import {
+  buildConnectorVirtualDocument,
+  resolveConnectorGeometry,
+} from '../geometry/tunnelGroupMath'
 import {
   computeDeviceAnchorPoint,
   computeDeviceGizmoSize,
@@ -63,6 +81,7 @@ import {
   buildStudioTunnelModel,
   type StudioEnvironmentMode,
   type StudioTunnelModelHandle,
+  type StudioTunnelModelPortalOptions,
 } from './studioTunnelModel'
 import { addStudioPortalBoards, type StudioPortalBoardsHandle } from './studioPortalBoards'
 import {
@@ -100,7 +119,7 @@ import {
 
 export { STUDIO_ATMOSPHERE_PRESETS }
 export type { LiveTrafficPerfStats, StudioAtmosphereMode, StudioEnvironmentMode }
-export type StudioCameraPreset = 'overview' | 'start_portal' | 'end_portal' | 'interior'
+export type StudioCameraPreset = 'overview' | 'group_overview' | 'start_portal' | 'end_portal' | 'interior'
 
 export interface StudioEngineOptions {
   /** 渲染模式：editor（CAD 编辑） | preview（含地图与地形的实景预览） */
@@ -119,6 +138,13 @@ export interface StudioEngineCallbacks {
   onMoveFacility?: (facilityId: string, patch: Partial<TunnelFacilityItem>) => void
   onSelectDevice?: (deviceId: string) => void
   onMoveDevice?: (deviceId: string, patch: Partial<TunnelDeviceItem>) => void
+  onSelectControlPoint?: (key: CenterlinePointKey | null) => void
+  onMoveControlPoint?: (key: CenterlinePointKey, nextPoint: GeoPoint) => void
+  onInsertControlPoint?: (segmentIndex: number) => void
+  onSelectGroupTunnel?: (tunnelId: string) => void
+  onSelectConnector?: (connectorId: string) => void
+  onSelectConnectorDevice?: (connectorId: string, deviceId: string) => void
+  onSelectConnectorFacility?: (connectorId: string, facilityId: string) => void
 }
 
 async function buildImageryProvider(config: ImageryConfig): Promise<ImageryProvider> {
@@ -151,30 +177,97 @@ async function buildTerrainProvider(config: TerrainConfig): Promise<TerrainProvi
   return createWorldTerrainAsync({ requestVertexNormals: true })
 }
 
+/** 计算当前活跃隧道起终洞口与相邻隧道连接段的衔接选项（普通连接段隐藏联络通道；0m 分界端交由连拱分界门楼接管） */
+function resolveActivePortalOptions(doc: TunnelSceneDocument): StudioTunnelModelPortalOptions {
+  const group = doc.group
+  if (!group || group.tunnels.length <= 1) return {}
+  const activeId = group.activeTunnelId
+  const unitMap = new Map(group.tunnels.map(t => [t.id, t]))
+  const activeUnit = unitMap.get(activeId)
+  if (!activeUnit) return {}
+
+  const prevConn = group.connectors.find(c => c.toTunnelId === activeId && c.visible)
+  const nextConn = group.connectors.find(c => c.fromTunnelId === activeId && c.visible)
+  const prevFrom = prevConn ? unitMap.get(prevConn.fromTunnelId) : undefined
+  const nextTo = nextConn ? unitMap.get(nextConn.toTunnelId) : undefined
+
+  return {
+    startHideCrossover: Boolean(prevConn),
+    endHideCrossover: Boolean(nextConn),
+    skipStartPortal: Boolean(prevConn && prevFrom && isPortalDividerConnector(prevConn, prevFrom, activeUnit)),
+    skipEndPortal: Boolean(nextConn && nextTo && isPortalDividerConnector(nextConn, activeUnit, nextTo)),
+  }
+}
+
 /** 决定是否需要重建洞口 GLB 的结构指纹（忽略洞口起止文字与起始桩号，避免修改时触发洞口重载） */
 function portalStructureKey(doc: TunnelSceneDocument): string {
   return JSON.stringify({
+    activeTunnelId: doc.group?.activeTunnelId ?? doc.id,
+    portalOptions: resolveActivePortalOptions(doc),
     startPoint: doc.tunnel.startPoint,
     endPoint: doc.tunnel.endPoint,
+    controlPoints: doc.tunnel.controlPoints ?? [],
     bores: doc.tunnel.bores.map(
       ({ startPortalName: _s, endPortalName: _e, startChainage: _c, ...rest }) => rest,
     ),
   })
 }
 
+/** 构造消除相邻隧道端多余引道的渲染文档（相邻端止于 ±60m 洞门，避免与连接段重叠穿插） */
+function buildEffectiveRenderDoc(doc: TunnelSceneDocument): TunnelSceneDocument {
+  const group = doc.group
+  if (!group || group.tunnels.length <= 1) return doc
+  const activeId = group.activeTunnelId
+  const hasPrev = group.connectors.some(c => c.toTunnelId === activeId && c.visible)
+  const hasNext = group.connectors.some(c => c.fromTunnelId === activeId && c.visible)
+  if (!hasPrev && !hasNext) return doc
+  return {
+    ...doc,
+    tunnel: {
+      ...doc.tunnel,
+      startApproachLength: hasPrev ? PORTAL_EXTENSION : doc.tunnel.startApproachLength,
+      endApproachLength: hasNext ? PORTAL_EXTENSION : doc.tunnel.endApproachLength,
+    },
+  }
+}
+
 /** 决定是否需要重建洞内 PBR 墙体/引道长度/多停车带/横洞/联络通道的指纹 */
 function interiorStructureKey(doc: TunnelSceneDocument): string {
+  const effective = buildEffectiveRenderDoc(doc)
   return JSON.stringify({
-    wallTranslucent: doc.wall.opacity < 0.99,
-    startApproachLength: doc.tunnel.startApproachLength ?? 240,
-    endApproachLength: doc.tunnel.endApproachLength ?? 240,
-    passages: doc.facilities.filter(
+    wallTranslucent: effective.wall.opacity < 0.99,
+    startApproachLength: effective.tunnel.startApproachLength ?? 240,
+    endApproachLength: effective.tunnel.endApproachLength ?? 240,
+    passages: effective.facilities.filter(
       f =>
         f.type === 'pedestrian_passage' ||
         f.type === 'vehicle_passage' ||
         f.type === 'connecting_passage',
     ),
-    parkingBays: doc.facilities.filter(f => f.type === 'parking_bay'),
+    parkingBays: effective.facilities.filter(f => f.type === 'parking_bay'),
+  })
+}
+
+/** 隧道群同屏上下文（非活跃隧道 + 相邻连接段）结构指纹 */
+function groupContextKey(doc: TunnelSceneDocument): string {
+  const group = doc.group
+  if (!group || group.tunnels.length <= 1) return ''
+  return JSON.stringify({
+    activeTunnelId: group.activeTunnelId,
+    connectors: group.connectors,
+    tunnels: group.tunnels.map(t => ({
+      id: t.id,
+      name: t.tunnel.name,
+      startPoint: t.tunnel.startPoint,
+      endPoint: t.tunnel.endPoint,
+      controlPoints: t.tunnel.controlPoints ?? [],
+      bores: t.tunnel.bores,
+      archColor: t.tunnel.portalArch.archColor,
+      textColor: t.tunnel.portalArch.textColor,
+      startApproachLength: t.tunnel.startApproachLength,
+      endApproachLength: t.tunnel.endApproachLength,
+      facilities: t.facilities,
+    })),
   })
 }
 
@@ -205,9 +298,17 @@ export class StudioCesiumEngine {
   private highlightTimer: number | null = null
   private gizmoMode: StudioGizmoMode = 'all'
   private currentSurvey: TunnelSurvey | null = null
+  private currentAlignment: CenterlineAlignment | null = null
   private currentDoc: TunnelSceneDocument | null = null
   private selectedFacilityId: string | null = null
   private selectedDeviceId: string | null = null
+  private centerlineEditor: StudioCenterlineEditorHandle | null = null
+  private centerlineEditVisible = false
+  private selectedControlPointKey: CenterlinePointKey | null = null
+  private editingConnectorId: string | null = null
+  private groupContext: StudioTunnelGroupHandle | null = null
+  private groupContextVisible = true
+  private lastGroupContextKey = ''
   private lastPortalKey = ''
   private lastInteriorKey = ''
   private isRebuilding = false
@@ -227,6 +328,7 @@ export class StudioCesiumEngine {
   ): Promise<void> {
     this.callbacks = callbacks
     this.mode = options.mode ?? 'editor'
+    this.chainageMarkersVisible = this.mode === 'preview'
     this.environmentMode = options.initialEnvironment ?? (this.mode === 'preview' ? 'terrain' : 'grid')
     this.atmosphereMode = 'sunny'
     try {
@@ -278,6 +380,25 @@ export class StudioCesiumEngine {
       this.atmosphere.setEnvironmentMode(this.environmentMode)
       this.atmosphere.setMode(this.atmosphereMode)
       this.deviceRenderer = new StudioDeviceRenderer(viewer)
+      if (this.mode === 'editor') {
+        this.centerlineEditor = createStudioCenterlineEditor(viewer, {
+          onSelectControlPoint: key => {
+            this.selectedControlPointKey = key
+            if (key) {
+              this.selectedFacilityId = null
+              this.selectedDeviceId = null
+              this.detachGizmo()
+            }
+            this.callbacks.onSelectControlPoint?.(key)
+          },
+          onMoveControlPoint: (key, nextPoint) => {
+            this.callbacks.onMoveControlPoint?.(key, nextPoint)
+          },
+          onInsertControlPoint: segmentIndex => {
+            this.callbacks.onInsertControlPoint?.(segmentIndex)
+          },
+        })
+      }
       this.bindPicking()
       this.resizeObserver = new ResizeObserver(() => {
         if (this.viewer && !this.viewer.isDestroyed()) {
@@ -329,37 +450,50 @@ export class StudioCesiumEngine {
       return
     }
 
-    const adapted = adaptStudioDocToSurvey(doc)
+    const renderDoc = buildEffectiveRenderDoc(doc)
+    const adapted = adaptStudioDocToSurvey(renderDoc)
     const nextPortalKey = portalStructureKey(doc)
     const nextInteriorKey = interiorStructureKey(doc)
+    const nextGroupKey = groupContextKey(doc)
 
     // 1. 洞口 GLB 未变：走秒级局部刷新（防雨棚/标牌/交通标志/停车带/横洞/洞口题字/墙体透明度均可即时生效）
     if (!isInitial && this.tunnelModel && nextPortalKey === this.lastPortalKey) {
       this.currentSurvey = adapted.survey
+      this.currentAlignment = adapted.alignment
       this.currentDoc = doc
       this.wallsVisible = doc.wall.visible
       this.tunnelModel.applyPortalNames(adapted.project, doc.tunnel.portalArch.textColor)
       this.tunnelModel.setWallsVisible(doc.wall.visible)
       this.tunnelModel.setWallOpacity(doc.wall.opacity)
+      this.groupContext?.setWallsVisible(doc.wall.visible)
+      this.groupContext?.setWallOpacity(doc.wall.opacity)
 
       if (nextInteriorKey !== this.lastInteriorKey) {
-        this.tunnelModel.rebuildInterior(adapted.survey, doc)
+        this.tunnelModel.rebuildInterior(adapted.survey, renderDoc)
         this.lastInteriorKey = nextInteriorKey
       }
 
-      this.tunnelModel.rebuildCanopies(adapted.survey, doc)
+      if (nextGroupKey !== this.lastGroupContextKey) {
+        this.groupContext?.dispose()
+        this.groupContext = addStudioTunnelGroupContext(viewer, doc, {
+          visible: this.groupContextVisible,
+        })
+        this.lastGroupContextKey = nextGroupKey
+      }
+
+      this.tunnelModel.rebuildCanopies(adapted.survey, renderDoc)
       this.portalBoards?.dispose()
-      this.portalBoards = addStudioPortalBoards(viewer, adapted.survey, doc)
+      this.portalBoards = addStudioPortalBoards(viewer, adapted.survey, renderDoc)
       this.trafficSigns?.dispose()
-      this.trafficSigns = addStudioPortalTrafficSigns(viewer, adapted.survey, doc)
+      this.trafficSigns = addStudioPortalTrafficSigns(viewer, adapted.survey, renderDoc)
       this.chainageMarkers?.dispose()
-      this.chainageMarkers = addStudioChainageMarkers(viewer, adapted.survey, doc, {
+      this.chainageMarkers = addStudioChainageMarkers(viewer, adapted.survey, renderDoc, {
         visible: this.chainageMarkersVisible,
         isDay: getAtmospherePreset(this.atmosphereMode).markersDaylight,
         spacing: this.chainageSpacing,
       })
       this.gridChainageRuler?.dispose()
-      this.gridChainageRuler = addStudioGridChainageRuler(viewer, adapted.survey, doc, {
+      this.gridChainageRuler = addStudioGridChainageRuler(viewer, adapted.survey, renderDoc, {
         visible: this.chainageMarkersVisible && this.environmentMode === 'grid',
         spacing: this.chainageSpacing,
       })
@@ -367,6 +501,7 @@ export class StudioCesiumEngine {
       this.tunnelModel.setStudioLights(doc.devices ?? [])
       this.refreshActiveGizmo()
       this.refreshPreviewHighlight()
+      this.refreshCenterlineEditor()
       viewer.scene.requestRender()
       return
     }
@@ -385,7 +520,13 @@ export class StudioCesiumEngine {
 
       this.atmosphere?.setSurvey(adapted.survey)
 
-      const builtModel = await buildStudioTunnelModel(viewer, adapted.survey, doc, this.environmentMode)
+      const builtModel = await buildStudioTunnelModel(
+        viewer,
+        adapted.survey,
+        renderDoc,
+        this.environmentMode,
+        resolveActivePortalOptions(doc),
+      )
       if (this.disposed || viewer.isDestroyed()) {
         builtModel.dispose()
         return
@@ -399,25 +540,31 @@ export class StudioCesiumEngine {
       builtModel.setStudioLights(doc.devices ?? [])
       builtModel.setAtmosphereLighting(preset.portalEnvironment, preset.streetLightsOn)
       this.tunnelModel = builtModel
-      this.portalBoards = addStudioPortalBoards(viewer, adapted.survey, doc)
-      this.trafficSigns = addStudioPortalTrafficSigns(viewer, adapted.survey, doc)
-      this.chainageMarkers = addStudioChainageMarkers(viewer, adapted.survey, doc, {
+      this.groupContext = addStudioTunnelGroupContext(viewer, doc, {
+        visible: this.groupContextVisible,
+      })
+      this.lastGroupContextKey = nextGroupKey
+      this.portalBoards = addStudioPortalBoards(viewer, adapted.survey, renderDoc)
+      this.trafficSigns = addStudioPortalTrafficSigns(viewer, adapted.survey, renderDoc)
+      this.chainageMarkers = addStudioChainageMarkers(viewer, adapted.survey, renderDoc, {
         visible: this.chainageMarkersVisible,
         isDay: preset.markersDaylight,
         spacing: this.chainageSpacing,
       })
-      this.gridChainageRuler = addStudioGridChainageRuler(viewer, adapted.survey, doc, {
+      this.gridChainageRuler = addStudioGridChainageRuler(viewer, adapted.survey, renderDoc, {
         visible: this.chainageMarkersVisible && this.environmentMode === 'grid',
         spacing: this.chainageSpacing,
       })
       this.deviceRenderer?.clear()
       this.deviceRenderer?.sync(adapted.survey, doc.devices ?? [])
       this.currentSurvey = adapted.survey
+      this.currentAlignment = adapted.alignment
       this.currentDoc = doc
       this.lastPortalKey = nextPortalKey
       this.lastInteriorKey = nextInteriorKey
       this.refreshActiveGizmo()
       this.refreshPreviewHighlight()
+      this.refreshCenterlineEditor()
 
       if (savedPos && savedDir && savedUp) {
         viewer.camera.setView({
@@ -439,12 +586,91 @@ export class StudioCesiumEngine {
     }
   }
 
+  /** 开关 3D 视口弯曲中线可视化与控制点拖拽编辑图层（仅编辑模式生效） */
+  setCenterlineEditVisible(visible: boolean): void {
+    this.centerlineEditVisible = visible
+    if (!visible) {
+      this.selectedControlPointKey = null
+    }
+    this.refreshCenterlineEditor()
+  }
+
+  /** 选中某个中线控制点并在 3D 视口中挂载平移拖拽 Gizmo */
+  setSelectedControlPoint(key: CenterlinePointKey | null): void {
+    this.selectedControlPointKey = key
+    if (key) {
+      this.selectedFacilityId = null
+      this.selectedDeviceId = null
+      this.detachGizmo()
+    }
+    this.refreshCenterlineEditor()
+  }
+
+  /** 平滑定位相机到指定中线控制点 */
+  focusControlPoint(point: GeoPoint): void {
+    const viewer = this.viewer
+    const survey = this.currentSurvey
+    if (!viewer || viewer.isDestroyed() || !survey) return
+    const target = Cartesian3.fromDegrees(point.longitude, point.latitude, point.elevation + 10.5)
+    const proj = survey.projectWorldPoint?.(target)
+    const heading = surveyHeadingAt(survey, proj?.station ?? 0)
+    viewer.camera.flyToBoundingSphere(new BoundingSphere(target, 1), {
+      duration: 0.75,
+      offset: new HeadingPitchRange(
+        CesiumMath.toRadians(heading - 35),
+        CesiumMath.toRadians(-38),
+        190,
+      ),
+    })
+    this.orbit?.setTarget(target)
+    viewer.scene.requestRender()
+  }
+
+  /** 指定当前 3D 弯道编辑器挂接的目标连接段（为 null 时编辑当前活跃隧道中线） */
+  setEditingConnectorId(connectorId: string | null): void {
+    this.editingConnectorId = connectorId
+    this.refreshCenterlineEditor()
+  }
+
+  private refreshCenterlineEditor(): void {
+    if (!this.centerlineEditor || !this.currentDoc || !this.currentSurvey || !this.currentAlignment) {
+      return
+    }
+    const visible = this.mode === 'editor' && this.centerlineEditVisible
+    if (visible && this.editingConnectorId && this.currentDoc.group) {
+      const conn = this.currentDoc.group.connectors.find(c => c.id === this.editingConnectorId)
+      const fromUnit = conn
+        ? this.currentDoc.group.tunnels.find(t => t.id === conn.fromTunnelId)
+        : undefined
+      const toUnit = conn
+        ? this.currentDoc.group.tunnels.find(t => t.id === conn.toTunnelId)
+        : undefined
+      if (conn && fromUnit && toUnit) {
+        const virtualDoc = buildConnectorVirtualDocument(conn, fromUnit, toUnit)
+        const adaptedConn = adaptStudioDocToSurvey(virtualDoc)
+        this.centerlineEditor.update(virtualDoc, adaptedConn.survey, adaptedConn.alignment, {
+          visible: true,
+          selectedKey: this.selectedControlPointKey,
+        })
+        return
+      }
+    }
+    this.centerlineEditor.update(this.currentDoc, this.currentSurvey, this.currentAlignment, {
+      visible,
+      selectedKey: this.selectedControlPointKey,
+    })
+  }
+
   /**
    * 选中设施并在 3D 视口中挂载三轴拖拽 Gizmo
    */
   setSelectedFacility(facilityId: string | null): void {
     this.selectedFacilityId = facilityId
-    if (facilityId) this.selectedDeviceId = null
+    if (facilityId) {
+      this.selectedDeviceId = null
+      this.selectedControlPointKey = null
+      this.refreshCenterlineEditor()
+    }
     this.refreshActiveGizmo()
   }
 
@@ -453,7 +679,11 @@ export class StudioCesiumEngine {
    */
   setSelectedDevice(deviceId: string | null): void {
     this.selectedDeviceId = deviceId
-    if (deviceId) this.selectedFacilityId = null
+    if (deviceId) {
+      this.selectedFacilityId = null
+      this.selectedControlPointKey = null
+      this.refreshCenterlineEditor()
+    }
     this.refreshActiveGizmo()
   }
 
@@ -528,13 +758,13 @@ export class StudioCesiumEngine {
       if (!dev) return null
       const anchor = computeDeviceAnchorPoint(survey, dev)
       const boxSize = computeDeviceGizmoSize(dev)
-      return { frame: surveyFrame(survey, anchor), boxSize }
+      return { frame: surveyFrameAt(survey, dev.station, anchor), boxSize }
     }
     const fac = doc.facilities.find(f => f.id === id && f.visible)
     if (!fac) return null
     const anchor = this.computeFacilityAnchor(fac)
     if (!anchor) return null
-    return { frame: surveyFrame(survey, anchor.point), boxSize: anchor.boxSize }
+    return { frame: surveyFrameAt(survey, anchor.station, anchor.point), boxSize: anchor.boxSize }
   }
 
   private refreshPreviewHighlight(): void {
@@ -624,46 +854,6 @@ export class StudioCesiumEngine {
     this.setAtmosphereMode(mode === 'day' ? 'sunny' : 'night')
   }
 
-  /** 采样起终点经纬度的实景地形高程，供编辑器一键对齐山体地表 */
-  async samplePortalTerrainElevations(
-    startPoint: { longitude: number; latitude: number },
-    endPoint: { longitude: number; latitude: number },
-  ): Promise<
-    | { ok: true; startElevation: number; endElevation: number }
-    | { ok: false; reason: string }
-  > {
-    const viewer = this.viewer
-    if (!viewer || viewer.isDestroyed()) {
-      return { ok: false, reason: '3D 视口尚未就绪，请稍后再试' }
-    }
-    const terrainProvider = viewer.terrainProvider
-    if (terrainProvider instanceof EllipsoidTerrainProvider) {
-      return { ok: false, reason: '当前为无地形椭球模式，无法采样实景高程' }
-    }
-    try {
-      const cartos = [
-        Cartographic.fromDegrees(startPoint.longitude, startPoint.latitude),
-        Cartographic.fromDegrees(endPoint.longitude, endPoint.latitude),
-      ]
-      await sampleTerrainMostDetailed(terrainProvider, cartos, true)
-      const startH = cartos[0]?.height
-      const endH = cartos[1]?.height
-      if (!Number.isFinite(startH) || !Number.isFinite(endH)) {
-        return { ok: false, reason: '未能获取有效地形高程，请检查网络或地形服务配置' }
-      }
-      return {
-        ok: true,
-        startElevation: Number(startH!.toFixed(2)),
-        endElevation: Number(endH!.toFixed(2)),
-      }
-    } catch (error) {
-      return {
-        ok: false,
-        reason: `地形高程采样失败：${error instanceof Error ? error.message : String(error)}`,
-      }
-    }
-  }
-
   /** 当前浏览器/GPU 是否支持洞口地形裁切 */
   getClippingSupported(): boolean {
     return this.tunnelModel?.clippingSupported ?? true
@@ -678,6 +868,7 @@ export class StudioCesiumEngine {
 
   private computeFacilityAnchor(facility: TunnelFacilityItem): {
     point: Cartesian3
+    station: number
     boxSize: [number, number, number]
     outwardSign: 1 | -1
     mode: 'station' | 'offsetFromPortal'
@@ -702,6 +893,7 @@ export class StudioCesiumEngine {
         const midStation = edge + outward * (facility.offsetFromPortal + facility.length / 2)
         return {
           point: tunnelPoint(survey, tube, midStation, lateralOffset, 4.2 + heightOffset),
+          station: midStation,
           boxSize: [facility.length, 11.2, 8.2],
           outwardSign: outward,
           mode: 'offsetFromPortal',
@@ -715,6 +907,7 @@ export class StudioCesiumEngine {
           : survey.length + PORTAL_EXTENSION + facility.offsetFromPortal
         return {
           point: tunnelPoint(survey, tube, station, (isStart ? -4.8 : 4.8) + lateralOffset, 4.65 + heightOffset),
+          station,
           boxSize: [1.2, 4.6, 9.3],
           outwardSign: outward,
           mode: 'offsetFromPortal',
@@ -726,6 +919,7 @@ export class StudioCesiumEngine {
         const placement = resolvePortalTrafficSignPlacement(survey, facility)
         return {
           point: placement.gizmoCenterWorld,
+          station: placement.station,
           boxSize: [1.2, placement.beamSpan + 1.4, 7.6],
           outwardSign: outward,
           mode: 'offsetFromPortal',
@@ -740,6 +934,7 @@ export class StudioCesiumEngine {
         const bayWidth = matchedBay?.width ?? facility.extraWidth
         return {
           point: tunnelPoint(survey, tube, bayCenter, baySide * (4.5 + bayWidth * 0.5) + lateralOffset, 2.2 + heightOffset),
+          station: bayCenter,
           boxSize: [facility.length + facility.taperLength, bayWidth + 1.2, 4.4],
           outwardSign: 1,
           mode: 'station',
@@ -755,6 +950,7 @@ export class StudioCesiumEngine {
         const mid = c1 ? Cartesian3.midpoint(c0, c1, new Cartesian3()) : tunnelPoint(survey, 0, facility.station, 12 + lateralOffset, 0.2 + facility.height / 2 + heightOffset)
         return {
           point: mid,
+          station: facility.station,
           boxSize: [facility.width + 0.6, actualLength, facility.height + 0.4],
           outwardSign: 1,
           mode: 'station',
@@ -780,6 +976,7 @@ export class StudioCesiumEngine {
             : tunnelPoint(survey, 0, station, 12 + lateralOffset, h + heightOffset)
         return {
           point: mid,
+          station,
           boxSize: [facility.length, facility.width, isOutside ? 0.5 : facility.height + 0.4],
           outwardSign: outward,
           mode: 'station',
@@ -801,8 +998,13 @@ export class StudioCesiumEngine {
       if (!device) return
       const anchorPoint = computeDeviceAnchorPoint(survey, device)
       const gizmoSize = computeDeviceGizmoSize(device)
+      const deviceFrame = surveyFrameAt(survey, device.station, anchorPoint)
+      const deviceTubeIdx = Math.max(
+        0,
+        survey.project?.bores.findIndex(b => b.id === device.boreId) ?? 0,
+      )
 
-      const gizmo = createStudioTransformGizmo(viewer, surveyFrame(survey, anchorPoint), gizmoSize, {
+      const gizmo = createStudioTransformGizmo(viewer, deviceFrame, gizmoSize, {
         mode: this.gizmoMode,
         allowRotate: true,
         allowScale: true,
@@ -816,9 +1018,33 @@ export class StudioCesiumEngine {
             Math.abs(state.offset.y) >= 0.02 ||
             Math.abs(state.offset.z) >= 0.02
           ) {
-            patch.station = round2(device.station + state.offset.x)
-            patch.lateralOffset = round2(device.lateralOffset - state.offset.y)
-            patch.heightOffset = round2(device.heightOffset + state.offset.z)
+            if (survey.isCurved && survey.projectWorldPoint) {
+              // 弯曲隧道：先求拖拽后的真实世界位移，再投影回中线精确反算桩号与偏移
+              const localDelta = new Cartesian3(state.offset.x, -state.offset.y, state.offset.z)
+              const deltaWorld = Matrix4.multiplyByPointAsVector(deviceFrame, localDelta, new Cartesian3())
+              const basePoint = tunnelPoint(
+                survey,
+                deviceTubeIdx,
+                device.station,
+                device.lateralOffset,
+                device.heightOffset,
+              )
+              const movedWorld = Cartesian3.add(basePoint, deltaWorld, new Cartesian3())
+              const proj = survey.projectWorldPoint(movedWorld, deviceTubeIdx)
+              if (proj) {
+                patch.station = round2(proj.station)
+                patch.lateralOffset = round2(proj.lateral)
+                patch.heightOffset = round2(proj.height)
+              } else {
+                patch.station = round2(device.station + state.offset.x)
+                patch.lateralOffset = round2(device.lateralOffset - state.offset.y)
+                patch.heightOffset = round2(device.heightOffset + state.offset.z)
+              }
+            } else {
+              patch.station = round2(device.station + state.offset.x)
+              patch.lateralOffset = round2(device.lateralOffset - state.offset.y)
+              patch.heightOffset = round2(device.heightOffset + state.offset.z)
+            }
           }
           if (Math.abs(state.yawDelta) >= 0.5) {
             let nextYaw = round1((device.heading ?? 0) + state.yawDelta)
@@ -862,7 +1088,8 @@ export class StudioCesiumEngine {
     const isRotatableFacility =
       facility.type === 'portal_sign' || facility.type === 'portal_traffic_sign'
 
-    const gizmo = createStudioTransformGizmo(viewer, surveyFrame(survey, anchor.point), anchor.boxSize, {
+    const facilityFrame = surveyFrameAt(survey, anchor.station, anchor.point)
+    const gizmo = createStudioTransformGizmo(viewer, facilityFrame, anchor.boxSize, {
       mode: isRotatableFacility ? this.gizmoMode : 'translate',
       allowRotate: isRotatableFacility,
       allowScale: false,
@@ -900,41 +1127,120 @@ export class StudioCesiumEngine {
     this.activeGizmo = { targetId: facility.id, gizmo }
   }
 
+  /** 开关同屏隧道群上下文（相邻隧道与连接段）显隐 */
+  setGroupContextVisible(visible: boolean): void {
+    this.groupContextVisible = visible
+    this.groupContext?.setContextVisible(visible)
+    this.viewer?.scene.requestRender()
+  }
+
+  /** 平滑飞镜聚焦到指定相邻隧道连接段 */
+  focusConnector(connectorId: string): void {
+    const viewer = this.viewer
+    const doc = this.currentDoc
+    if (!viewer || viewer.isDestroyed() || !doc?.group) return
+    const conn = doc.group.connectors.find(c => c.id === connectorId)
+    if (!conn) return
+    const fromUnit = doc.group.tunnels.find(t => t.id === conn.fromTunnelId)
+    const toUnit = doc.group.tunnels.find(t => t.id === conn.toTunnelId)
+    if (!fromUnit || !toUnit) return
+    const geom = resolveConnectorGeometry(
+      fromUnit.tunnel,
+      toUnit.tunnel,
+      conn.structureType,
+      conn.controlPoints,
+    )
+    const target = new Cartesian3(geom.midEcef.x, geom.midEcef.y, geom.midEcef.z + 5)
+    const range = Math.max(95, Math.min(620, geom.actualGapMeters * 1.15 + 90))
+    viewer.camera.flyToBoundingSphere(new BoundingSphere(target, 1), {
+      duration: 0.85,
+      offset: new HeadingPitchRange(
+        CesiumMath.toRadians(geom.midHeadingDeg - 38),
+        CesiumMath.toRadians(-32),
+        range,
+      ),
+    })
+    this.orbit?.setTarget(target)
+    viewer.scene.requestRender()
+  }
+
+  /** 平滑飞镜聚焦到连接段上的指定机电设备 */
+  focusConnectorDevice(connectorId: string, deviceId: string): void {
+    const viewer = this.viewer
+    const doc = this.currentDoc
+    if (!viewer || viewer.isDestroyed() || !doc?.group) return
+    const conn = doc.group.connectors.find(c => c.id === connectorId)
+    const dev = conn?.devices?.find(d => d.id === deviceId)
+    if (!conn || !dev) return
+    const fromUnit = doc.group.tunnels.find(t => t.id === conn.fromTunnelId)
+    const toUnit = doc.group.tunnels.find(t => t.id === conn.toTunnelId)
+    if (!fromUnit || !toUnit) return
+    const virtualDoc = buildConnectorVirtualDocument(conn, fromUnit, toUnit)
+    const adapted = adaptStudioDocToSurvey(virtualDoc)
+    const point = computeDeviceAnchorPoint(adapted.survey, dev)
+    const heading = surveyHeadingAt(adapted.survey, dev.station)
+    viewer.camera.flyToBoundingSphere(new BoundingSphere(point, 1), {
+      duration: 0.8,
+      offset: new HeadingPitchRange(
+        CesiumMath.toRadians(heading - 24),
+        CesiumMath.toRadians(-16),
+        28,
+      ),
+    })
+    this.orbit?.setTarget(point)
+    viewer.scene.requestRender()
+  }
+
   /** 切换常用相机视角预设 */
   focusPreset(preset: StudioCameraPreset, animate = true): void {
     const viewer = this.viewer
     const survey = this.currentSurvey
     if (!viewer || viewer.isDestroyed() || !survey) return
 
-    const heading = survey.heading ?? 90
+    const midHeading = surveyHeadingAt(survey, survey.length * 0.5)
     let target: Cartesian3
-    let camHeading = heading
+    let camHeading = midHeading
     let pitch = -18
     let range = 122
 
     switch (preset) {
+      case 'group_overview': {
+        const sphere = this.groupContext?.getGroupBoundingSphere()
+        if (sphere) {
+          target = sphere.center
+          camHeading = midHeading - 58
+          pitch = -42
+          range = Math.max(480, sphere.radius * 2.15)
+        } else {
+          target = survey.center
+          camHeading = midHeading - 70
+          pitch = -38
+          range = Math.max(300, survey.length * 1.35)
+        }
+        break
+      }
       case 'overview':
         target = survey.center
-        camHeading = heading - 70
-        pitch = -35
+        camHeading = midHeading - 70
+        pitch = -38
         range = Math.max(300, survey.length * 1.35)
         break
       case 'start_portal':
         target = tunnelPoint(survey, 0, -PORTAL_EXTENSION, 12, 4)
-        camHeading = heading - 14
+        camHeading = surveyHeadingAt(survey, -PORTAL_EXTENSION) - 14
         pitch = -17
         range = 122
         break
       case 'end_portal':
         target = tunnelPoint(survey, 0, survey.length + PORTAL_EXTENSION, 12, 4)
-        camHeading = heading + 166
+        camHeading = surveyHeadingAt(survey, survey.length + PORTAL_EXTENSION) + 166
         pitch = -17
         range = 122
         break
       case 'interior': {
         const station = Math.min(survey.length * 0.25, 220)
         target = tunnelPoint(survey, 0, station, 0, 2.2)
-        camHeading = heading
+        camHeading = surveyHeadingAt(survey, station)
         pitch = -6
         range = 32
         break
@@ -966,7 +1272,7 @@ export class StudioCesiumEngine {
     const anchor = this.computeFacilityAnchor(facility)
     if (!anchor) return
 
-    const heading = survey.heading ?? 90
+    const heading = surveyHeadingAt(survey, anchor.station)
     const range = facility.type === 'parking_bay' ? 68 : 58
     viewer.camera.flyToBoundingSphere(new BoundingSphere(anchor.point, 1), {
       duration: 0.85,
@@ -988,13 +1294,22 @@ export class StudioCesiumEngine {
     const target = this.orbit?.getTarget()
     if (!survey || !target || !survey.project?.bores.length) return null
 
+    if (survey.projectWorldPoint) {
+      const proj = survey.projectWorldPoint(target)
+      if (!proj || Math.abs(proj.lateral) > 80 || proj.station < -200 || proj.station > survey.length + 200) {
+        return null
+      }
+      const boreId = survey.project.bores[proj.tube]?.id ?? survey.project.bores[0]!.id
+      return { boreId, station: Math.round(proj.station * 10) / 10 }
+    }
+
     let bestTube = 0
     let bestLateralDist = Infinity
     let bestStation = 40
 
     for (const tube of boreIndices(survey)) {
       const origin = tunnelPoint(survey, tube, 0, 0, 0)
-      const inv = Matrix4.inverse(surveyFrame(survey, origin), new Matrix4())
+      const inv = Matrix4.inverse(surveyFrameAt(survey, 0, origin), new Matrix4())
       const local = Matrix4.multiplyByPoint(inv, target, new Cartesian3())
       const lateralDist = Math.abs(local.y)
       if (lateralDist < bestLateralDist) {
@@ -1019,7 +1334,7 @@ export class StudioCesiumEngine {
     if (!viewer || viewer.isDestroyed() || !survey) return
 
     const point = computeDeviceAnchorPoint(survey, device)
-    const heading = survey.heading ?? 90
+    const heading = surveyHeadingAt(survey, device.station)
     let camHeading = heading - 18
     let pitch = -14
     let range = 18
@@ -1252,7 +1567,7 @@ export class StudioCesiumEngine {
     const tubeIdx = survey.project?.bores.findIndex(b => b.id === boreId) ?? -1
     const tube = tubeIdx >= 0 ? tubeIdx : 0
     const point = tunnelPoint(survey, tube, station, lateralOffset, heightOffset)
-    const heading = survey.heading ?? 90
+    const heading = surveyHeadingAt(survey, station)
     viewer.camera.flyToBoundingSphere(new BoundingSphere(point, 1), {
       duration: 0.85,
       offset: new HeadingPitchRange(
@@ -1284,7 +1599,7 @@ export class StudioCesiumEngine {
       if (!dev.visible) continue
       const anchor = computeDeviceAnchorPoint(survey, dev)
       const boxSize = computeDeviceGizmoSize(dev)
-      const frame = surveyFrame(survey, anchor)
+      const frame = surveyFrameAt(survey, dev.station, anchor)
       Matrix4.inverse(frame, inv)
       Matrix4.multiplyByPoint(inv, ray.origin, localOrigin)
       Matrix4.multiplyByPointAsVector(inv, ray.direction, localDir)
@@ -1344,6 +1659,12 @@ export class StudioCesiumEngine {
       const picks = viewer.scene.drillPick(movement.position, 16)
       let pickedDeviceId: string | null = null
       let pickedFacilityId: string | null = null
+      let pickedControlKey: CenterlinePointKey | null = null
+      let pickedInsertSegment: number | null = null
+      let pickedGroupTunnelId: string | null = null
+      let pickedConnectorId: string | null = null
+      let pickedConnDevice: { connectorId: string; deviceId: string } | null = null
+      let pickedConnFacility: { connectorId: string; facilityId: string } | null = null
 
       for (const picked of picks) {
         const rawId: unknown =
@@ -1356,6 +1677,17 @@ export class StudioCesiumEngine {
                 : undefined
         if (typeof rawId !== 'string') continue
 
+        if (this.centerlineEditVisible && rawId.startsWith(CENTERLINE_CP_PICK_PREFIX)) {
+          pickedControlKey = rawId.slice(CENTERLINE_CP_PICK_PREFIX.length) || null
+          break
+        }
+        if (this.centerlineEditVisible && rawId.startsWith(CENTERLINE_INSERT_PICK_PREFIX)) {
+          const parsedIdx = Number(rawId.slice(CENTERLINE_INSERT_PICK_PREFIX.length))
+          if (Number.isInteger(parsedIdx) && parsedIdx >= 0) {
+            pickedInsertSegment = parsedIdx
+            break
+          }
+        }
         if (!pickedDeviceId && rawId.startsWith(STUDIO_DEVICE_PICK_PREFIX)) {
           pickedDeviceId = rawId.slice(STUDIO_DEVICE_PICK_PREFIX.length) || null
           break
@@ -1363,6 +1695,44 @@ export class StudioCesiumEngine {
         if (!pickedFacilityId && rawId.startsWith('studio-facility:')) {
           pickedFacilityId = rawId.split(':')[1] || null
         }
+        if (!pickedConnDevice && rawId.startsWith(GROUP_CONNECTOR_DEVICE_PREFIX)) {
+          const rest = rawId.slice(GROUP_CONNECTOR_DEVICE_PREFIX.length)
+          const sep = rest.indexOf(':')
+          if (sep > 0) {
+            pickedConnDevice = {
+              connectorId: rest.slice(0, sep),
+              deviceId: rest.slice(sep + 1),
+            }
+            break
+          }
+        }
+        if (!pickedConnFacility && rawId.startsWith(GROUP_CONNECTOR_FACILITY_PREFIX)) {
+          const rest = rawId.slice(GROUP_CONNECTOR_FACILITY_PREFIX.length)
+          const parts = rest.split(':')
+          if (parts[0] && parts[1]) {
+            pickedConnFacility = {
+              connectorId: parts[0],
+              facilityId: parts[1],
+            }
+          }
+        }
+        if (!pickedConnectorId && rawId.startsWith(GROUP_CONNECTOR_PICK_PREFIX)) {
+          pickedConnectorId = rawId.slice(GROUP_CONNECTOR_PICK_PREFIX.length).split(':')[0] || null
+        }
+        if (!pickedGroupTunnelId && rawId.startsWith(GROUP_TUNNEL_PICK_PREFIX)) {
+          pickedGroupTunnelId = rawId.slice(GROUP_TUNNEL_PICK_PREFIX.length).split(':')[0] || null
+        }
+      }
+
+      if (pickedControlKey) {
+        this.setSelectedControlPoint(pickedControlKey)
+        this.callbacks.onSelectControlPoint?.(pickedControlKey)
+        return
+      }
+
+      if (pickedInsertSegment !== null) {
+        this.callbacks.onInsertControlPoint?.(pickedInsertSegment)
+        return
       }
 
       if (pickedDeviceId) {
@@ -1377,8 +1747,31 @@ export class StudioCesiumEngine {
         return
       }
 
+      if (pickedConnDevice) {
+        this.callbacks.onSelectConnectorDevice?.(pickedConnDevice.connectorId, pickedConnDevice.deviceId)
+        return
+      }
+
+      if (pickedConnFacility) {
+        this.callbacks.onSelectConnectorFacility?.(
+          pickedConnFacility.connectorId,
+          pickedConnFacility.facilityId,
+        )
+        return
+      }
+
       if (pickedFacilityId) {
         this.callbacks.onSelectFacility?.(pickedFacilityId)
+        return
+      }
+
+      if (pickedConnectorId) {
+        this.callbacks.onSelectConnector?.(pickedConnectorId)
+        return
+      }
+
+      if (pickedGroupTunnelId) {
+        this.callbacks.onSelectGroupTunnel?.(pickedGroupTunnelId)
       }
     }, ScreenSpaceEventType.LEFT_CLICK)
   }
@@ -1392,6 +1785,9 @@ export class StudioCesiumEngine {
     this.chainageMarkers = null
     this.gridChainageRuler?.dispose()
     this.gridChainageRuler = null
+    this.groupContext?.dispose()
+    this.groupContext = null
+    this.lastGroupContextKey = ''
     this.tunnelModel?.dispose()
     this.tunnelModel = null
   }
@@ -1402,6 +1798,8 @@ export class StudioCesiumEngine {
     this.clearHighlightBeacon()
     this.clearPreviewSelectionHighlight()
     this.detachGizmo()
+    this.centerlineEditor?.dispose()
+    this.centerlineEditor = null
     this.atmosphere?.dispose()
     this.atmosphere = null
     this.liveOverlay?.dispose()

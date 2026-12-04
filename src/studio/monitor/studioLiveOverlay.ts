@@ -36,7 +36,7 @@ import {
 import type { Billboard, CustomShader, Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
 import { modelAssetUrl } from '../../engines/modelAssets'
-import { surveyFrame } from '../../engines/projectSurvey'
+import { surveyFrameAt, surveyGradeAt } from '../../engines/projectSurvey'
 import { tunnelPoint } from '../../engines/tunnelDetails'
 import { equipmentShader, setEquipmentLighting } from '../../engines/tunnelSystems'
 import { illuminationAt, initialSystems } from '../../engines/tunnelSystemsState'
@@ -257,7 +257,7 @@ export function createStudioLiveOverlay(
   onPerfStats?: (stats: LiveTrafficPerfStats) => void,
 ): StudioLiveOverlayHandle {
   let disposed = false
-  let trafficVisible = true
+  let trafficVisible = false
   let trafficPaused = false
   let trafficDensity: TrafficDensity = 'normal'
   let lodEnabled = true
@@ -274,9 +274,10 @@ export function createStudioLiveOverlay(
       },
     ]),
   )
-  const gradeRot = Matrix3.fromRotationY(-Math.atan(survey.grade / 100))
-  const rotForward = Matrix3.multiply(gradeRot, Matrix3.fromRotationZ(0), new Matrix3())
-  const rotBackward = Matrix3.multiply(gradeRot, Matrix3.fromRotationZ(Math.PI), new Matrix3())
+  const scratchGradeRot = new Matrix3()
+  const scratchVehRot = new Matrix3()
+  const rotZForward = Matrix3.fromRotationZ(0)
+  const rotZBackward = Matrix3.fromRotationZ(Math.PI)
 
   const scratchRotTrans = new Matrix4()
   const scratchFrame = new Matrix4()
@@ -546,9 +547,10 @@ export function createStudioLiveOverlay(
     scale = 1,
   ): void {
     const pos = tunnelPoint(survey, tube, station, lateral, zOffset)
-    const rot = Matrix3.multiply(gradeRot, Matrix3.fromRotationZ(yawRad), new Matrix3())
+    const localGradeRot = Matrix3.fromRotationY(-Math.atan(surveyGradeAt(survey, station) / 100))
+    const rot = Matrix3.multiply(localGradeRot, Matrix3.fromRotationZ(yawRad), new Matrix3())
     const modelMatrix = Matrix4.multiply(
-      surveyFrame(survey, pos),
+      surveyFrameAt(survey, station, pos),
       Matrix4.fromRotationTranslation(rot),
       new Matrix4(),
     )
@@ -585,7 +587,7 @@ export function createStudioLiveOverlay(
     withBeacon = false,
   ): void {
     const basePos = tunnelPoint(survey, tube, station, lateral, 0.25)
-    const baseFrame = surveyFrame(survey, basePos)
+    const baseFrame = surveyFrameAt(survey, station, basePos)
     const rubberColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#1a1f28'))
     const orangeColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#ff4518'))
     const stripeColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#f8fafc'))
@@ -681,7 +683,7 @@ export function createStudioLiveOverlay(
     const yaw = trafficDir === 1 ? 0 : Math.PI
     const rotZ = Matrix3.fromRotationZ(yaw)
     const tripodFrame = Matrix4.multiply(
-      surveyFrame(survey, basePos),
+      surveyFrameAt(survey, station, basePos),
       Matrix4.fromRotationTranslation(rotZ),
       new Matrix4(),
     )
@@ -936,7 +938,7 @@ export function createStudioLiveOverlay(
               slices: 28,
               vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
             }),
-            modelMatrix: surveyFrame(survey, tunnelPoint(survey, tube, ev.station, ev.lateralOffset, 0.26)),
+            modelMatrix: surveyFrameAt(survey, ev.station, tunnelPoint(survey, tube, ev.station, ev.lateralOffset, 0.26)),
             attributes: {
               color: ColorGeometryInstanceAttribute.fromColor(
                 Color.fromCssColorString('#ff3b30').withAlpha(0.28),
@@ -1007,7 +1009,7 @@ export function createStudioLiveOverlay(
         mountEventGlb(gen, 'work-barrier', tube, ev.station - 16.5 * trafficDir, ev.lateralOffset, 0.25, yaw + Math.PI * 0.5, 0.85)
       } else {
         // 拥堵缓行区段：地面琥珀色警示带 + 路侧警示锥桶，不占用车道中央挡车
-        const stripFrame = surveyFrame(survey, tunnelPoint(survey, tube, ev.station, ev.lateralOffset, 0.26))
+        const stripFrame = surveyFrameAt(survey, ev.station, tunnelPoint(survey, tube, ev.station, ev.lateralOffset, 0.26))
         instances.push(
           new GeometryInstance({
             id: `studio-live-event:${ev.id}:congestion-strip`,
@@ -1210,6 +1212,10 @@ export function createStudioLiveOverlay(
   function stepTraffic(): void {
     if (disposed || viewer.isDestroyed()) return
     const now = performance.now()
+    if (!trafficVisible) {
+      lastTick = now
+      return
+    }
     if (typeof document !== 'undefined' && document.hidden) {
       lastTick = now
       return
@@ -1393,12 +1399,18 @@ export function createStudioLiveOverlay(
             poolCursors.set(cfg.modelKind, cursor + 1)
             if (slot.model) {
               slot.model.show = true
+              Matrix3.fromRotationY(-Math.atan(surveyGradeAt(survey, v.station) / 100), scratchGradeRot)
+              Matrix3.multiply(
+                scratchGradeRot,
+                cfg.direction === 1 ? rotZForward : rotZBackward,
+                scratchVehRot,
+              )
               Matrix4.fromRotationTranslation(
-                cfg.direction === 1 ? rotForward : rotBackward,
+                scratchVehRot,
                 Cartesian3.ZERO,
                 scratchRotTrans,
               )
-              Matrix4.clone(surveyFrame(survey, v.worldPos), scratchFrame)
+              Matrix4.clone(surveyFrameAt(survey, v.station, v.worldPos), scratchFrame)
               Matrix4.multiply(scratchFrame, scratchRotTrans, slot.model.modelMatrix)
 
               const nextLight = Math.max(
@@ -1477,8 +1489,12 @@ export function createStudioLiveOverlay(
           if (slot.model) slot.model.show = false
         }
         for (const v of vehicles) v.farMarker.show = false
-        for (const slot of hudPool) slot.billboard.show = false
+        for (const slot of hudPool) {
+          slot.boundVehicleId = null
+          slot.billboard.show = false
+        }
       } else {
+        lastTick = performance.now()
         stepTraffic()
       }
       viewer.scene.requestRender()

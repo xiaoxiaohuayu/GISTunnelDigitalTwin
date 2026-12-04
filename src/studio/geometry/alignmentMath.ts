@@ -1,30 +1,63 @@
-import type { GeoPoint, TunnelBoreConfig } from '../schema/tunnelSchema'
+import type { GeoPoint, TunnelBodyConfig, TunnelBoreConfig } from '../schema/tunnelSchema'
+import { buildCenterlineAlignment } from './centerlineMath.ts'
 
 const EARTH_RADIUS_METERS = 6_378_137
 const DEG_TO_RAD = Math.PI / 180
 const RAD_TO_DEG = 180 / Math.PI
 
-/** 由起止经纬度高程解算出的隧道轴线几何指标 */
+/** 由起止经纬度高程（及可选中线控制点）解算出的隧道轴线几何指标 */
 export interface TunnelAlignmentMetrics {
-  /** 水平投影长度（米） */
+  /** 水平投影总长度（米，弯曲时为真实曲线弧长） */
   horizontalLength: number
   /** 空间斜距全长（米） */
   slopeLength: number
-  /** 方位角（度，正北为 0°，顺时针 0 ~ 360°） */
+  /** 起点/主方位角（度，正北为 0°，顺时针 0 ~ 360°） */
   headingDeg: number
-  /** 纵坡坡度（%，正值上坡，负值下坡） */
+  /** 终点切线方位角（度，直线时与 headingDeg 相同） */
+  endHeadingDeg: number
+  /** 平均纵坡坡度（%，正值上坡，负值下坡） */
   gradePercent: number
+  /** 最大局部纵坡绝对值（%） */
+  maxAbsGradePercent: number
   /** 起止点高差（米） */
   elevationDelta: number
-  /** 隧道中点经纬度与高程 */
+  /** 隧道曲线中点经纬度与高程 */
   midpoint: GeoPoint
+  /** 是否为弯曲中线 */
+  isCurved: boolean
+  /** 最小平面弯曲半径（米，直线为 Infinity） */
+  minCurveRadius: number
+  /** 中间控制点数量 */
+  controlPointCount: number
 }
 
 /**
- * 基于起止经纬度高程，采用局部等距投影快速解算隧道轴线几何指标。
- * 精度满足 20km 以内公路隧道工程级误差要求，且不依赖 Cesium 运行时，便于单元测试。
+ * 基于起止经纬度高程（及可选中间控制点），解算隧道轴线几何指标。
+ * - 无控制点时为标准直线解算，保持旧版兼容；
+ * - 含控制点时按向心 Catmull-Rom 样条弧长精确计算曲线长度、起止切线方位角与最小弯曲半径。
  */
-export function computeAlignmentMetrics(start: GeoPoint, end: GeoPoint): TunnelAlignmentMetrics {
+export function computeAlignmentMetrics(
+  start: GeoPoint,
+  end: GeoPoint,
+  controlPoints?: readonly GeoPoint[],
+): TunnelAlignmentMetrics {
+  if (controlPoints && controlPoints.length > 0) {
+    const alignment = buildCenterlineAlignment(start, end, controlPoints, 2)
+    return {
+      horizontalLength: alignment.horizontalLength,
+      slopeLength: alignment.slopeLength,
+      headingDeg: alignment.startHeadingDeg,
+      endHeadingDeg: alignment.endHeadingDeg,
+      gradePercent: alignment.averageGradePercent,
+      maxAbsGradePercent: alignment.maxAbsGradePercent,
+      elevationDelta: alignment.elevationDelta,
+      midpoint: alignment.midpoint,
+      isCurved: alignment.isCurved,
+      minCurveRadius: alignment.minCurveRadius,
+      controlPointCount: controlPoints.length,
+    }
+  }
+
   const meanLatRad = ((start.latitude + end.latitude) * 0.5) * DEG_TO_RAD
   const deltaLatRad = (end.latitude - start.latitude) * DEG_TO_RAD
   const deltaLonRad = (end.longitude - start.longitude) * DEG_TO_RAD
@@ -44,14 +77,26 @@ export function computeAlignmentMetrics(start: GeoPoint, end: GeoPoint): TunnelA
     horizontalLength: Number(horizontalLength.toFixed(2)),
     slopeLength: Number(slopeLength.toFixed(2)),
     headingDeg: Number(headingDeg.toFixed(2)),
+    endHeadingDeg: Number(headingDeg.toFixed(2)),
     gradePercent: Number(gradePercent.toFixed(3)),
+    maxAbsGradePercent: Number(Math.abs(gradePercent).toFixed(3)),
     elevationDelta: Number(elevationDelta.toFixed(2)),
     midpoint: {
       longitude: Number(((start.longitude + end.longitude) * 0.5).toFixed(6)),
       latitude: Number(((start.latitude + end.latitude) * 0.5).toFixed(6)),
       elevation: Number(((start.elevation + end.elevation) * 0.5).toFixed(2)),
     },
+    isCurved: false,
+    minCurveRadius: Infinity,
+    controlPointCount: 0,
   }
+}
+
+/** 快捷计算整条隧道配置（含中间控制点）的轴线几何指标 */
+export function computeTunnelAlignmentMetrics(
+  tunnel: Pick<TunnelBodyConfig, 'startPoint' | 'endPoint' | 'controlPoints'>,
+): TunnelAlignmentMetrics {
+  return computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints)
 }
 
 /**

@@ -36,7 +36,7 @@ import {
 import type { Entity, Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
 import portalAccessDefaults from '../../config/portalAccess.json'
-import { boreIndices, lanePositions, surveyFrame } from '../../engines/projectSurvey'
+import { boreIndices, lanePositions, surveyFrameAt, surveyGradeAt } from '../../engines/projectSurvey'
 import { isRoadMarking, roadArrow, roadPaint } from '../../engines/roadMarkings'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import { illuminationAt, initialSystems, type SystemsState } from '../../engines/tunnelSystemsState'
@@ -67,13 +67,33 @@ function subtractIntervals(start: number, end: number, cutouts: Array<[number, n
   return segments
 }
 
-export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc: TunnelSceneDocument) {
+export interface StudioTunnelDetailsOptions {
+  /** 非活跃上下文隧道传入前缀（如 `ctx-tunnel-2:`），避免与主隧道实体 ID 冲突 */
+  idPrefix?: string
+  /** 上下文隧道可跳过内部停车带/横洞悬浮文字标签，避免全群俯视画面杂乱 */
+  skipFacilityLabels?: boolean
+}
+
+export function addStudioTunnelDetails(
+  viewer: Viewer,
+  survey: TunnelSurvey,
+  doc: TunnelSceneDocument,
+  options: StudioTunnelDetailsOptions = {},
+) {
+  const idPrefix = options.idPrefix ?? ''
+  const skipFacilityLabels = options.skipFacilityLabels ?? false
   const boxes: GeometryInstance[] = []
   const surfaces: { id: string; station: number; tube: number; color: Color }[] = []
   const trays: Entity[] = []
+  const createdEntities: Entity[] = []
+  const createdPrimitives: Primitive[] = []
   const crossWalls: { entity: Entity; station: number }[] = []
   const crossFloors: { material: Material; station: number }[] = []
   const passages = studioLayoutPassages(doc, survey)
+  const trackEntity = (entity: Entity): Entity => {
+    createdEntities.push(entity)
+    return entity
+  }
 
   /** 创建与主隧道地面完全一致的 PBR 沥青路面贴片（4m UV 重复，齐平衔接，支持点击选中） */
   function addAsphaltPatch(
@@ -136,11 +156,11 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
       },
       translucent: false,
     })
-    viewer.scene.primitives.add(
+    const floorPrim = viewer.scene.primitives.add(
       new Primitive({
         asynchronous: false,
         compressVertices: false,
-        geometryInstances: new GeometryInstance({ id, geometry }),
+        geometryInstances: new GeometryInstance({ id: `${idPrefix}${id}`, geometry }),
         appearance: new MaterialAppearance({
           material,
           materialSupport: MaterialAppearance.MaterialSupport.TEXTURED,
@@ -149,6 +169,7 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
         }),
       }),
     )
+    createdPrimitives.push(floorPrim)
     crossFloors.push({ material, station })
   }
 
@@ -163,17 +184,18 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
     zSize: number,
     color: string,
   ): void {
-    surfaces.push({ id, station, tube, color: Color.fromCssColorString(color) })
+    const fullId = `${idPrefix}${id}`
+    surfaces.push({ id: fullId, station, tube, color: Color.fromCssColorString(color) })
     boxes.push(
       new GeometryInstance({
-        id,
+        id: fullId,
         geometry: BoxGeometry.fromDimensions({
           dimensions: new Cartesian3(xSize, ySize, zSize),
           vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
         }),
         modelMatrix: Matrix4.multiply(
-          surveyFrame(survey, tunnelPoint(survey, tube, station, y, z)),
-          Matrix4.fromRotationTranslation(Matrix3.fromRotationY(-Math.atan(survey.grade / 100))),
+          surveyFrameAt(survey, station, tunnelPoint(survey, tube, station, y, z)),
+          Matrix4.fromRotationTranslation(Matrix3.fromRotationY(-Math.atan(surveyGradeAt(survey, station) / 100))),
           new Matrix4(),
         ),
         attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString(color)) },
@@ -193,6 +215,7 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
     height: number,
     color: string,
   ): void {
+    const fullId = `${idPrefix}${id}`
     const geometry = BoxGeometry.createGeometry(
       BoxGeometry.fromDimensions({
         dimensions: new Cartesian3(end - start, width, height),
@@ -210,10 +233,10 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
     }
     geometry.boundingSphere = BoundingSphere.fromVertices(positions)
     GeometryPipeline.computeNormal(geometry)
-    surfaces.push({ id, station: (start + end) / 2, tube, color: Color.fromCssColorString(color) })
+    surfaces.push({ id: fullId, station: (start + end) / 2, tube, color: Color.fromCssColorString(color) })
     boxes.push(
       new GeometryInstance({
-        id,
+        id: fullId,
         geometry,
         attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString(color)) },
       }),
@@ -231,7 +254,7 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
     for (let station = -startApproach + 35; station < survey.length + endApproach - 10; station += 80) {
       for (const laneInfo of lanePositions(survey, tube)) {
         const lane = laneInfo.lateral
-        const id = `direction-arrow-${tube}-${lane}-${station}`
+        const id = `${idPrefix}direction-arrow-${tube}-${lane}-${station}`
         const positions = roadArrow(laneInfo.direction === 1 ? 0 : 1).flatMap(([along, lateral]) => {
           const point = tunnelPoint(survey, tube, station + along!, lane + lateral!, 0.26)
           return [point.x, point.y, point.z]
@@ -262,11 +285,38 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
       }
     }
 
-    // 2. 车道分界虚线
+    // 2. 车道分界线：隧道内（含洞口段）按规范禁止变道超车，统一绘连续白色实线；洞外引道绘标准虚线
     const laneCount = survey.project?.bores[tube]?.lanes.length ?? 2
-    for (let station = -startApproach; station < survey.length + endApproach; station += 12) {
-      for (let i = 1; i < laneCount; i++) {
-        addBox(`lane-${tube}-${station}-${i}`, tube, station + 2, -4.3 + (i * 8.6) / laneCount, 0.235, 4, 0.15, 0.025, roadPaint)
+    const tunnelSolidStart = -PORTAL_EXTENSION
+    const tunnelSolidEnd = survey.length + PORTAL_EXTENSION
+    const solidStep = survey.isCurved ? 4 : 12
+    for (let i = 1; i < laneCount; i++) {
+      const laneY = -4.3 + (i * 8.6) / laneCount
+      // 起点洞外引道虚线
+      for (let s = -startApproach; s + 4 <= tunnelSolidStart; s += 12) {
+        addBox(`lane-${tube}-pre-${s}-${i}`, tube, s + 2, laneY, 0.235, 4, 0.15, 0.025, roadPaint)
+      }
+      // 洞内全段连续实线（禁止超车变更车道；弯道小步长微重叠无缝衔接）
+      for (let s = tunnelSolidStart; s < tunnelSolidEnd; s += solidStep) {
+        const extent = Math.min(solidStep, tunnelSolidEnd - s)
+        addBox(
+          `lane-${tube}-solid-${s}-${i}`,
+          tube,
+          s + extent / 2,
+          laneY,
+          0.235,
+          extent + 0.04,
+          0.15,
+          0.025,
+          roadPaint,
+        )
+      }
+      // 终点洞外引道虚线
+      for (let s = tunnelSolidEnd + 4; s < survey.length + endApproach; s += 12) {
+        const dashLen = Math.min(4, survey.length + endApproach - s)
+        if (dashLen >= 1) {
+          addBox(`lane-${tube}-post-${s}-${i}`, tube, s + dashLen / 2, laneY, 0.235, dashLen, 0.15, 0.025, roadPaint)
+        }
       }
     }
 
@@ -288,11 +338,12 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
           : [[-startApproach, survey.length + endApproach]]
 
       const cutouts: Array<[number, number]> = sideBays.map(b => [b.start, b.end])
+      const edgeStep = survey.isCurved ? 4 : 12
       for (const [baseA, baseB] of baseIntervals) {
         for (const [a, b] of subtractIntervals(baseA, baseB, cutouts)) {
-          for (let s = a; s < b; s += 12) {
-            const extent = Math.min(12, b - s)
-            addBox(`edge-${tube}-${side}-${s}`, tube, s + extent / 2, side * 4.35, 0.25, extent, 0.14, 0.025, roadPaint)
+          for (let s = a; s < b; s += edgeStep) {
+            const extent = Math.min(edgeStep, b - s)
+            addBox(`edge-${tube}-${side}-${s}`, tube, s + extent / 2, side * 4.35, 0.25, extent + 0.04, 0.14, 0.025, roadPaint)
           }
         }
       }
@@ -305,23 +356,27 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
         for (let s = bay.flatStart + 2; s < bay.flatEnd; s += 4) {
           addBox(`bay-edge-${bay.id}-${s}`, tube, s, side * outerLineY, 0.245, 3.8, 0.14, 0.025, roadPaint)
         }
-        viewer.entities.add({
-          id: `studio-facility:${bay.id}:label`,
-          name: bay.name,
-          position: tunnelPoint(survey, tube, bay.center, side * (4.6 + bay.width * 0.55), 3.6),
-          label: {
-            text: `P ${bay.name}`,
-            font: '13px sans-serif',
-            fillColor: Color.WHITE,
-            showBackground: true,
-            backgroundColor: Color.fromCssColorString('#0d63c4'),
-            backgroundPadding: new Cartesian2(8, 5),
-            verticalOrigin: VerticalOrigin.BOTTOM,
-            pixelOffset: new Cartesian2(0, -8),
-            eyeOffset: new Cartesian3(0, 0, -0.6),
-            distanceDisplayCondition: new DistanceDisplayCondition(0, 140),
-          },
-        })
+        if (!skipFacilityLabels) {
+          trackEntity(
+            viewer.entities.add({
+              id: `${idPrefix}studio-facility:${bay.id}:label`,
+              name: bay.name,
+              position: tunnelPoint(survey, tube, bay.center, side * (4.6 + bay.width * 0.55), 3.6),
+              label: {
+                text: `P ${bay.name}`,
+                font: '13px sans-serif',
+                fillColor: Color.WHITE,
+                showBackground: true,
+                backgroundColor: Color.fromCssColorString('#0d63c4'),
+                backgroundPadding: new Cartesian2(8, 5),
+                verticalOrigin: VerticalOrigin.BOTTOM,
+                pixelOffset: new Cartesian2(0, -8),
+                eyeOffset: new Cartesian3(0, 0, -0.6),
+                distanceDisplayCondition: new DistanceDisplayCondition(0, 140),
+              },
+            }),
+          )
+        }
       }
 
       const stations = studioProjectStations(doc, survey, tube)
@@ -351,20 +406,77 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
           return tunnelPoint(survey, tube, station, side * (y! + width - lift * 0.6), z! + lift * 1.5)
         })
         trays.push(
-          viewer.entities.add({
-            polylineVolume: {
-              positions: path,
-              cornerType: CornerType.MITERED,
-              shape: [
-                new Cartesian2(-w! / 2, -h! / 2),
-                new Cartesian2(w! / 2, -h! / 2),
-                new Cartesian2(w! / 2, h! / 2),
-                new Cartesian2(-w! / 2, h! / 2),
-              ],
-              material: Color.fromCssColorString('#63736b'),
-            },
-          }),
+          trackEntity(
+            viewer.entities.add({
+              polylineVolume: {
+                positions: path,
+                cornerType: CornerType.MITERED,
+                shape: [
+                  new Cartesian2(-w! / 2, -h! / 2),
+                  new Cartesian2(w! / 2, -h! / 2),
+                  new Cartesian2(w! / 2, h! / 2),
+                  new Cartesian2(-w! / 2, h! / 2),
+                ],
+                material: Color.fromCssColorString('#63736b'),
+              },
+            }),
+          ),
         )
+      }
+
+      // 3.5 洞外自由引道镀锌波形梁金属护栏（严格沿道路中线与弯道切线贴合，自动避让洞外联络通道）
+      const outsideCutouts: Array<[number, number]> = []
+      if (side === innerSide) {
+        if (accessEnabled) {
+          outsideCutouts.push(
+            [-PORTAL_EXTENSION + accessStart - 1, -PORTAL_EXTENSION + accessEnd + 1],
+            [survey.length + PORTAL_EXTENSION - accessEnd - 1, survey.length + PORTAL_EXTENSION - accessStart + 1],
+          )
+        }
+        for (const cp of doc.facilities) {
+          if (!cp.visible || cp.type !== 'connecting_passage' || cp.placement !== 'portal_outside') continue
+          const centerS =
+            cp.portalEnd === 'start'
+              ? -PORTAL_EXTENSION - cp.station
+              : survey.length + PORTAL_EXTENSION + cp.station
+          outsideCutouts.push([centerS - cp.length / 2 - 1.5, centerS + cp.length / 2 + 1.5])
+        }
+      }
+
+      const approachSpans: Array<[number, number]> = []
+      if (startApproach > PORTAL_EXTENSION + 6) {
+        approachSpans.push([-startApproach + 1, -PORTAL_EXTENSION - 2.4])
+      }
+      if (endApproach > PORTAL_EXTENSION + 6) {
+        approachSpans.push([survey.length + PORTAL_EXTENSION + 2.4, survey.length + endApproach - 1])
+      }
+
+      const guardrailY = side * 5.12
+      const postY = side * 5.26
+      const reflectorColor = side === outerSide ? '#f5b82e' : '#f1f5f9'
+
+      for (const [spanA, spanB] of approachSpans) {
+        for (const [segA, segB] of subtractIntervals(spanA, spanB, outsideCutouts)) {
+          if (segB - segA < 2) continue
+          // 镀锌双波护栏板（上波 + 凹槽阴影 + 下波，4m 分段紧密贴合弯道）
+          for (let s = segA; s < segB; s += 4) {
+            const segLen = Math.min(4, segB - s)
+            const midS = s + segLen * 0.5
+            addBox(`guard-top-${tube}-${side}-${s}`, tube, midS, guardrailY, 0.88, segLen + 0.04, 0.08, 0.11, '#c3ccd4')
+            addBox(`guard-mid-${tube}-${side}-${s}`, tube, midS, guardrailY + side * 0.02, 0.77, segLen + 0.04, 0.06, 0.09, '#8b959e')
+            addBox(`guard-bot-${tube}-${side}-${s}`, tube, midS, guardrailY, 0.66, segLen + 0.04, 0.08, 0.11, '#b6c0c9')
+          }
+          // 镀锌工字钢立柱（每 4m 一根）+ 顶部反光轮廓标（每 8m 一处）
+          let postIndex = 0
+          for (let s = segA + 0.5; s <= segB - 0.3; s += 4) {
+            addBox(`guard-post-${tube}-${side}-${s}`, tube, s, postY, 0.54, 0.12, 0.14, 0.78, '#7d8893')
+            addBox(`guard-blk-${tube}-${side}-${s}`, tube, s, side * 5.19, 0.77, 0.14, 0.14, 0.24, '#9aa5af')
+            if (postIndex % 2 === 0) {
+              addBox(`guard-ref-${tube}-${side}-${s}`, tube, s, postY, 0.99, 0.09, 0.09, 0.11, reflectorColor)
+            }
+            postIndex++
+          }
+        }
       }
     }
   }
@@ -396,16 +508,18 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
       }
       shape.push(new Cartesian2(-w, 0.2))
 
-      const entity = viewer.entities.add({
-        id: `studio-facility:${id}:body`,
-        name,
-        polylineVolume: {
-          positions: [a, b],
-          cornerType: CornerType.MITERED,
-          shape,
-          material: Color.fromCssColorString('#647180'),
-        },
-      })
+      const entity = trackEntity(
+        viewer.entities.add({
+          id: `${idPrefix}studio-facility:${id}:body`,
+          name,
+          polylineVolume: {
+            positions: [a, b],
+            cornerType: CornerType.MITERED,
+            shape,
+            material: Color.fromCssColorString('#647180'),
+          },
+        }),
+      )
       crossWalls.push({ entity, station })
 
       // 通道沥青地面：与主隧道地面（z = 0.2）齐平（0.21 防闪烁），使用同一套 asphalt PBR 贴图与 4m UV
@@ -431,25 +545,29 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
       const minSignZ = kind === 'vehicle' ? 5.85 : 3.55
       const signZ = Math.max(h + archRise + 0.45, minSignZ) + heightOffset
       const signLateralAbs = kind === 'vehicle' ? 4.35 : 4.65
-      for (const tube of boreIndices(survey)) {
-        const signSide = studioBoreInnerSide(survey, tube)
-        viewer.entities.add({
-          id: `studio-facility:${id}:sign:${tube}`,
-          name,
-          position: tunnelPoint(survey, tube, station, signSide * signLateralAbs + lateralOffset, signZ),
-          label: {
-            text: labelText,
-            font: '13px sans-serif',
-            fillColor: Color.WHITE,
-            showBackground: true,
-            backgroundColor: Color.fromCssColorString(labelColor),
-            backgroundPadding: new Cartesian2(8, 5),
-            verticalOrigin: VerticalOrigin.BOTTOM,
-            pixelOffset: new Cartesian2(0, -8),
-            eyeOffset: new Cartesian3(0, 0, -0.6),
-            distanceDisplayCondition: new DistanceDisplayCondition(0, 120),
-          },
-        })
+      if (!skipFacilityLabels) {
+        for (const tube of boreIndices(survey)) {
+          const signSide = studioBoreInnerSide(survey, tube)
+          trackEntity(
+            viewer.entities.add({
+              id: `${idPrefix}studio-facility:${id}:sign:${tube}`,
+              name,
+              position: tunnelPoint(survey, tube, station, signSide * signLateralAbs + lateralOffset, signZ),
+              label: {
+                text: labelText,
+                font: '13px sans-serif',
+                fillColor: Color.WHITE,
+                showBackground: true,
+                backgroundColor: Color.fromCssColorString(labelColor),
+                backgroundPadding: new Cartesian2(8, 5),
+                verticalOrigin: VerticalOrigin.BOTTOM,
+                pixelOffset: new Cartesian2(0, -8),
+                eyeOffset: new Cartesian3(0, 0, -0.6),
+                distanceDisplayCondition: new DistanceDisplayCondition(0, 120),
+              },
+            }),
+          )
+        }
       }
     })
 
@@ -482,38 +600,44 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
           const lineStation = station + side * (cp.length / 2 - 0.5)
           const lp0 = tunnelPoint(survey, 0, lineStation, latOffset + 4.2, 0.32 + hOffset)
           const lp1 = tunnelPoint(survey, 1, lineStation, latOffset - 4.2, 0.32 + hOffset)
-          viewer.entities.add({
-            id: `studio-facility:${cp.id}:line:${side}`,
-            polyline: {
-              positions: [lp0, lp1],
-              width: 3,
-              material: Color.fromCssColorString('#ffd147'),
-            },
-          })
+          trackEntity(
+            viewer.entities.add({
+              id: `${idPrefix}studio-facility:${cp.id}:line:${side}`,
+              polyline: {
+                positions: [lp0, lp1],
+                width: 3,
+                material: Color.fromCssColorString('#ffd147'),
+              },
+            }),
+          )
         }
       }
 
-      viewer.entities.add({
-        id: `studio-facility:${cp.id}:label`,
-        name: cp.name,
-        position: Cartesian3.midpoint(
-          tunnelPoint(survey, 0, station, latOffset, 3.6 + hOffset),
-          tunnelPoint(survey, 1, station, latOffset, 3.6 + hOffset),
-          new Cartesian3(),
-        ),
-        label: {
-          text: cp.name,
-          font: '13px sans-serif',
-          fillColor: Color.WHITE,
-          showBackground: true,
-          backgroundColor: Color.fromCssColorString('#1f5f9e'),
-          backgroundPadding: new Cartesian2(8, 5),
-          verticalOrigin: VerticalOrigin.BOTTOM,
-          pixelOffset: new Cartesian2(0, -8),
-          eyeOffset: new Cartesian3(0, 0, -0.6),
-          distanceDisplayCondition: new DistanceDisplayCondition(0, 180),
-        },
-      })
+      if (!skipFacilityLabels) {
+        trackEntity(
+          viewer.entities.add({
+            id: `${idPrefix}studio-facility:${cp.id}:label`,
+            name: cp.name,
+            position: Cartesian3.midpoint(
+              tunnelPoint(survey, 0, station, latOffset, 3.6 + hOffset),
+              tunnelPoint(survey, 1, station, latOffset, 3.6 + hOffset),
+              new Cartesian3(),
+            ),
+            label: {
+              text: cp.name,
+              font: '13px sans-serif',
+              fillColor: Color.WHITE,
+              showBackground: true,
+              backgroundColor: Color.fromCssColorString('#1f5f9e'),
+              backgroundPadding: new Cartesian2(8, 5),
+              verticalOrigin: VerticalOrigin.BOTTOM,
+              pixelOffset: new Cartesian2(0, -8),
+              eyeOffset: new Cartesian3(0, 0, -0.6),
+              distanceDisplayCondition: new DistanceDisplayCondition(0, 180),
+            },
+          }),
+        )
+      }
     }
   }
 
@@ -524,6 +648,7 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
       asynchronous: false,
     }),
   )
+  createdPrimitives.push(primitive)
 
   let state = initialSystems
   function update(next: SystemsState): void {
@@ -531,7 +656,8 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
     if (!primitive.ready) return
     for (const surface of surfaces) {
       const { id, station, tube, color } = surface
-      if (isRoadMarking(id)) {
+      const rawId = idPrefix && id.startsWith(idPrefix) ? id.slice(idPrefix.length) : id
+      if (isRoadMarking(rawId)) {
         primitive.getGeometryInstanceAttributes(id).color = ColorGeometryInstanceAttribute.toValue(Color.WHITE)
         continue
       }
@@ -574,7 +700,24 @@ export function addStudioTunnelDetails(viewer: Viewer, survey: TunnelSurvey, doc
   })
 
   return {
-    dispose: remove,
+    dispose() {
+      remove()
+      if (!viewer.isDestroyed()) {
+        for (const prim of createdPrimitives) {
+          if (viewer.scene.primitives.contains(prim)) {
+            viewer.scene.primitives.remove(prim)
+          }
+        }
+        for (const ent of createdEntities) {
+          viewer.entities.remove(ent)
+        }
+      }
+    },
+    setVisible(visible: boolean) {
+      for (const prim of createdPrimitives) prim.show = visible
+      for (const ent of createdEntities) ent.show = visible
+      viewer.scene.requestRender()
+    },
     setLighting: update,
     // 关闭隧道主墙体时保留横洞墙体独立可见，横洞显隐由自身设施开关独立控制
     setWallsVisible(_visible: boolean) {

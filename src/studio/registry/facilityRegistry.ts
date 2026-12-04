@@ -78,7 +78,7 @@ export const FACILITY_REGISTRY: Record<FacilityType, FacilityDescriptor> = {
     category: 'passage',
     description: '连接双洞的人行应急疏散通道。',
     createDefault: (tunnel, count) => {
-      const len = Math.max(200, computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint).horizontalLength)
+      const len = Math.max(200, computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints).horizontalLength)
       const span = tunnel.bores.length >= 2
         ? Math.max(4, Math.round(Math.abs(tunnel.bores[1]!.lateralOffset - tunnel.bores[0]!.lateralOffset) - 11))
         : 12
@@ -113,7 +113,7 @@ export const FACILITY_REGISTRY: Record<FacilityType, FacilityDescriptor> = {
     category: 'passage',
     description: '供救援与应急车辆掉头转换的双洞车行通道，支持正交/斜交角度。',
     createDefault: (tunnel, count) => {
-      const len = Math.max(200, computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint).horizontalLength)
+      const len = Math.max(200, computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints).horizontalLength)
       const span = tunnel.bores.length >= 2
         ? Math.max(4, Math.round(Math.abs(tunnel.bores[1]!.lateralOffset - tunnel.bores[0]!.lateralOffset) - 11))
         : 12
@@ -177,7 +177,7 @@ export const FACILITY_REGISTRY: Record<FacilityType, FacilityDescriptor> = {
     category: 'roadside',
     description: '洞内加宽型紧急停车带，包含渐变段、停靠段与 P 字引导标志。',
     createDefault: (tunnel, count) => {
-      const len = Math.max(200, computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint).horizontalLength)
+      const len = Math.max(200, computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints).horizontalLength)
       return {
         id: createId('bay'),
         type: 'parking_bay',

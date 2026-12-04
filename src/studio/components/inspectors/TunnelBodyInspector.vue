@@ -1,24 +1,44 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { TunnelBodyConfig, TunnelBoreConfig } from '../../schema/tunnelSchema'
+import type {
+  CenterlineControlPoint,
+  GeoPoint,
+  TunnelBodyConfig,
+  TunnelBoreConfig,
+  TunnelWallConfig,
+} from '../../schema/tunnelSchema'
 import StudioIcon from '../StudioIcon.vue'
 import {
-  computeAlignmentMetrics,
   computeEndPointFromVector,
+  computeTunnelAlignmentMetrics,
   formatChainage,
+  getBoreDirectionLabel,
   parseChainage,
   type TunnelAlignmentMetrics,
 } from '../../geometry/alignmentMath'
+import {
+  createMidpointControlPoint,
+  parseCenterlinePointsText,
+  type CenterlinePresetKind,
+} from '../../geometry/centerlineMath'
+import type { CenterlinePointKey } from '../../engine/studioCenterlineEditor'
 
 const props = defineProps<{
   tunnel: TunnelBodyConfig
+  wall: TunnelWallConfig
   alignment: TunnelAlignmentMetrics
-  samplingTerrain?: boolean
+  centerlineEditVisible?: boolean
+  selectedControlPointKey?: CenterlinePointKey | null
 }>()
 
 const emit = defineEmits<{
   applyTunnel: [nextTunnel: TunnelBodyConfig]
-  sampleTerrain: []
+  updateWall: [patch: Partial<TunnelWallConfig>]
+  swapDirections: []
+  applyPreset: [preset: CenterlinePresetKind]
+  toggleCenterlineEdit: []
+  focusControlPoint: [key: CenterlinePointKey, point: GeoPoint]
+  importCenterline: [points: GeoPoint[]]
 }>()
 
 function cloneTunnel(src: TunnelBodyConfig): TunnelBodyConfig {
@@ -28,9 +48,16 @@ function cloneTunnel(src: TunnelBodyConfig): TunnelBodyConfig {
 const draftTunnel = ref<TunnelBodyConfig>(cloneTunnel(props.tunnel))
 const boreChainageInputs = ref<Record<string, string>>({})
 const boreChainageErrors = ref<Record<string, string>>({})
+const showBatchImport = ref(false)
+const batchImportText = ref('')
+const batchImportError = ref('')
 
 function syncDraftFromProps(src: TunnelBodyConfig): void {
-  draftTunnel.value = cloneTunnel(src)
+  const cloned = cloneTunnel(src)
+  if (!Array.isArray(cloned.controlPoints)) {
+    cloned.controlPoints = []
+  }
+  draftTunnel.value = cloned
   const nextInputs: Record<string, string> = {}
   for (const b of src.bores) {
     nextInputs[b.id] = formatChainage(b.startChainage)
@@ -47,9 +74,77 @@ watch(
   { deep: true, immediate: true },
 )
 
-const draftAlignment = computed(() =>
-  computeAlignmentMetrics(draftTunnel.value.startPoint, draftTunnel.value.endPoint),
-)
+const draftAlignment = computed(() => computeTunnelAlignmentMetrics(draftTunnel.value))
+
+const draftControlPoints = computed(() => draftTunnel.value.controlPoints ?? [])
+
+const minRadiusWarning = computed(() => {
+  const r = draftAlignment.value.minCurveRadius
+  if (!Number.isFinite(r)) return ''
+  const maxOff = draftTunnel.value.bores.reduce((acc, b) => Math.max(acc, Math.abs(b.lateralOffset)), 12)
+  const safeMin = Math.max(80, maxOff * 3.5)
+  if (r < safeMin) return `急弯风险：当前最小半径 ${r} m < ${Math.round(safeMin)} m，建议拉缓控制点`
+  if (r < 250) return `注意：最小弯曲半径 ${r} m，小于常规 80km/h 公路隧道建议值（250 m）`
+  return ''
+})
+
+function updateDraftControlPoint(id: string, patch: Partial<CenterlineControlPoint>): void {
+  draftTunnel.value = {
+    ...draftTunnel.value,
+    controlPoints: (draftTunnel.value.controlPoints ?? []).map(cp =>
+      cp.id === id ? { ...cp, ...patch } : cp,
+    ),
+  }
+}
+
+function addDraftControlPoint(): void {
+  const list = draftTunnel.value.controlPoints ?? []
+  const lastBeforeEnd = list.length > 0 ? list[list.length - 1]! : draftTunnel.value.startPoint
+  const created = createMidpointControlPoint(
+    lastBeforeEnd,
+    draftTunnel.value.endPoint,
+    list.length + 1,
+    list.length % 2 === 0 ? 32 : -32,
+  )
+  draftTunnel.value = {
+    ...draftTunnel.value,
+    controlPoints: [...list, created],
+  }
+}
+
+function removeDraftControlPoint(id: string): void {
+  draftTunnel.value = {
+    ...draftTunnel.value,
+    controlPoints: (draftTunnel.value.controlPoints ?? []).filter(cp => cp.id !== id),
+  }
+}
+
+function moveDraftControlPointOrder(index: number, delta: -1 | 1): void {
+  const list = [...(draftTunnel.value.controlPoints ?? [])]
+  const nextIndex = index + delta
+  if (nextIndex < 0 || nextIndex >= list.length) return
+  const [moved] = list.splice(index, 1)
+  list.splice(nextIndex, 0, moved!)
+  draftTunnel.value = {
+    ...draftTunnel.value,
+    controlPoints: list,
+  }
+}
+
+function handleBatchImport(): void {
+  batchImportError.value = ''
+  const points = parseCenterlinePointsText(
+    batchImportText.value,
+    draftTunnel.value.startPoint.elevation,
+  )
+  if (points.length < 2) {
+    batchImportError.value = '至少需要 2 行有效坐标（格式：经度,纬度,高程，如 103.560000,30.910000,700）'
+    return
+  }
+  emit('importCenterline', points)
+  batchImportText.value = ''
+  showBatchImport.value = false
+}
 
 const hasChainageErrors = computed(() => Object.keys(boreChainageErrors.value).length > 0)
 
@@ -161,20 +256,63 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       </div>
     </section>
 
-    <!-- 各洞口门头独立题字 -->
+    <!-- 隧道墙体与衬砌（实时生效） -->
     <section class="twin-card p-3 space-y-3">
-      <div class="flex items-center justify-between">
+      <div class="flex items-center justify-between gap-2">
+        <div class="studio-section-head studio-section-head--inline">
+          <StudioIcon name="wall" :size="13" />
+          <h3 class="twin-section-title">隧道墙体与衬砌</h3>
+        </div>
+        <el-switch
+          size="small"
+          :model-value="props.wall.visible"
+          active-text="显示墙体"
+          @update:model-value="(value: unknown) => emit('updateWall', { visible: Boolean(value) })"
+        />
+      </div>
+
+      <div class="space-y-1">
+        <div class="flex items-center justify-between text-[11.5px] text-twin-muted">
+          <span>墙体不透明度（半透明透视内部）</span>
+          <span class="tabular">{{ Math.round(props.wall.opacity * 100) }}%</span>
+        </div>
+        <el-slider
+          size="small"
+          :min="0.15"
+          :max="1"
+          :step="0.05"
+          :model-value="props.wall.opacity"
+          @update:model-value="(value: unknown) => asNum(value, opacity => emit('updateWall', { opacity }))"
+        />
+      </div>
+    </section>
+
+    <!-- 各洞口门头题字与行车方向 -->
+    <section class="twin-card p-3 space-y-3">
+      <div class="flex items-center justify-between gap-2">
         <div class="studio-section-head studio-section-head--inline">
           <StudioIcon name="portal-sign" :size="13" />
           <h3 class="twin-section-title">各洞口门头题字</h3>
         </div>
-        <div class="flex items-center gap-1.5">
-          <span class="text-[11px] text-twin-muted">字色</span>
-          <el-color-picker
-            size="small"
-            :model-value="draftTunnel.portalArch.textColor"
-            @update:model-value="(value: unknown) => value && updateDraftArch({ textColor: String(value) })"
-          />
+        <div class="flex items-center gap-2">
+          <button
+            v-if="draftTunnel.bores.length >= 2"
+            type="button"
+            class="px-2 py-1 rounded-[6px] border border-solid border-[#f0b15b]/45 bg-[#f0b15b]/14 hover:bg-[#f0b15b]/25 text-[#fbd49d] text-[11px] font-600 cursor-pointer transition flex items-center gap-1"
+            title="一键互换双洞上下行行车方向"
+            @click="emit('swapDirections')"
+          >
+            <StudioIcon name="swap" :size="11" />
+            <span>互换上下行</span>
+          </button>
+          <div class="flex items-center gap-1">
+            <span class="text-[11px] text-twin-muted">字色</span>
+            <el-color-picker
+              size="small"
+              :model-value="draftTunnel.portalArch.textColor"
+              @update:model-value="(value: unknown) => value && updateDraftArch({ textColor: String(value) })"
+            />
+          </div>
         </div>
       </div>
 
@@ -183,7 +321,12 @@ function asNum(value: unknown, cb: (num: number) => void): void {
         :key="bore.id"
         class="p-2.5 rounded-[8px] bg-white/4 border border-solid border-white/10 space-y-2"
       >
-        <div class="text-[12px] font-600 text-twin-accent">{{ bore.name }}</div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[12px] font-600 text-twin-accent">{{ bore.name }}</span>
+          <span class="px-1.5 py-0.5 rounded bg-white/8 text-[10.5px] text-twin-muted">
+            {{ getBoreDirectionLabel(bore.direction) }} · {{ bore.laneCount }}车道
+          </span>
+        </div>
         <div class="space-y-1">
           <label class="text-[11px] text-twin-muted block">起点洞口文字（留空跟随主名称）</label>
           <el-input
@@ -228,22 +371,233 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       </div>
     </section>
 
-    <!-- 起止经纬度与高程 -->
+    <!-- 弯曲中线与控制点 -->
     <section class="twin-card p-3 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
         <div class="studio-section-head studio-section-head--inline">
-          <StudioIcon name="globe" :size="13" />
-          <h3 class="twin-section-title">隧道起止经纬度</h3>
+          <StudioIcon name="ruler" :size="13" />
+          <h3 class="twin-section-title">弯曲中线与控制点</h3>
         </div>
+        <span
+          class="px-1.5 py-0.5 rounded text-[10px] font-600 shrink-0"
+          :class="
+            draftAlignment.isCurved
+              ? 'bg-[#0f3a2c] text-[#7ef2d4]'
+              : 'bg-white/8 text-twin-muted'
+          "
+        >
+          {{ draftAlignment.isCurved ? `弯曲 · ${draftControlPoints.length} 点` : '直线中线' }}
+        </span>
+      </div>
+
+      <!-- 一键弯道预设 + 3D 视口控制点交互编辑 -->
+      <div class="grid grid-cols-3 gap-1.5">
         <button
           type="button"
-          class="px-2 py-1 rounded-[6px] border border-solid border-[#4ea8ff]/45 bg-[#2b74ff]/16 hover:bg-[#2b74ff]/28 text-[#8ec0ff] text-[11px] font-600 cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed"
-          :disabled="samplingTerrain"
-          title="采样当前起终点经纬度的实景地形高程并自动回填"
-          @click="emit('sampleTerrain')"
+          class="px-2 py-1.5 rounded-[6px] border border-solid text-[11px] font-500 cursor-pointer transition"
+          :class="
+            !draftAlignment.isCurved
+              ? 'border-[#4ea8ff]/65 bg-[#2b74ff]/22 text-white'
+              : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10 hover:text-twin-text'
+          "
+          @click="emit('applyPreset', 'straight')"
         >
-          {{ samplingTerrain ? '采样中…' : '对齐地形高程' }}
+          直线
         </button>
+        <button
+          type="button"
+          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-[#38e8c6]/16 hover:border-[#38e8c6]/50 text-[11px] text-twin-text font-500 cursor-pointer transition"
+          @click="emit('applyPreset', 'gentle_arc')"
+        >
+          平缓单弯
+        </button>
+        <button
+          type="button"
+          class="px-2 py-1.5 rounded-[6px] border border-solid border-white/12 bg-white/4 hover:bg-[#38e8c6]/16 hover:border-[#38e8c6]/50 text-[11px] text-twin-text font-500 cursor-pointer transition"
+          @click="emit('applyPreset', 's_curve')"
+        >
+          S 形弯道
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="w-full px-2.5 py-1.5 rounded-[7px] border border-solid text-[11.5px] font-600 cursor-pointer transition flex items-center justify-center gap-1.5"
+        :class="
+          props.centerlineEditVisible
+            ? 'border-[#38e8c6]/60 bg-[#0d3540] text-[#9bf6ea]'
+            : 'border-[#4ea8ff]/40 bg-[#2b74ff]/14 hover:bg-[#2b74ff]/24 text-[#9cc8ff]'
+        "
+        @click="emit('toggleCenterlineEdit')"
+      >
+        <span
+          class="w-1.5 h-1.5 rounded-full shrink-0"
+          :class="props.centerlineEditVisible ? 'bg-[#38e8c6]' : 'bg-[#6ca4ff]'"
+          aria-hidden="true"
+        />
+        <span>{{ props.centerlineEditVisible ? '正在 3D 视口编辑弯道控制点（点击关闭）' : '在 3D 视口中直接拖拽掰弯中线' }}</span>
+      </button>
+
+      <div class="text-[11px] text-twin-sub tabular flex flex-wrap gap-x-2.5 gap-y-0.5">
+        <span>曲线长：{{ draftAlignment.horizontalLength }} m</span>
+        <span>
+          最小半径：{{ Number.isFinite(draftAlignment.minCurveRadius) ? `${draftAlignment.minCurveRadius} m` : '∞（直线）' }}
+        </span>
+        <span v-if="draftAlignment.isCurved">
+          方位：{{ draftAlignment.headingDeg }}° → {{ draftAlignment.endHeadingDeg }}°
+        </span>
+      </div>
+
+      <div
+        v-if="minRadiusWarning"
+        class="px-2.5 py-1.5 rounded-[6px] bg-[#361e12] border border-solid border-[#f59e0b]/45 text-[11px] text-[#fcd38d]"
+      >
+        {{ minRadiusWarning }}
+      </div>
+
+      <!-- 中间控制点列表 -->
+      <div v-if="draftControlPoints.length > 0" class="space-y-2 pt-0.5">
+        <div
+          v-for="(cp, idx) in draftControlPoints"
+          :key="cp.id"
+          class="p-2 rounded-[7px] border border-solid space-y-1.5 transition"
+          :class="
+            props.selectedControlPointKey === cp.id
+              ? 'bg-[#38e8c6]/12 border-[#38e8c6]/55'
+              : 'bg-white/4 border-white/10'
+          "
+        >
+          <div class="flex items-center justify-between gap-1.5">
+            <button
+              type="button"
+              class="px-1.5 py-0.5 rounded bg-[#38e8c6]/16 hover:bg-[#38e8c6]/28 border-0 text-[11px] font-600 text-[#8ef7e0] cursor-pointer"
+              title="定位并选中此控制点进行 3D 拖拽"
+              @click="emit('focusControlPoint', cp.id, cp)"
+            >
+              P{{ idx + 1 }} · {{ cp.label || '弯道控制点' }}
+            </button>
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[10px] text-twin-muted hover:text-white cursor-pointer disabled:opacity-35"
+                :disabled="idx === 0"
+                title="上移"
+                @click="moveDraftControlPointOrder(idx, -1)"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                class="px-1.5 py-0.5 rounded bg-white/6 hover:bg-white/14 border-0 text-[10px] text-twin-muted hover:text-white cursor-pointer disabled:opacity-35"
+                :disabled="idx === draftControlPoints.length - 1"
+                title="下移"
+                @click="moveDraftControlPointOrder(idx, 1)"
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                class="px-1.5 py-0.5 rounded bg-[#ff5b57]/16 hover:bg-[#ff5b57]/30 border-0 text-[10px] text-[#ff9f9c] cursor-pointer"
+                title="删除此控制点"
+                @click="removeDraftControlPoint(cp.id)"
+              >
+                删
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-1.5">
+            <div class="space-y-0.5">
+              <label class="text-[10px] text-twin-muted block">经度</label>
+              <el-input-number
+                size="small"
+                class="w-full"
+                :precision="6"
+                :step="0.0002"
+                :min="-180"
+                :max="180"
+                :controls="false"
+                :model-value="cp.longitude"
+                @update:model-value="(value: unknown) => asNum(value, longitude => updateDraftControlPoint(cp.id, { longitude }))"
+              />
+            </div>
+            <div class="space-y-0.5">
+              <label class="text-[10px] text-twin-muted block">纬度</label>
+              <el-input-number
+                size="small"
+                class="w-full"
+                :precision="6"
+                :step="0.0002"
+                :min="-85"
+                :max="85"
+                :controls="false"
+                :model-value="cp.latitude"
+                @update:model-value="(value: unknown) => asNum(value, latitude => updateDraftControlPoint(cp.id, { latitude }))"
+              />
+            </div>
+            <div class="space-y-0.5">
+              <label class="text-[10px] text-twin-muted block">高程(m)</label>
+              <el-input-number
+                size="small"
+                class="w-full"
+                :precision="2"
+                :step="1"
+                :min="-500"
+                :max="8000"
+                :controls="false"
+                :model-value="cp.elevation"
+                @update:model-value="(value: unknown) => asNum(value, elevation => updateDraftControlPoint(cp.id, { elevation }))"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 pt-0.5">
+        <button
+          type="button"
+          class="flex-1 px-2 py-1.5 rounded-[6px] border border-dashed border-[#38e8c6]/45 bg-[#38e8c6]/8 hover:bg-[#38e8c6]/16 text-[#8ef7e0] text-[11px] font-600 cursor-pointer transition"
+          @click="addDraftControlPoint"
+        >
+          + 添加中间控制点
+        </button>
+        <button
+          type="button"
+          class="px-2.5 py-1.5 rounded-[6px] border border-solid border-white/14 bg-white/5 hover:bg-white/12 text-twin-muted hover:text-twin-text text-[11px] cursor-pointer transition"
+          @click="showBatchImport = !showBatchImport"
+        >
+          {{ showBatchImport ? '收起导入' : '导入坐标' }}
+        </button>
+      </div>
+
+      <!-- 批量导入里程桩坐标 -->
+      <div v-if="showBatchImport" class="p-2 rounded-[7px] bg-black/25 border border-solid border-white/10 space-y-1.5">
+        <div class="text-[10.5px] text-twin-muted">
+          粘贴里程桩坐标（每行「经度,纬度,高程」，首尾为起终点，中间自动作为弯道控制点）：
+        </div>
+        <el-input
+          v-model="batchImportText"
+          type="textarea"
+          :rows="4"
+          size="small"
+          placeholder="103.560000,30.910000,700&#10;103.564200,30.910450,704&#10;103.568400,30.909650,708&#10;103.572550,30.910000,700"
+        />
+        <div v-if="batchImportError" class="text-[10.5px] text-[#ff8f80]">
+          {{ batchImportError }}
+        </div>
+        <div class="flex justify-end">
+          <el-button size="small" type="primary" @click="handleBatchImport">
+            解析并生成弯曲隧道
+          </el-button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 起止经纬度与高程 -->
+    <section class="twin-card p-3 space-y-2.5">
+      <div class="studio-section-head">
+        <StudioIcon name="globe" :size="13" />
+        <h3 class="twin-section-title">隧道起止经纬度</h3>
       </div>
 
       <div class="text-[11px] font-600 text-twin-accent">开始坐标（起点洞口）</div>
@@ -386,7 +740,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
         </div>
       </div>
       <div class="text-[11px] text-twin-sub tabular">
-        空间斜距：{{ draftAlignment.slopeLength }} m · 高差：{{ draftAlignment.elevationDelta }} m
+        空间斜距：{{ draftAlignment.slopeLength }} m · 高差：{{ draftAlignment.elevationDelta }} m · 最大纵坡：{{ draftAlignment.maxAbsGradePercent }}%
       </div>
 
       <div class="pt-2 border-t border-solid border-white/10 grid grid-cols-2 gap-2">

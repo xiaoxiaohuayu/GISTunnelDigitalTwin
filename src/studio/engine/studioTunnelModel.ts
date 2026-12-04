@@ -69,9 +69,9 @@ function clearStaleContactOcclusionStage(viewer: Viewer): void {
 }
 
 /**
- * 构建与隧道底板完全共面（z = -0.02 m，沿纵坡贴合）的程序化 CAD 参考网格地面：
+ * 构建与隧道底板完全共面（z = -0.02 m，沿弯曲中线与纵坡贴合）的程序化 CAD 参考网格地面：
  * - 次网格 5 m、主网格 25 m，边缘径向柔和淡出；
- * - 隐藏山体时替代远处卫星底图，彻底消除视差飘动感。
+ * - 弯曲隧道下沿中线分段扫掠铺设，网格主轴严格跟随中线弯曲，彻底消除视差与穿模。
  */
 function createTunnelFloorReferenceGrid(viewer: Viewer, survey: TunnelSurvey, doc: TunnelSceneDocument): Primitive {
   const { start: startApproach, end: endApproach } = resolveApproachLengths(doc.tunnel)
@@ -80,11 +80,19 @@ function createTunnelFloorReferenceGrid(viewer: Viewer, survey: TunnelSurvey, do
   const maxOffset = survey.project
     ? survey.project.bores.reduce((acc, b) => Math.max(acc, Math.abs(b.offset)), 12)
     : 12
-  const halfW = Math.max(280, maxOffset + 240)
+  // 弯道下控制参考网格半宽不超过曲率半径的 65%，避免内弯自交折叠
+  const maxSafeHalfW =
+    survey.isCurved && Number.isFinite(survey.minCurveRadius)
+      ? Math.max(60, (survey.minCurveRadius ?? 400) * 0.62)
+      : 280
+  const halfW = Math.min(maxSafeHalfW, Math.max(140, maxOffset + 180))
   const z = -0.02
 
-  // 以双洞中线为参考中心点铺设大平面网格
+  // 以双洞中线为参考中心点沿里程扫掠铺设参考网格带
   const centerPoint = (s: number, lateral: number): Cartesian3 => {
+    if (survey.actualPointAt && survey.project?.bores[0]) {
+      return survey.actualPointAt(0, s, survey.project.bores[0].offset + lateral, z)
+    }
     if (survey.tubes.length >= 2) {
       const p0 = tunnelPoint(survey, 0, s, lateral, z)
       const p1 = tunnelPoint(survey, 1, s, lateral, z)
@@ -93,14 +101,28 @@ function createTunnelFloorReferenceGrid(viewer: Viewer, survey: TunnelSurvey, do
     return tunnelPoint(survey, 0, s, lateral, z)
   }
 
-  const corners = [
-    centerPoint(minS, -halfW),
-    centerPoint(maxS, -halfW),
-    centerPoint(maxS, halfW),
-    centerPoint(minS, halfW),
-  ]
-  const positions = corners.flatMap(p => [p.x, p.y, p.z])
-  const uvs = [minS, -halfW, maxS, -halfW, maxS, halfW, minS, halfW]
+  const stripStep = survey.isCurved ? 16 : Math.max(80, maxS - minS)
+  const sValues: number[] = []
+  for (let s = minS; s < maxS; s += stripStep) {
+    sValues.push(s)
+  }
+  sValues.push(maxS)
+
+  const positions: number[] = []
+  const uvs: number[] = []
+  const indices: number[] = []
+
+  sValues.forEach((s, row) => {
+    const leftPt = centerPoint(s, -halfW)
+    const rightPt = centerPoint(s, halfW)
+    positions.push(leftPt.x, leftPt.y, leftPt.z, rightPt.x, rightPt.y, rightPt.z)
+    uvs.push(s, -halfW, s, halfW)
+    if (row > 0) {
+      const a = (row - 1) * 2
+      const b = row * 2
+      indices.push(a, b, a + 1, a + 1, b, b + 1)
+    }
+  })
 
   const attributes = new GeometryAttributes()
   attributes.position = new GeometryAttribute({
@@ -117,7 +139,7 @@ function createTunnelFloorReferenceGrid(viewer: Viewer, survey: TunnelSurvey, do
   const geometry = GeometryPipeline.computeNormal(
     new Geometry({
       attributes,
-      indices: new Uint16Array([0, 1, 2, 0, 2, 3]),
+      indices: new Uint32Array(indices),
       primitiveType: PrimitiveType.TRIANGLES,
       boundingSphere: BoundingSphere.fromVertices(positions),
     }),
@@ -210,11 +232,23 @@ function createSingleBoreModel(viewer: Viewer, survey: TunnelSurvey, doc: Tunnel
   }
 }
 
+export interface StudioTunnelModelPortalOptions {
+  /** 起点端接隧道群连接段时隐藏烘焙的洞外联络通道 */
+  startHideCrossover?: boolean
+  /** 终点端接隧道群连接段时隐藏烘焙的洞外联络通道 */
+  endHideCrossover?: boolean
+  /** 起点端接 0m 分界门楼时跳过独立拱门，由连拱分界门楼统一衔接 */
+  skipStartPortal?: boolean
+  /** 终点端接 0m 分界门楼时跳过独立拱门，由连拱分界门楼统一衔接 */
+  skipEndPortal?: boolean
+}
+
 export async function buildStudioTunnelModel(
   viewer: Viewer,
   survey: TunnelSurvey,
   doc: TunnelSceneDocument,
   initialEnvironment: StudioEnvironmentMode = 'grid',
+  portalOptions: StudioTunnelModelPortalOptions = {},
 ): Promise<StudioTunnelModelHandle> {
   clearStaleContactOcclusionStage(viewer)
 
@@ -232,9 +266,19 @@ export async function buildStudioTunnelModel(
   let referenceGrid = createTunnelFloorReferenceGrid(viewer, survey, doc)
 
   const siteScope = sceneResources(viewer)
-  let sites: Awaited<ReturnType<typeof addStudioPortalSite>>[]
+  const portalEnds: Array<0 | 1> = []
+  if (!portalOptions.skipStartPortal) portalEnds.push(0)
+  if (!portalOptions.skipEndPortal) portalEnds.push(1)
+  let sites: Array<{ end: 0 | 1; site: Awaited<ReturnType<typeof addStudioPortalSite>> }>
   try {
-    sites = await Promise.all(([0, 1] as const).map(end => addStudioPortalSite(viewer, survey, end)))
+    sites = await Promise.all(
+      portalEnds.map(async end => ({
+        end,
+        site: await addStudioPortalSite(viewer, survey, end, {
+          hideCrossover: end === 0 ? portalOptions.startHideCrossover : portalOptions.endHideCrossover,
+        }),
+      })),
+    )
     siteScope.capture()
   } catch (error) {
     viewer.scene.primitives.remove(referenceGrid)
@@ -251,7 +295,7 @@ export async function buildStudioTunnelModel(
     currentEnvMode = mode
     const showGlobe = mode !== 'grid'
     const showMountain = mode === 'terrain' && clippingSupported
-    sites.forEach(site => site.setUnderground(!showMountain))
+    sites.forEach(({ site }) => site.setUnderground(!showMountain))
     referenceGrid.show = !showGlobe
     viewer.scene.globe.show = showGlobe
     if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = showGlobe
@@ -262,7 +306,7 @@ export async function buildStudioTunnelModel(
       viewer.scene.globe.depthTestAgainstTerrain = true
       viewer.scene.globe.translucency.enabled = false
       viewer.scene.globe.clippingPolygons = new ClippingPolygonCollection({
-        polygons: sites.flatMap(site => site.excavations),
+        polygons: sites.flatMap(({ site }) => site.excavations),
       })
     } else if (mode === 'translucent' || (mode === 'terrain' && !clippingSupported)) {
       viewer.scene.globe.depthTestAgainstTerrain = false
@@ -304,7 +348,7 @@ export async function buildStudioTunnelModel(
       applyEnvironmentMode(mode)
     },
     setAtmosphereLighting(environment: 'day' | 'night' | 'fog', streetLightsOn: boolean) {
-      sites.forEach(site =>
+      sites.forEach(({ site }) =>
         site.setLighting({
           environment,
           street: streetLightsOn,
@@ -320,7 +364,7 @@ export async function buildStudioTunnelModel(
       viewer.scene.requestRender()
     },
     setDaylight(isDay: boolean) {
-      sites.forEach(site =>
+      sites.forEach(({ site }) =>
         site.setLighting({
           environment: isDay ? 'day' : 'night',
           street: !isDay,
@@ -339,8 +383,7 @@ export async function buildStudioTunnelModel(
       applyEnvironmentMode(enabled ? 'grid' : 'terrain')
     },
     applyPortalNames(project: TunnelProject, textColor?: string) {
-      sites.forEach((site, index) => {
-        const end = (index === 0 ? 0 : 1) as 0 | 1
+      sites.forEach(({ end, site }) => {
         site.setNames(project.bores.map(bore => mouthName(project, bore.id, end)), textColor)
       })
     },
@@ -376,7 +419,7 @@ export async function buildStudioTunnelModel(
       }
       canopies.dispose()
       boreHandles.forEach(handle => handle.dispose())
-      sites.forEach(site => site.dispose())
+      sites.forEach(({ site }) => site.dispose())
       siteScope.dispose()
       clearStaleContactOcclusionStage(viewer)
       if (!viewer.isDestroyed() && clippingSupported) {

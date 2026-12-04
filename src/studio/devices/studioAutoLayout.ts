@@ -95,7 +95,7 @@ function resolveEscapeDirection(
  * 1. 按当前隧道实际长度、洞筒与引道参数生成标准土建设施
  */
 export function generateStandardFacilitiesForTunnel(tunnel: TunnelBodyConfig): TunnelFacilityItem[] {
-  const length = Math.max(80, Math.round(computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint).horizontalLength))
+  const length = Math.max(80, Math.round(computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints).horizontalLength))
   const visibleBores = tunnel.bores.filter(b => b.visible)
   const bores = visibleBores.length > 0 ? visibleBores : tunnel.bores
   const facilities: TunnelFacilityItem[] = []
@@ -257,7 +257,7 @@ export function generateStandardDevicesForTunnel(
   tunnel: TunnelBodyConfig,
   facilities: readonly TunnelFacilityItem[],
 ): TunnelDeviceItem[] {
-  const length = Math.max(80, Math.round(computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint).horizontalLength))
+  const length = Math.max(80, Math.round(computeAlignmentMetrics(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints).horizontalLength))
   const { start: startApproach, end: endApproach } = resolveApproachLengths(tunnel)
   const visibleBores = tunnel.bores.filter(b => b.visible)
   const bores = visibleBores.length > 0 ? visibleBores : tunnel.bores

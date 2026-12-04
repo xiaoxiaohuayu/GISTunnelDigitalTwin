@@ -2,15 +2,36 @@ import { computed, ref } from 'vue'
 import {
   STUDIO_SCHEMA_VERSION,
   type BoreDirection,
+  type CenterlineControlPoint,
+  type ConnectorOwnership,
+  type ConnectorStructureType,
   type FacilityType,
   type GeoPoint,
   type TunnelBoreConfig,
+  type TunnelConnectorConfig,
   type TunnelFacilityItem,
   type TunnelSceneDocument,
+  type TunnelUnitDocument,
   type TunnelWallConfig,
 } from '../schema/tunnelSchema'
-import { createDefaultSceneDocument, validateSceneDocument, WALL_MATERIAL_PRESETS } from '../schema/defaultScene'
-import { computeAlignmentMetrics, computeEndPointFromVector } from '../geometry/alignmentMath'
+import {
+  createDefaultSceneDocument,
+  ensureTunnelGroup,
+  validateSceneDocument,
+  WALL_MATERIAL_PRESETS,
+} from '../schema/defaultScene'
+import { computeEndPointFromVector, computeTunnelAlignmentMetrics } from '../geometry/alignmentMath'
+import {
+  createMidpointControlPoint,
+  generatePresetControlPoints,
+  type CenterlinePresetKind,
+} from '../geometry/centerlineMath'
+import {
+  buildConnectorVirtualDocument,
+  computeContinuedTunnelGeometry,
+  computeTunnelGroupSummary,
+  resolveConnectorGeometry,
+} from '../geometry/tunnelGroupMath'
 import { createFacilityByType } from '../registry/facilityRegistry'
 import type { DeviceKind, TunnelDeviceItem } from '../devices/deviceSchema'
 import { createBatchDevices, createDefaultDevice } from '../devices/deviceCatalog'
@@ -30,9 +51,48 @@ export type SelectionTarget =
   | { kind: 'facility'; id: string }
   | { kind: 'device'; id: string }
   | { kind: 'devices'; ids: string[] }
+  | { kind: 'connector'; id: string }
+  | { kind: 'connector_facility'; connectorId: string; id: string }
+  | { kind: 'connector_device'; connectorId: string; id: string }
 
 function cloneDoc(doc: TunnelSceneDocument): TunnelSceneDocument {
   return JSON.parse(JSON.stringify(doc)) as TunnelSceneDocument
+}
+
+/** 将顶层当前编辑的隧道镜像同步写回 group.tunnels 中对应的隧道单元 */
+function syncActiveTunnelIntoGroup(draft: TunnelSceneDocument): void {
+  const ensured = ensureTunnelGroup(draft)
+  draft.group = ensured.group
+  const group = draft.group!
+  const idx = group.tunnels.findIndex(t => t.id === group.activeTunnelId)
+  const snapshot: TunnelUnitDocument = {
+    id: idx >= 0 ? group.tunnels[idx]!.id : group.activeTunnelId,
+    tunnel: JSON.parse(JSON.stringify(draft.tunnel)),
+    wall: JSON.parse(JSON.stringify(draft.wall)),
+    facilities: JSON.parse(JSON.stringify(draft.facilities)),
+    devices: JSON.parse(JSON.stringify(draft.devices ?? [])),
+  }
+  if (idx >= 0) {
+    group.tunnels[idx] = snapshot
+  } else {
+    group.tunnels.unshift(snapshot)
+    group.activeTunnelId = snapshot.id
+  }
+}
+
+/** 将 group.tunnels 中指定隧道的数据加载到顶层活跃字段 */
+function hydrateActiveTunnelFromGroup(draft: TunnelSceneDocument, targetId: string): boolean {
+  const ensured = ensureTunnelGroup(draft)
+  draft.group = ensured.group
+  const group = draft.group!
+  const target = group.tunnels.find(t => t.id === targetId)
+  if (!target) return false
+  group.activeTunnelId = target.id
+  draft.tunnel = JSON.parse(JSON.stringify(target.tunnel))
+  draft.wall = JSON.parse(JSON.stringify(target.wall))
+  draft.facilities = JSON.parse(JSON.stringify(target.facilities))
+  draft.devices = JSON.parse(JSON.stringify(target.devices ?? []))
+  return true
 }
 
 function loadInitialDocument(): TunnelSceneDocument {
@@ -42,7 +102,9 @@ function loadInitialDocument(): TunnelSceneDocument {
     if (!raw) return createDefaultSceneDocument()
     const parsed = JSON.parse(raw) as Partial<TunnelSceneDocument>
     if (parsed && parsed.schemaVersion === STUDIO_SCHEMA_VERSION && parsed.tunnel && parsed.wall && Array.isArray(parsed.facilities)) {
-      return parsed as TunnelSceneDocument
+      const normalized = ensureTunnelGroup(parsed as TunnelSceneDocument)
+      syncActiveTunnelIntoGroup(normalized)
+      return normalized
     }
   } catch {
     // 忽略损坏缓存并回退到默认场景
@@ -74,10 +136,13 @@ if (typeof window !== 'undefined') {
   })
 }
 
-function commitMutation(mutator: (draft: TunnelSceneDocument) => void): void {
+function commitMutation(mutator: (draft: TunnelSceneDocument) => void, skipActiveSync = false): void {
   const previous = cloneDoc(documentRef.value)
   const draft = cloneDoc(documentRef.value)
   mutator(draft)
+  if (!skipActiveSync) {
+    syncActiveTunnelIntoGroup(draft)
+  }
   draft.updatedAt = new Date().toISOString()
 
   undoStack.value.push(previous)
@@ -94,9 +159,40 @@ function commitMutation(mutator: (draft: TunnelSceneDocument) => void): void {
  * 隧道场景编辑器响应式状态仓库（单例 Composable）
  */
 export function useTunnelStudioStore() {
-  const alignment = computed(() =>
-    computeAlignmentMetrics(documentRef.value.tunnel.startPoint, documentRef.value.tunnel.endPoint),
+  const alignment = computed(() => computeTunnelAlignmentMetrics(documentRef.value.tunnel))
+
+  const tunnelGroup = computed(() => ensureTunnelGroup(documentRef.value).group!)
+  const groupTunnels = computed(() => tunnelGroup.value.tunnels)
+  const groupConnectors = computed(() => tunnelGroup.value.connectors)
+  const activeTunnelId = computed(() => tunnelGroup.value.activeTunnelId)
+  const groupSummary = computed(() =>
+    computeTunnelGroupSummary(groupTunnels.value, groupConnectors.value),
   )
+
+  const selectedConnector = computed(() => {
+    const sel = selectionRef.value
+    if (sel.kind === 'connector') {
+      return groupConnectors.value.find(c => c.id === sel.id) ?? null
+    }
+    if (sel.kind === 'connector_facility' || sel.kind === 'connector_device') {
+      return groupConnectors.value.find(c => c.id === sel.connectorId) ?? null
+    }
+    return null
+  })
+
+  const selectedConnectorFacility = computed(() => {
+    const sel = selectionRef.value
+    if (sel.kind !== 'connector_facility') return null
+    const conn = groupConnectors.value.find(c => c.id === sel.connectorId)
+    return (conn?.facilities ?? []).find(f => f.id === sel.id) ?? null
+  })
+
+  const selectedConnectorDevice = computed(() => {
+    const sel = selectionRef.value
+    if (sel.kind !== 'connector_device') return null
+    const conn = groupConnectors.value.find(c => c.id === sel.connectorId)
+    return (conn?.devices ?? []).find(d => d.id === sel.id) ?? null
+  })
 
   const validationErrors = computed(() => validateSceneDocument(documentRef.value))
   const canUndo = computed(() => undoStack.value.length > 0)
@@ -136,6 +232,430 @@ export function useTunnelStudioStore() {
 
   function select(target: SelectionTarget): void {
     selectionRef.value = target
+  }
+
+  /** 切换当前正在编辑/聚焦的隧道（自动保存原隧道状态并载入目标隧道） */
+  function setActiveTunnel(tunnelId: string): boolean {
+    const draft = cloneDoc(documentRef.value)
+    syncActiveTunnelIntoGroup(draft)
+    if (draft.group?.activeTunnelId === tunnelId) {
+      if (
+        selectionRef.value.kind === 'connector' ||
+        selectionRef.value.kind === 'connector_facility' ||
+        selectionRef.value.kind === 'connector_device'
+      ) {
+        selectionRef.value = { kind: 'tunnel' }
+      }
+      return true
+    }
+    const ok = hydrateActiveTunnelFromGroup(draft, tunnelId)
+    if (!ok) return false
+    documentRef.value = draft
+    persistDocument(draft)
+    targetBoreIdRef.value = 'auto'
+    selectionRef.value = { kind: 'tunnel' }
+    return true
+  }
+
+  /** 修改隧道群名称 */
+  function updateGroupName(name: string): void {
+    commitMutation(draft => {
+      const group = ensureTunnelGroup(draft).group!
+      group.name = name
+    })
+  }
+
+  /** 向隧道群末尾新增一座隧道（支持按间隔续接或独立起止经纬度创建） */
+  function addTunnelToGroup(options: {
+    name: string
+    code?: string
+    mode: 'continue' | 'coordinates'
+    gapMeters: number
+    lengthMeters?: number
+    turnAngleDeg?: number
+    curvePreset?: CenterlinePresetKind
+    startPoint?: GeoPoint
+    endPoint?: GeoPoint
+    structureType?: ConnectorStructureType
+    ownership?: ConnectorOwnership
+  }): TunnelUnitDocument {
+    const newId = `tunnel-${Date.now().toString(36)}`
+    let createdUnit!: TunnelUnitDocument
+
+    commitMutation(draft => {
+      syncActiveTunnelIntoGroup(draft)
+      const group = draft.group!
+      const prevUnit = group.tunnels[group.tunnels.length - 1]!
+      const indexNum = group.tunnels.length + 1
+      const safeGap = Math.max(0, Math.round(options.gapMeters))
+
+      let startPoint: GeoPoint
+      let endPoint: GeoPoint
+      let controlPoints: CenterlineControlPoint[] = []
+
+      if (options.mode === 'coordinates' && options.startPoint && options.endPoint) {
+        startPoint = { ...options.startPoint }
+        endPoint = { ...options.endPoint }
+      } else {
+        const geom = computeContinuedTunnelGeometry(prevUnit.tunnel, {
+          gapMeters: safeGap,
+          lengthMeters: Math.max(120, options.lengthMeters ?? 900),
+          turnAngleDeg: options.turnAngleDeg ?? 0,
+          curvePreset: options.curvePreset ?? 'straight',
+        })
+        startPoint = geom.startPoint
+        endPoint = geom.endPoint
+        controlPoints = geom.controlPoints
+      }
+
+      const prevMetrics = computeTunnelAlignmentMetrics(prevUnit.tunnel)
+      const prevStartChainage = prevUnit.tunnel.bores[0]?.startChainage ?? 0
+      const nextStartChainage = Math.round(prevStartChainage + prevMetrics.horizontalLength + safeGap + 120)
+
+      createdUnit = {
+        id: newId,
+        tunnel: {
+          name: options.name.trim() || `隧道 #${indexNum}`,
+          code: options.code?.trim() || `${prevUnit.tunnel.code.replace(/-\d+$/, '') || 'TN'}-${String(indexNum).padStart(2, '0')}`,
+          startPoint,
+          endPoint,
+          controlPoints,
+          startApproachLength: 120,
+          endApproachLength: 240,
+          portalArch: JSON.parse(JSON.stringify(prevUnit.tunnel.portalArch)),
+          bores: prevUnit.tunnel.bores.map(b => ({
+            ...JSON.parse(JSON.stringify(b)),
+            startChainage: nextStartChainage,
+          })),
+        },
+        wall: JSON.parse(JSON.stringify(prevUnit.wall)),
+        facilities: [],
+        devices: [],
+      }
+
+      group.tunnels.push(createdUnit)
+
+      // 自动生成与上一座隧道的连接段配置
+      const resolvedGeom = resolveConnectorGeometry(prevUnit.tunnel, createdUnit.tunnel)
+      const actualGap = options.mode === 'coordinates' ? Math.round(resolvedGeom.actualGapMeters) : safeGap
+      const defaultStructure: ConnectorStructureType =
+        options.structureType ?? (actualGap <= 5 ? 'shed' : 'open_road')
+      const defaultOwnership: ConnectorOwnership =
+        options.ownership ?? (actualGap <= 5 ? 'prev_tunnel' : 'none')
+
+      const connector: TunnelConnectorConfig = {
+        id: `conn-${prevUnit.id}-${newId}`,
+        name: `${prevUnit.tunnel.name}–${createdUnit.tunnel.name}${actualGap <= 5 ? '分界段' : '连接段'}`,
+        fromTunnelId: prevUnit.id,
+        toTunnelId: newId,
+        gapMeters: actualGap,
+        structureType: defaultStructure,
+        ownership: defaultOwnership,
+        visible: true,
+        controlPoints: [],
+        facilities: [],
+        devices: [],
+      }
+      group.connectors.push(connector)
+
+      // 立即切换焦点到新建隧道
+      hydrateActiveTunnelFromGroup(draft, newId)
+    }, true)
+
+    targetBoreIdRef.value = 'auto'
+    selectionRef.value = { kind: 'tunnel' }
+    return createdUnit
+  }
+
+  /** 从隧道群移除指定隧道（至少保留 1 座），并自动修复相邻连接段 */
+  function removeTunnelFromGroup(tunnelId: string): boolean {
+    if (groupTunnels.value.length <= 1) return false
+    commitMutation(draft => {
+      syncActiveTunnelIntoGroup(draft)
+      const group = draft.group!
+      const idx = group.tunnels.findIndex(t => t.id === tunnelId)
+      if (idx < 0 || group.tunnels.length <= 1) return
+
+      group.tunnels.splice(idx, 1)
+      // 移除与该隧道相关的连接段
+      group.connectors = group.connectors.filter(
+        c => c.fromTunnelId !== tunnelId && c.toTunnelId !== tunnelId,
+      )
+      // 若删除的是中间隧道，自动补齐前后两座隧道的新连接段
+      if (idx > 0 && idx < group.tunnels.length) {
+        const prev = group.tunnels[idx - 1]!
+        const next = group.tunnels[idx]!
+        const geom = resolveConnectorGeometry(prev.tunnel, next.tunnel)
+        const gap = Math.round(geom.actualGapMeters)
+        group.connectors.splice(idx - 1, 0, {
+          id: `conn-${prev.id}-${next.id}-${Date.now().toString(36)}`,
+          name: `${prev.tunnel.name}–${next.tunnel.name}${gap <= 5 ? '分界段' : '连接段'}`,
+          fromTunnelId: prev.id,
+          toTunnelId: next.id,
+          gapMeters: gap,
+          structureType: gap <= 5 ? 'shed' : 'open_road',
+          ownership: gap <= 5 ? 'prev_tunnel' : 'none',
+          visible: true,
+          controlPoints: [],
+          facilities: [],
+          devices: [],
+        })
+      }
+
+      if (group.activeTunnelId === tunnelId) {
+        const fallback = group.tunnels[Math.max(0, idx - 1)]!
+        hydrateActiveTunnelFromGroup(draft, fallback.id)
+      }
+    }, true)
+
+    selectionRef.value = { kind: 'tunnel' }
+    return true
+  }
+
+  /** 更新相邻隧道连接段属性（结构形态、业务归属、名称、显隐） */
+  function updateConnector(connectorId: string, patch: Partial<TunnelConnectorConfig>): void {
+    commitMutation(draft => {
+      const group = ensureTunnelGroup(draft).group!
+      const target = group.connectors.find(c => c.id === connectorId)
+      if (target) Object.assign(target, patch)
+    })
+  }
+
+  /** 按新的目标间隔距离自动顺延调整后一座隧道（及之后所有隧道）的地理位置 */
+  function repositionAfterConnectorGap(connectorId: string, newGapMeters: number): void {
+    const safeGap = Math.max(0, Math.round(newGapMeters))
+    commitMutation(draft => {
+      syncActiveTunnelIntoGroup(draft)
+      const group = draft.group!
+      const conn = group.connectors.find(c => c.id === connectorId)
+      if (!conn) return
+      const fromIdx = group.tunnels.findIndex(t => t.id === conn.fromTunnelId)
+      const toIdx = group.tunnels.findIndex(t => t.id === conn.toTunnelId)
+      if (fromIdx < 0 || toIdx < 0) return
+
+      conn.gapMeters = safeGap
+      conn.controlPoints = []
+      if (safeGap <= 5) {
+        conn.structureType = 'shed'
+      } else if (conn.structureType === 'shed' && safeGap >= 50) {
+        conn.structureType = 'open_road'
+      }
+
+      // 从 toIdx 开始按各自已有长度和预设依次重新续接坐标
+      for (let i = toIdx; i < group.tunnels.length; i++) {
+        const prev = group.tunnels[i - 1]!
+        const curr = group.tunnels[i]!
+        const segConn = group.connectors.find(c => c.fromTunnelId === prev.id && c.toTunnelId === curr.id)
+        const segGap = segConn ? Math.max(0, segConn.gapMeters) : 0
+        const currMetrics = computeTunnelAlignmentMetrics(curr.tunnel)
+        const hasCurve = (curr.tunnel.controlPoints?.length ?? 0) > 0
+        const nextGeom = computeContinuedTunnelGeometry(prev.tunnel, {
+          gapMeters: segGap,
+          lengthMeters: Math.max(120, currMetrics.horizontalLength),
+          curvePreset: hasCurve ? 'gentle_arc' : 'straight',
+        })
+        curr.tunnel.startPoint = nextGeom.startPoint
+        curr.tunnel.endPoint = nextGeom.endPoint
+        curr.tunnel.controlPoints = nextGeom.controlPoints
+      }
+
+      hydrateActiveTunnelFromGroup(draft, group.activeTunnelId)
+    }, true)
+  }
+
+  /** 应用连接段弯曲中线预设（straight 恢复默认光滑连线 / gentle_arc 单弯 / s_curve S形弯） */
+  function applyConnectorCenterlinePreset(connectorId: string, preset: CenterlinePresetKind): void {
+    commitMutation(draft => {
+      const group = ensureTunnelGroup(draft).group!
+      const conn = group.connectors.find(c => c.id === connectorId)
+      if (!conn) return
+      const fromUnit = group.tunnels.find(t => t.id === conn.fromTunnelId)
+      const toUnit = group.tunnels.find(t => t.id === conn.toTunnelId)
+      if (!fromUnit || !toUnit) return
+      const geom = resolveConnectorGeometry(fromUnit.tunnel, toUnit.tunnel, conn.structureType)
+      conn.controlPoints =
+        preset === 'straight' ? [] : generatePresetControlPoints(geom.startGeo, geom.endGeo, preset)
+    })
+  }
+
+  /** 在连接段中线的指定段中点插入新的可拖拽弯道控制点 */
+  function insertConnectorControlPoint(connectorId: string, segmentIndex: number): CenterlineControlPoint | null {
+    let created: CenterlineControlPoint | null = null
+    commitMutation(draft => {
+      const group = ensureTunnelGroup(draft).group!
+      const conn = group.connectors.find(c => c.id === connectorId)
+      if (!conn) return
+      const fromUnit = group.tunnels.find(t => t.id === conn.fromTunnelId)
+      const toUnit = group.tunnels.find(t => t.id === conn.toTunnelId)
+      if (!fromUnit || !toUnit) return
+      const geom = resolveConnectorGeometry(
+        fromUnit.tunnel,
+        toUnit.tunnel,
+        conn.structureType,
+        conn.controlPoints,
+      )
+      const list = conn.controlPoints ?? []
+      const chain: GeoPoint[] = [geom.startGeo, ...list, geom.endGeo]
+      const idx = Math.max(0, Math.min(chain.length - 2, segmentIndex))
+      created = createMidpointControlPoint(
+        chain[idx]!,
+        chain[idx + 1]!,
+        list.length + 1,
+      )
+      list.splice(idx, 0, created)
+      conn.controlPoints = list
+    })
+    return created
+  }
+
+  /** 移动连接段中线上的指定控制点（两端洞门与前后隧道锚定，只更新中间弯道点） */
+  function moveConnectorControlPoint(connectorId: string, key: string, nextPoint: GeoPoint): void {
+    if (key === 'start' || key === 'end') return
+    commitMutation(draft => {
+      const group = ensureTunnelGroup(draft).group!
+      const conn = group.connectors.find(c => c.id === connectorId)
+      if (!conn?.controlPoints) return
+      const target = conn.controlPoints.find(cp => cp.id === key)
+      if (!target) return
+      target.longitude = Number(nextPoint.longitude.toFixed(6))
+      target.latitude = Number(nextPoint.latitude.toFixed(6))
+      target.elevation = Number(nextPoint.elevation.toFixed(2))
+    })
+  }
+
+  /** 删除连接段上的指定中线控制点 */
+  function removeConnectorControlPoint(connectorId: string, pointId: string): void {
+    commitMutation(draft => {
+      const group = ensureTunnelGroup(draft).group!
+      const conn = group.connectors.find(c => c.id === connectorId)
+      if (!conn?.controlPoints) return
+      conn.controlPoints = conn.controlPoints.filter(cp => cp.id !== pointId)
+    })
+  }
+
+  /** 向连接段道路添加土建设施（联络通道、停车带、防雨棚、标牌、交通标志等） */
+  function addConnectorFacility(connectorId: string, type: FacilityType): TunnelFacilityItem | null {
+    const group = tunnelGroup.value
+    const conn = group.connectors.find(c => c.id === connectorId)
+    if (!conn) return null
+    const fromUnit = group.tunnels.find(t => t.id === conn.fromTunnelId)
+    const toUnit = group.tunnels.find(t => t.id === conn.toTunnelId)
+    if (!fromUnit || !toUnit) return null
+
+    const virtualDoc = buildConnectorVirtualDocument(conn, fromUnit, toUnit)
+    const existing = conn.facilities ?? []
+    const item = createFacilityByType(type, virtualDoc.tunnel, existing)
+    const span = Math.max(20, resolveConnectorGeometry(fromUnit.tunnel, toUnit.tunnel, conn.structureType, conn.controlPoints).actualGapMeters)
+    if ('station' in item) {
+      item.station = Math.round(Math.min(span - 10, Math.max(12, span * 0.35 + existing.length * 30)))
+    }
+    if (item.type === 'connecting_passage') {
+      item.placement = 'interior'
+    }
+
+    commitMutation(draft => {
+      const target = ensureTunnelGroup(draft).group!.connectors.find(c => c.id === connectorId)
+      if (!target) return
+      if (!Array.isArray(target.facilities)) target.facilities = []
+      target.facilities.push(item)
+    })
+    select({ kind: 'connector_facility', connectorId, id: item.id })
+    return item
+  }
+
+  function updateConnectorFacility(
+    connectorId: string,
+    facilityId: string,
+    patch: Partial<TunnelFacilityItem>,
+  ): void {
+    commitMutation(draft => {
+      const target = ensureTunnelGroup(draft).group!.connectors.find(c => c.id === connectorId)
+      const fac = target?.facilities?.find(f => f.id === facilityId)
+      if (fac) Object.assign(fac, patch)
+    })
+  }
+
+  function removeConnectorFacility(connectorId: string, facilityId: string): void {
+    commitMutation(draft => {
+      const target = ensureTunnelGroup(draft).group!.connectors.find(c => c.id === connectorId)
+      if (!target?.facilities) return
+      target.facilities = target.facilities.filter(f => f.id !== facilityId)
+    })
+    if (selectionRef.value.kind === 'connector_facility' && selectionRef.value.id === facilityId) {
+      select({ kind: 'connector', id: connectorId })
+    }
+  }
+
+  /** 向连接段道路添加机电设备（路灯、情报板、信号灯、摄像头、照明等全目录支持） */
+  function addConnectorDevice(
+    connectorId: string,
+    kind: DeviceKind,
+  ): { item: TunnelDeviceItem; notice?: string } | null {
+    const group = tunnelGroup.value
+    const conn = group.connectors.find(c => c.id === connectorId)
+    if (!conn) return null
+    const fromUnit = group.tunnels.find(t => t.id === conn.fromTunnelId)
+    const toUnit = group.tunnels.find(t => t.id === conn.toTunnelId)
+    if (!fromUnit || !toUnit) return null
+
+    const virtualDoc = buildConnectorVirtualDocument(conn, fromUnit, toUnit)
+    const existing = conn.devices ?? []
+    const geom = resolveConnectorGeometry(
+      fromUnit.tunnel,
+      toUnit.tunnel,
+      conn.structureType,
+      conn.controlPoints,
+    )
+    const span = Math.max(24, geom.actualGapMeters)
+    const defaultStation = Math.round(
+      Math.max(10, Math.min(span - 10, span * 0.25 + (existing.length % 10) * Math.min(28, span / 12))),
+    )
+    const rawItem = createDefaultDevice(kind, virtualDoc.tunnel, existing, {
+      station: defaultStation,
+    })
+    // 洞口类设备（如路灯、门架情报板）加到连接段上时强制落在连接段内部正里程处
+    if (rawItem.station < 4 || rawItem.station > span - 4) {
+      rawItem.station = defaultStation
+    }
+    const resolved = resolveNonOverlappingPlacement(rawItem, existing, virtualDoc.tunnel)
+    const item: TunnelDeviceItem = {
+      ...rawItem,
+      boreId: resolved.boreId,
+      station: Math.max(4, Math.min(span - 4, resolved.station)),
+      lateralOffset: resolved.lateralOffset,
+    }
+
+    commitMutation(draft => {
+      const target = ensureTunnelGroup(draft).group!.connectors.find(c => c.id === connectorId)
+      if (!target) return
+      if (!Array.isArray(target.devices)) target.devices = []
+      target.devices.push(item)
+    })
+    select({ kind: 'connector_device', connectorId, id: item.id })
+    return { item, notice: resolved.adjusted ? resolved.reason : undefined }
+  }
+
+  function updateConnectorDevice(
+    connectorId: string,
+    deviceId: string,
+    patch: Partial<TunnelDeviceItem>,
+  ): void {
+    commitMutation(draft => {
+      const target = ensureTunnelGroup(draft).group!.connectors.find(c => c.id === connectorId)
+      const dev = target?.devices?.find(d => d.id === deviceId)
+      if (dev) Object.assign(dev, patch)
+    })
+  }
+
+  function removeConnectorDevice(connectorId: string, deviceId: string): void {
+    commitMutation(draft => {
+      const target = ensureTunnelGroup(draft).group!.connectors.find(c => c.id === connectorId)
+      if (!target?.devices) return
+      target.devices = target.devices.filter(d => d.id !== deviceId)
+    })
+    if (selectionRef.value.kind === 'connector_device' && selectionRef.value.id === deviceId) {
+      select({ kind: 'connector', id: connectorId })
+    }
   }
 
   function selectDevices(ids: string[]): void {
@@ -214,11 +734,76 @@ export function useTunnelStudioStore() {
     })
   }
 
-  /** 一次性更新起终点高程（支持单步撤销） */
-  function updatePortalElevations(startElevation: number, endElevation: number): void {
+  /** 应用弯曲中线预设（直线 / 平缓单弯 / S 形弯道），支持一步撤销 */
+  function applyCenterlinePreset(preset: CenterlinePresetKind): void {
     commitMutation(draft => {
-      draft.tunnel.startPoint.elevation = startElevation
-      draft.tunnel.endPoint.elevation = endElevation
+      draft.tunnel.controlPoints = generatePresetControlPoints(
+        draft.tunnel.startPoint,
+        draft.tunnel.endPoint,
+        preset,
+      )
+    })
+  }
+
+  /** 在指定相邻控制点区间插入新的中间控制点（segmentIndex: 0 表示起点与第一中间点之间） */
+  function insertCenterlineControlPoint(segmentIndex: number): CenterlineControlPoint {
+    const { startPoint, endPoint, controlPoints = [] } = documentRef.value.tunnel
+    const all: GeoPoint[] = [startPoint, ...controlPoints, endPoint]
+    const safeSeg = Math.max(0, Math.min(all.length - 2, segmentIndex))
+    const newPoint = createMidpointControlPoint(
+      all[safeSeg]!,
+      all[safeSeg + 1]!,
+      controlPoints.length + 1,
+      0,
+    )
+    commitMutation(draft => {
+      const list = draft.tunnel.controlPoints ? [...draft.tunnel.controlPoints] : []
+      list.splice(safeSeg, 0, newPoint)
+      draft.tunnel.controlPoints = list
+    })
+    return newPoint
+  }
+
+  /** 更新中线任意控制点（start / end / 中间控制点 ID）的经纬度与高程（供 3D 视口拖拽实时提交） */
+  function moveCenterlineControlPoint(key: 'start' | 'end' | string, nextPoint: GeoPoint): void {
+    commitMutation(draft => {
+      if (key === 'start') {
+        draft.tunnel.startPoint = { ...nextPoint }
+      } else if (key === 'end') {
+        draft.tunnel.endPoint = { ...nextPoint }
+      } else {
+        const target = draft.tunnel.controlPoints?.find(cp => cp.id === key)
+        if (target) {
+          target.longitude = nextPoint.longitude
+          target.latitude = nextPoint.latitude
+          target.elevation = nextPoint.elevation
+        }
+      }
+    })
+  }
+
+  /** 删除指定中间控制点 */
+  function removeCenterlineControlPoint(controlPointId: string): void {
+    commitMutation(draft => {
+      draft.tunnel.controlPoints = (draft.tunnel.controlPoints ?? []).filter(
+        cp => cp.id !== controlPointId,
+      )
+    })
+  }
+
+  /** 批量导入完整中线点列（首点作起点、末点作终点、中间点作弯曲控制点） */
+  function importCenterlinePoints(points: readonly GeoPoint[]): void {
+    if (points.length < 2) return
+    commitMutation(draft => {
+      draft.tunnel.startPoint = { ...points[0]! }
+      draft.tunnel.endPoint = { ...points[points.length - 1]! }
+      draft.tunnel.controlPoints = points.slice(1, -1).map((pt, idx) => ({
+        id: `cp-imp-${Date.now().toString(36)}-${idx + 1}`,
+        label: `里程点 ${idx + 1}`,
+        longitude: pt.longitude,
+        latitude: pt.latitude,
+        elevation: pt.elevation,
+      }))
     })
   }
 
@@ -592,9 +1177,10 @@ export function useTunnelStudioStore() {
       draft.tunnel = fresh.tunnel
       draft.wall = fresh.wall
       draft.facilities = fresh.facilities
-      draft.devices = []
+      draft.devices = fresh.devices ?? []
+      draft.group = fresh.group
       draft.extensions = fresh.extensions
-    })
+    }, true)
     select({ kind: 'tunnel' })
   }
 
@@ -636,7 +1222,9 @@ export function useTunnelStudioStore() {
         prevStart.longitude !== nextStart.longitude ||
         prevStart.latitude !== nextStart.latitude ||
         prevEnd.longitude !== nextEnd.longitude ||
-        prevEnd.latitude !== nextEnd.latitude
+        prevEnd.latitude !== nextEnd.latitude ||
+        JSON.stringify(documentRef.value.tunnel.controlPoints ?? []) !==
+          JSON.stringify(parsed.tunnel.controlPoints ?? [])
 
       const fallback = createDefaultSceneDocument()
       commitMutation(draft => {
@@ -644,6 +1232,9 @@ export function useTunnelStudioStore() {
         draft.tunnel = {
           ...fallback.tunnel,
           ...parsed.tunnel!,
+          controlPoints: Array.isArray(parsed.tunnel!.controlPoints)
+            ? parsed.tunnel!.controlPoints
+            : [],
           portalArch: {
             ...fallback.tunnel.portalArch,
             ...(parsed.tunnel!.portalArch ?? {}),
@@ -656,8 +1247,16 @@ export function useTunnelStudioStore() {
         }
         draft.facilities = parsed.facilities!
         draft.devices = Array.isArray(parsed.devices) ? parsed.devices : []
+        draft.group = parsed.group ? JSON.parse(JSON.stringify(parsed.group)) : undefined
         draft.extensions = parsed.extensions && typeof parsed.extensions === 'object' ? parsed.extensions : {}
-      })
+        const ensured = ensureTunnelGroup(draft)
+        draft.group = ensured.group
+        if (parsed.group?.activeTunnelId) {
+          hydrateActiveTunnelFromGroup(draft, parsed.group.activeTunnelId)
+        } else {
+          syncActiveTunnelIntoGroup(draft)
+        }
+      }, true)
       if (
         targetBoreIdRef.value !== 'auto' &&
         !parsed.tunnel.bores.some(b => b.id === targetBoreIdRef.value)
@@ -676,6 +1275,14 @@ export function useTunnelStudioStore() {
     selection: selectionRef,
     targetBoreId: targetBoreIdRef,
     alignment,
+    tunnelGroup,
+    groupTunnels,
+    groupConnectors,
+    activeTunnelId,
+    groupSummary,
+    selectedConnector,
+    selectedConnectorFacility,
+    selectedConnectorDevice,
     validationErrors,
     canUndo,
     canRedo,
@@ -684,6 +1291,22 @@ export function useTunnelStudioStore() {
     selectedDevice,
     selectedDevices,
     select,
+    setActiveTunnel,
+    updateGroupName,
+    addTunnelToGroup,
+    removeTunnelFromGroup,
+    updateConnector,
+    repositionAfterConnectorGap,
+    applyConnectorCenterlinePreset,
+    insertConnectorControlPoint,
+    moveConnectorControlPoint,
+    removeConnectorControlPoint,
+    addConnectorFacility,
+    updateConnectorFacility,
+    removeConnectorFacility,
+    addConnectorDevice,
+    updateConnectorDevice,
+    removeConnectorDevice,
     selectDevices,
     toggleDeviceSelection,
     setTargetBoreId,
@@ -693,7 +1316,11 @@ export function useTunnelStudioStore() {
     applyTunnelBodyConfig,
     updatePortalArch,
     updateGeoPoint,
-    updatePortalElevations,
+    applyCenterlinePreset,
+    insertCenterlineControlPoint,
+    moveCenterlineControlPoint,
+    removeCenterlineControlPoint,
+    importCenterlinePoints,
     applyAlignmentVector,
     addBore,
     updateBore,

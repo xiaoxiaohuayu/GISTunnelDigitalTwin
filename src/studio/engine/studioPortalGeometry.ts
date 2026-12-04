@@ -39,29 +39,50 @@ export function studioPortalLateral(project: TunnelProject, end: number, y: numb
 }
 
 /**
- * 判断节点是否为烘焙在 portal-structures.glb 中需要剔除的默认设备（情报板牌体/红字、路灯杆）
+ * 判断节点是否为烘焙在 portal-structures.glb 中需要剔除的默认刚体构件
+ * （情报板牌体/红字、路灯杆、笔直刚体 174m 引道护栏——护栏已改为沿弯曲中线程序化贴合生成）
  */
-function isRemovedBakedDeviceNode(nodeName: string | undefined): boolean {
+function isRemovedBakedDeviceNode(nodeName: string | undefined, hideCrossover = false): boolean {
   if (!nodeName) return false
-  return (
+  if (
     nodeName === 'structures / Anthracite board' ||
     nodeName === 'structures / LED red' ||
+    nodeName === 'structures / Galvanised guardrail' ||
     nodeName.startsWith('streetlight')
-  )
+  ) {
+    return true
+  }
+  if (
+    hideCrossover &&
+    (nodeName === 'Open median crossover' || nodeName === 'Crossover edge stripe')
+  ) {
+    return true
+  }
+  return false
 }
 
-/**
- * 判断三角面顶点是否属于 x = -112 m 处的情报板钢门架（立柱/横梁）
- */
-function isBakedPortalVmsVertex(x: number): boolean {
-  // 门架立柱/横梁位于 x = -112 ± 0.10；护栏立柱位于 -114 与 -111，不落入此区间
-  return x >= -112.45 && x <= -111.75
+const rawGlbCache = new Map<string, Promise<ArrayBuffer>>()
+
+async function fetchCachedGlb(url: string): Promise<ArrayBuffer> {
+  let pending = rawGlbCache.get(url)
+  if (!pending) {
+    pending = fetch(url).then(res => res.arrayBuffer())
+    rawGlbCache.set(url, pending)
+  }
+  const source = await pending
+  return source.slice(0)
+}
+
+export interface StudioPortalGeometryOptions {
+  /** 该洞口外接隧道群连接段时隐藏烘焙的洞外联络通道 */
+  hideCrossover?: boolean
 }
 
 export async function studioPortalGeometryUrl(
   url: string,
   project: TunnelProject | undefined,
   end: number,
+  options: StudioPortalGeometryOptions = {},
 ): Promise<string> {
   const isStructures = url.includes('portal-structures')
   if (!project && !isStructures) {
@@ -80,7 +101,7 @@ export async function studioPortalGeometryUrl(
     return url
   }
 
-  const bytes = await (await fetch(url)).arrayBuffer()
+  const bytes = await fetchCachedGlb(url)
   const view = new DataView(bytes)
   const jsonLength = view.getUint32(12, true)
   const gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 20, jsonLength)))
@@ -93,7 +114,7 @@ export async function studioPortalGeometryUrl(
   if (isStructures && Array.isArray(gltf.nodes)) {
     const removedNodeIndices = new Set<number>()
     gltf.nodes.forEach((node: { name?: string; mesh?: number }, idx: number) => {
-      if (isRemovedBakedDeviceNode(node.name)) {
+      if (isRemovedBakedDeviceNode(node.name, options.hideCrossover)) {
         removedNodeIndices.add(idx)
         delete node.mesh
       }
@@ -113,7 +134,7 @@ export async function studioPortalGeometryUrl(
   }
 
   for (const node of gltf.nodes) {
-    if (isStructures && isRemovedBakedDeviceNode(node.name)) continue
+    if (isStructures && isRemovedBakedDeviceNode(node.name, options.hideCrossover)) continue
 
     const instancing = node.extensions?.EXT_mesh_gpu_instancing
     if (instancing && project) {
@@ -212,18 +233,24 @@ export async function studioPortalGeometryUrl(
           const kept: number[] = []
 
           if (!(isCrossover && customAccess && !customAccess.enabled)) {
+            const stripStraightApproachFaces =
+              isStructures &&
+              (node.name === 'structures / Limestone portal rim' ||
+                node.name === 'structures / Lettering and lamps' ||
+                node.name === 'structures / Warm architectural concrete')
+
             for (let i = 0; i < indices.count; i += 3) {
               const face = [read(i), read(i + 1), read(i + 2)]
 
-              // 剔除烘焙在洞口前方 x = -112 m 处的默认门架立柱与横梁
+              // 剔除沿直线延伸出洞门外的烘焙引道边条与直线反光柱（x < -2.5m），避免在弯道或连接段处偏离路面
               if (
-                isStructures &&
-                face.every(v => isBakedPortalVmsVertex(view.getFloat32(start + v * stride, true)))
+                stripStraightApproachFaces &&
+                face.every(v => view.getFloat32(start + v * stride, true) < -2.5)
               ) {
                 continue
               }
 
-              // 保留原版：剔除中央内侧护栏与排水沟
+              // 保留原版：剔除中央内侧排水沟与残余直边
               const removed =
                 face.every(v => {
                   const at = start + v * stride
