@@ -20,6 +20,8 @@ const emit = defineEmits<{
   selectTunnel: [tunnelId: string]
   selectConnector: [connectorId: string]
   addTunnel: []
+  smoothGroupVertical: []
+  calibrateTerrain: []
   removeTunnel: [tunnelId: string]
   selectDevices: [ids: string[]]
   toggleDeviceSelection: [deviceId: string]
@@ -251,6 +253,23 @@ function selectSameKindInBore(): void {
             {{ doc.group?.name || '隧道群' }}（{{ Math.max(1, groupTunnels.length) }}座）
           </span>
           <div class="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              class="px-1.5 py-0.5 rounded bg-[#2d2412] hover:bg-[#463618] border border-solid border-[#f59e0b]/45 text-[#fcd38d] hover:text-white text-[10.5px] font-600 cursor-pointer transition"
+              title="沿线采样 Cesium 真实地形，检测破土穿模并一键标定安全埋深高程"
+              @click="emit('calibrateTerrain')"
+            >
+              埋深防穿模
+            </button>
+            <button
+              v-if="groupTunnels.length > 1"
+              type="button"
+              class="px-1.5 py-0.5 rounded bg-[#0f3a2c] hover:bg-[#14523e] border border-solid border-[#38e8c6]/45 text-[#8ef7e0] hover:text-white text-[10.5px] font-600 cursor-pointer transition"
+              title="消除相邻隧道间高程跳变与洞身波浪起伏，按平缓纵坡顺平整个隧道群"
+              @click="emit('smoothGroupVertical')"
+            >
+              顺平纵坡
+            </button>
             <button
               type="button"
               class="px-1.5 py-0.5 rounded bg-[#2b74ff]/20 hover:bg-[#2b74ff]/34 border border-solid border-[#4ea8ff]/40 text-[#9cc8ff] hover:text-white text-[10.5px] font-600 cursor-pointer transition"

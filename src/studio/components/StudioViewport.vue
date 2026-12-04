@@ -228,6 +228,14 @@ function focusConnectorDevice(connectorId: string, deviceId: string): void {
   engine?.focusConnectorDevice(connectorId, deviceId)
 }
 
+function inspectTerrainProfile() {
+  return engine?.inspectTerrainProfile() ?? Promise.resolve(null)
+}
+
+function calibrateTerrainElevations(options?: { minSafeCoverMeters?: number; maxGradePercent?: number }) {
+  return engine?.calibrateTerrainElevations(options) ?? Promise.resolve(null)
+}
+
 defineExpose({
   focusPreset,
   focusFacility,
@@ -236,6 +244,8 @@ defineExpose({
   focusConnector,
   focusConnectorDevice,
   getCameraPlacementHint,
+  inspectTerrainProfile,
+  calibrateTerrainElevations,
 })
 </script>
 

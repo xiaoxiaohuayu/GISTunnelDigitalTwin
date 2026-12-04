@@ -501,6 +501,84 @@ function handleConfirmAddTunnel(): void {
   showNotice(`已新增「${created.tunnel.name}」并自动生成连接段`, { canUndo: true })
 }
 
+async function handleCalibrateTerrain(): Promise<void> {
+  if (!viewportRef.value) return
+  showNotice('正在沿线采样 Cesium 真实地形高程并体检埋深…')
+  const report = await viewportRef.value.inspectTerrainProfile()
+  if (!report || !report.terrainAvailable) {
+    showNotice('当前未加载有效地形高程服务（或处于离线椭球模式），无法采样实景地形')
+    return
+  }
+
+  const lines = report.reports.map(r => {
+    const status =
+      r.maxExposureMeters > 0.05
+        ? `⚠️ 破土露头 ${r.maxExposureMeters}m（${r.exposedSampleCount}/${r.totalSampleCount}点）`
+        : `✅ 最小埋深 ${r.minBodyCoverMeters}m`
+    return `${r.tunnelName}：地形 ${r.minTerrainElevation}~${r.maxTerrainElevation}m，${status}`
+  })
+  const summaryHeader = report.hasAnyExposure
+    ? `检测到隧道洞身破土穿模（最大露头 ${report.worstExposureMeters} m）。是否按实测地形自动标定安全埋深（保持平纵分离且纵坡 ≤ ±3%，最小覆土 6 m）？`
+    : `当前各隧道洞身均在山体之下（全线最小埋深 ${report.minBodyCoverMeters} m）。是否仍按实测地形重新标定最贴近洞口的安全高程？`
+
+  try {
+    await ElMessageBox.confirm(
+      `${summaryHeader}\n\n${lines.join('\n')}`,
+      '实景地形埋深体检与防穿模标定',
+      {
+        confirmButtonText: '一键标定埋深高程（支持撤销）',
+        cancelButtonText: '仅查看体检结果',
+        type: report.hasAnyExposure ? 'warning' : 'info',
+      },
+    )
+    const calibrated = await viewportRef.value.calibrateTerrainElevations({
+      minSafeCoverMeters: 6,
+      maxGradePercent: 3.0,
+    })
+    if (!calibrated) {
+      showNotice('地形高程标定失败，请确认已切换到实景地形并等待地形瓦片加载完成')
+      return
+    }
+    store.applyCalibratedGroupVerticalProfile(calibrated.tunnels, calibrated.connectors)
+    showNotice(
+      `已完成地形埋深标定：纵坡 ${calibrated.gradePercent}%（${calibrated.startElevation}m → ${calibrated.endElevation}m），最小覆土 ${calibrated.afterMinCover}m`,
+      { canUndo: true },
+    )
+  } catch {
+    // 用户仅查看体检结果
+  }
+}
+
+async function handleSmoothGroupVertical(): Promise<void> {
+  const count = store.groupTunnels.value.length
+  if (count === 0) return
+  try {
+    await ElMessageBox.confirm(
+      `将重新按沿线累计水平里程顺平全部 ${count} 座隧道及连接段的高程，并开启平纵分离（恒定纵坡），彻底消除“过山车”起伏与隧道间高程跳变。操作支持「撤销」恢复。`,
+      '一键顺平隧道群纵坡',
+      {
+        confirmButtonText: '按首尾连坡顺平（推荐，≤3%）',
+        cancelButtonText: '全群拉平为水平（0% 纵坡）',
+        distinguishCancelAndClose: true,
+        type: 'info',
+      },
+    )
+    const res = store.smoothGroupVerticalProfile('uniform_grade')
+    showNotice(
+      `已顺平 ${res.tunnelCount} 座隧道纵断面（统一纵坡 ${res.gradePercent}% ，高程 ${res.startElevation}m → ${res.endElevation}m）`,
+      { canUndo: true },
+    )
+  } catch (action) {
+    if (action === 'cancel') {
+      const res = store.smoothGroupVerticalProfile('level')
+      showNotice(
+        `已将全部 ${res.tunnelCount} 座隧道与连接段水平拉平至 ${res.startElevation}m`,
+        { canUndo: true },
+      )
+    }
+  }
+}
+
 async function handleRemoveTunnel(tunnelId: string): Promise<void> {
   const target = store.groupTunnels.value.find(t => t.id === tunnelId)
   if (!target || store.groupTunnels.value.length <= 1) return
@@ -716,6 +794,8 @@ function handleOpenControl(): void {
             @select-tunnel="handleSelectGroupTunnel"
             @select-connector="handleSelectConnector"
             @add-tunnel="openAddTunnelDialog"
+            @smooth-group-vertical="handleSmoothGroupVertical"
+            @calibrate-terrain="handleCalibrateTerrain"
             @remove-tunnel="handleRemoveTunnel"
             @select-devices="store.selectDevices"
             @toggle-device-selection="store.toggleDeviceSelection"

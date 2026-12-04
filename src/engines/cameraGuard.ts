@@ -20,6 +20,10 @@ export interface CameraGuardOptions {
   isIntroPlaying: () => boolean
   isUnderground: () => boolean
   isWallsVisible: () => boolean
+  /** 相机位于洞口局部开挖路堑内时返回 true（允许顺路堑贴近洞口进洞，不被山顶地表顶出） */
+  isInsidePortalExcavation?: (cameraPos: Cartesian3) => boolean
+  /** 相机位于隧道群其他隧道洞身内部时返回 true */
+  isInsideAnyTunnel?: (cameraPos: Cartesian3) => boolean
 }
 
 const MIN_GROUND_CLEARANCE = 1.5
@@ -46,7 +50,16 @@ interface LocalSample {
 }
 
 export function addCameraGuard(options: CameraGuardOptions): { setEnabled: (enabled: boolean) => void; dispose: () => void } {
-  const { viewer, getSurvey, isRoaming, isIntroPlaying, isUnderground, isWallsVisible } = options
+  const {
+    viewer,
+    getSurvey,
+    isRoaming,
+    isIntroPlaying,
+    isUnderground,
+    isWallsVisible,
+    isInsidePortalExcavation,
+    isInsideAnyTunnel,
+  } = options
   let enabled = true
 
   // Reduce near clipping artifacts when inspecting walls, portals, or equipment up close.
@@ -228,6 +241,8 @@ export function addCameraGuard(options: CameraGuardOptions): { setEnabled: (enab
     const survey = getSurvey()
     const sample = findNearestTubeSample(cameraPos)
     if (sample && clampInteriorEnvelope(sample, survey)) return
+    if (isInsideAnyTunnel?.(cameraPos)) return
+    if (isInsidePortalExcavation?.(cameraPos)) return
 
     // Exterior terrain clearance protection.
     const carto = Cartographic.fromCartesian(cameraPos, undefined, scratchCarto)

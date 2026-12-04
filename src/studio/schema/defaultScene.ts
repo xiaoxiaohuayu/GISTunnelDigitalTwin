@@ -50,9 +50,10 @@ export function createDefaultSceneDocument(): TunnelSceneDocument {
   const startPoint = {
     longitude: DEMO_LONGITUDE,
     latitude: DEMO_LATITUDE,
-    elevation: 700,
+    elevation: 725,
   }
-  const endPoint = computeEndPointFromVector(startPoint, 1200, DEMO_HEADING, 0)
+  // 默认按实测山地地形走势配置 -3.0% 顺坡，避免东段隧道破土穿模，同时符合山区高速纵坡规范
+  const endPoint = computeEndPointFromVector(startPoint, 1200, DEMO_HEADING, -3.0)
   // 默认配置符合山区高速线形规范的平缓 S 形弯道控制点，开箱即呈现自然弯曲隧道
   const controlPoints = generatePresetControlPoints(startPoint, endPoint, 's_curve')
 

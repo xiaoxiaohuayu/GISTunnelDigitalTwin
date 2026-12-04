@@ -6,6 +6,7 @@ import type {
   TunnelBodyConfig,
   TunnelBoreConfig,
   TunnelWallConfig,
+  VerticalProfileMode,
 } from '../../schema/tunnelSchema'
 import StudioIcon from '../StudioIcon.vue'
 import {
@@ -18,6 +19,7 @@ import {
 } from '../../geometry/alignmentMath'
 import {
   createMidpointControlPoint,
+  flattenControlPointElevations,
   parseCenterlinePointsText,
   type CenterlinePresetKind,
 } from '../../geometry/centerlineMath'
@@ -76,7 +78,21 @@ watch(
 
 const draftAlignment = computed(() => computeTunnelAlignmentMetrics(draftTunnel.value))
 
-const draftControlPoints = computed(() => draftTunnel.value.controlPoints ?? [])
+const draftVerticalMode = computed<VerticalProfileMode>(
+  () => draftTunnel.value.verticalProfileMode ?? 'linear',
+)
+
+const draftControlPoints = computed(() => {
+  const list = draftTunnel.value.controlPoints ?? []
+  if (draftVerticalMode.value === 'linear' && list.length > 0) {
+    return flattenControlPointElevations(
+      draftTunnel.value.startPoint,
+      draftTunnel.value.endPoint,
+      list,
+    )
+  }
+  return list
+})
 
 const minRadiusWarning = computed(() => {
   const r = draftAlignment.value.minCurveRadius
@@ -87,6 +103,33 @@ const minRadiusWarning = computed(() => {
   if (r < 250) return `注意：最小弯曲半径 ${r} m，小于常规 80km/h 公路隧道建议值（250 m）`
   return ''
 })
+
+const gradeWarning = computed(() => {
+  const maxG = Math.abs(draftAlignment.value.maxAbsGradePercent)
+  if (maxG > 4) {
+    return `纵坡过陡风险：当前最大纵坡 ${maxG.toFixed(2)}% > 4%（真实公路隧道一般控制在 ±3% 以内），建议调整起止高程或使用隧道群「顺平纵坡」`
+  }
+  if (maxG > 3) {
+    return `注意：当前最大纵坡 ${maxG.toFixed(2)}%，高于常规公路隧道建议限值（3%）`
+  }
+  return ''
+})
+
+function setDraftVerticalMode(mode: VerticalProfileMode): void {
+  const list = draftTunnel.value.controlPoints ?? []
+  draftTunnel.value = {
+    ...draftTunnel.value,
+    verticalProfileMode: mode,
+    controlPoints:
+      mode === 'linear' && list.length > 0
+        ? flattenControlPointElevations(
+            draftTunnel.value.startPoint,
+            draftTunnel.value.endPoint,
+            list,
+          )
+        : list,
+  }
+}
 
 function updateDraftControlPoint(id: string, patch: Partial<CenterlineControlPoint>): void {
   draftTunnel.value = {
@@ -171,10 +214,18 @@ function updateDraftBore(boreId: string, patch: Partial<TunnelBoreConfig>): void
 }
 
 function updateDraftPoint(which: 'startPoint' | 'endPoint', patch: Partial<TunnelBodyConfig['startPoint']>): void {
-  draftTunnel.value = {
+  const nextTunnel: TunnelBodyConfig = {
     ...draftTunnel.value,
     [which]: { ...draftTunnel.value[which], ...patch },
   }
+  if ((nextTunnel.verticalProfileMode ?? 'linear') === 'linear' && nextTunnel.controlPoints?.length) {
+    nextTunnel.controlPoints = flattenControlPointElevations(
+      nextTunnel.startPoint,
+      nextTunnel.endPoint,
+      nextTunnel.controlPoints,
+    )
+  }
+  draftTunnel.value = nextTunnel
 }
 
 function applyDraftVector(next: { horizontalLength?: number; headingDeg?: number; gradePercent?: number }): void {
@@ -438,14 +489,65 @@ function asNum(value: unknown, cb: (num: number) => void): void {
         <span>{{ props.centerlineEditVisible ? '正在 3D 视口编辑弯道控制点（点击关闭）' : '在 3D 视口中直接拖拽掰弯中线' }}</span>
       </button>
 
+      <!-- 纵断面模式（平纵分离，消除洞身随地形/中间点起伏） -->
+      <div class="p-2 rounded-[7px] bg-white/4 border border-solid border-white/10 space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-600 text-twin-text">纵断面高程模式</span>
+          <span class="text-[10px] text-twin-muted">
+            {{ draftVerticalMode === 'linear' ? '平纵分离 · 恒定纵坡' : '逐点自定义高程' }}
+          </span>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            class="px-2 py-1 rounded-[5px] border border-solid text-[11px] font-500 cursor-pointer transition"
+            :class="
+              draftVerticalMode === 'linear'
+                ? 'border-[#38e8c6]/65 bg-[#0f3a2c] text-[#8ef7e0]'
+                : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10 hover:text-twin-text'
+            "
+            @click="setDraftVerticalMode('linear')"
+          >
+            恒定纵坡（推荐）
+          </button>
+          <button
+            type="button"
+            class="px-2 py-1 rounded-[5px] border border-solid text-[11px] font-500 cursor-pointer transition"
+            :class="
+              draftVerticalMode === 'custom'
+                ? 'border-[#f59e0b]/65 bg-[#361e12] text-[#fcd38d]'
+                : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10 hover:text-twin-text'
+            "
+            @click="setDraftVerticalMode('custom')"
+          >
+            自由高程
+          </button>
+        </div>
+        <div class="text-[10.5px] leading-snug text-twin-muted">
+          {{
+            draftVerticalMode === 'linear'
+              ? '平面弯道与高程分离：洞身按起止高程保持恒定纵坡，不会因中间控制点或贴地数据上下起伏。'
+              : '允许每个中间控制点设置独立高程（变坡/竖曲线），请控制最大纵坡在 ±3% 以内。'
+          }}
+        </div>
+      </div>
+
       <div class="text-[11px] text-twin-sub tabular flex flex-wrap gap-x-2.5 gap-y-0.5">
         <span>曲线长：{{ draftAlignment.horizontalLength }} m</span>
         <span>
           最小半径：{{ Number.isFinite(draftAlignment.minCurveRadius) ? `${draftAlignment.minCurveRadius} m` : '∞（直线）' }}
         </span>
+        <span>最大纵坡：{{ draftAlignment.maxAbsGradePercent }}%</span>
         <span v-if="draftAlignment.isCurved">
           方位：{{ draftAlignment.headingDeg }}° → {{ draftAlignment.endHeadingDeg }}°
         </span>
+      </div>
+
+      <div
+        v-if="gradeWarning"
+        class="px-2.5 py-1.5 rounded-[6px] bg-[#361e12] border border-solid border-[#f59e0b]/45 text-[11px] text-[#fcd38d]"
+      >
+        {{ gradeWarning }}
       </div>
 
       <div
@@ -536,7 +638,9 @@ function asNum(value: unknown, cb: (num: number) => void): void {
               />
             </div>
             <div class="space-y-0.5">
-              <label class="text-[10px] text-twin-muted block">高程(m)</label>
+              <label class="text-[10px] text-twin-muted block">
+                {{ draftVerticalMode === 'linear' ? '高程(自动)' : '高程(m)' }}
+              </label>
               <el-input-number
                 size="small"
                 class="w-full"
@@ -545,6 +649,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
                 :min="-500"
                 :max="8000"
                 :controls="false"
+                :disabled="draftVerticalMode === 'linear'"
                 :model-value="cp.elevation"
                 @update:model-value="(value: unknown) => asNum(value, elevation => updateDraftControlPoint(cp.id, { elevation }))"
               />

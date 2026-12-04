@@ -20,6 +20,7 @@ import { STUDIO_SCHEMA_VERSION } from '../schema/tunnelSchema.ts'
 import {
   buildCenterlineAlignment,
   createEnuTransform,
+  flattenControlPointElevations,
   generatePresetControlPoints,
   type CenterlineAlignment,
   type CenterlinePresetKind,
@@ -86,10 +87,35 @@ export interface ResolvedConnectorGeometry {
 }
 
 /**
+ * Fritsch-Carlson 单调三次 Hermite 竖向切线钳制：
+ * 保证连接段高程在两端洞门之间单调平滑过渡，彻底杜绝因两端纵坡或高差过大导致的“凸包/深坑”过冲。
+ */
+function clampMonotoneHermiteVerticalSlopes(
+  deltaU: number,
+  rawM0U: number,
+  rawM1U: number,
+): [number, number] {
+  if (Math.abs(deltaU) < 1e-4) {
+    return [0, 0]
+  }
+  let m0 = rawM0U * deltaU > 0 ? rawM0U : 0
+  let m1 = rawM1U * deltaU > 0 ? rawM1U : 0
+  const alpha = m0 / deltaU
+  const beta = m1 / deltaU
+  const norm = Math.hypot(alpha, beta)
+  if (norm > 3) {
+    const scale = 3 / norm
+    m0 *= scale
+    m1 *= scale
+  }
+  return [m0, m1]
+}
+
+/**
  * 从前一座隧道的出口洞门按指定净间隔（gapMeters，0 表示两洞门紧邻贴合）续接推算下一座隧道的起止点与控制点
  */
 export function computeContinuedTunnelGeometry(
-  prevTunnel: Pick<TunnelBodyConfig, 'startPoint' | 'endPoint' | 'controlPoints'>,
+  prevTunnel: Pick<TunnelBodyConfig, 'startPoint' | 'endPoint' | 'controlPoints' | 'verticalProfileMode'>,
   options: {
     /** 两座隧道洞门之间的净间隔（米，0 / 400 / 800 等） */
     gapMeters: number
@@ -112,6 +138,7 @@ export function computeContinuedTunnelGeometry(
     prevTunnel.endPoint,
     prevTunnel.controlPoints,
     2,
+    { verticalProfileMode: prevTunnel.verticalProfileMode ?? 'linear' },
   )
   const safeGap = Math.max(0, options.gapMeters)
   const safeLen = Math.max(120, options.lengthMeters)
@@ -177,8 +204,8 @@ export function computeContinuedTunnelGeometry(
  * 基于相邻两座隧道各自的弯曲中线与连接段可选控制点，精确求解两洞门之间的平滑连接段几何
  */
 export function resolveConnectorGeometry(
-  fromTunnel: Pick<TunnelBodyConfig, 'startPoint' | 'endPoint' | 'controlPoints'>,
-  toTunnel: Pick<TunnelBodyConfig, 'startPoint' | 'endPoint' | 'controlPoints'>,
+  fromTunnel: Pick<TunnelBodyConfig, 'startPoint' | 'endPoint' | 'controlPoints' | 'verticalProfileMode'>,
+  toTunnel: Pick<TunnelBodyConfig, 'startPoint' | 'endPoint' | 'controlPoints' | 'verticalProfileMode'>,
   _structureType?: ConnectorStructureType,
   controlPoints?: readonly CenterlineControlPoint[],
 ): ResolvedConnectorGeometry {
@@ -187,12 +214,14 @@ export function resolveConnectorGeometry(
     fromTunnel.endPoint,
     fromTunnel.controlPoints,
     2,
+    { verticalProfileMode: fromTunnel.verticalProfileMode ?? 'linear' },
   )
   const toAlign = buildCenterlineAlignment(
     toTunnel.startPoint,
     toTunnel.endPoint,
     toTunnel.controlPoints,
     2,
+    { verticalProfileMode: toTunnel.verticalProfileMode ?? 'linear' },
   )
 
   const exitEval = fromAlign.evaluateAt(fromAlign.horizontalLength + GROUP_PORTAL_EXTENSION)
@@ -214,6 +243,7 @@ export function resolveConnectorGeometry(
     endGeo,
     hasCustomCurve ? controlPoints : undefined,
     2,
+    { verticalProfileMode: 'linear' },
   )
 
   const exitRad = (exitEval.headingDeg * Math.PI) / 180
@@ -245,17 +275,22 @@ export function resolveConnectorGeometry(
     }
     accumS = alignment.horizontalLength
   } else {
-    // Hermite 端点切向量（确保两端洞门 C1 切线顺滑衔接）
+    // Hermite 端点切向量（水平 C1 顺滑衔接，竖向施加单调约束杜绝高程过冲）
     const mScale = Math.max(1, chordHoriz * 0.85)
+    const [m0U, m1U] = clampMonotoneHermiteVerticalSlopes(
+      p1.u - p0.u,
+      (exitEval.gradePercent / 100) * mScale,
+      (entryEval.gradePercent / 100) * mScale,
+    )
     const m0: EnuPoint = {
       e: Math.sin(exitRad) * mScale,
       n: Math.cos(exitRad) * mScale,
-      u: (exitEval.gradePercent / 100) * mScale,
+      u: m0U,
     }
     const m1: EnuPoint = {
       e: Math.sin(entryRad) * mScale,
       n: Math.cos(entryRad) * mScale,
-      u: (entryEval.gradePercent / 100) * mScale,
+      u: m1U,
     }
 
     const segCount = chordHoriz <= 2 ? 2 : Math.max(8, Math.min(240, Math.ceil(chordHoriz / 4)))
@@ -458,8 +493,13 @@ export function resolveConnectorBoreSamples(
     const aEnu = localTransform.ecefToEnu(geom.fromAlign.pointEcefAt(sA, -boreLateralOffset, 0))
     const bEnu = localTransform.ecefToEnu(geom.toAlign.pointEcefAt(sB, -boreLateralOffset, 0))
     const chord = Math.max(0.5, Math.hypot(bEnu.e - aEnu.e, bEnu.n - aEnu.n))
-    const m0 = { e: Math.sin(exitRad) * chord, n: Math.cos(exitRad) * chord, u: (startEval.gradePercent / 100) * chord }
-    const m1 = { e: Math.sin(entryRad) * chord, n: Math.cos(entryRad) * chord, u: (endEval.gradePercent / 100) * chord }
+    const [m0U, m1U] = clampMonotoneHermiteVerticalSlopes(
+      bEnu.u - aEnu.u,
+      (startEval.gradePercent / 100) * chord,
+      (endEval.gradePercent / 100) * chord,
+    )
+    const m0 = { e: Math.sin(exitRad) * chord, n: Math.cos(exitRad) * chord, u: m0U }
+    const m1 = { e: Math.sin(entryRad) * chord, n: Math.cos(entryRad) * chord, u: m1U }
     const steps = 6
     for (let i = 0; i <= steps; i++) {
       const t = i / steps
@@ -562,6 +602,7 @@ export function buildConnectorVirtualDocument(
       startPoint: geom.startGeo,
       endPoint: geom.endGeo,
       controlPoints: connector.controlPoints ?? [],
+      verticalProfileMode: 'linear',
       startApproachLength: 0,
       endApproachLength: 0,
       portalArch: { ...fromUnit.tunnel.portalArch },
@@ -623,6 +664,7 @@ export function computeTunnelGroupSummary(
       unit.tunnel.endPoint,
       unit.tunnel.controlPoints,
       4,
+      { verticalProfileMode: unit.tunnel.verticalProfileMode ?? 'linear' },
     )
     totalTunnelLength += align.horizontalLength
     totalDeviceCount += unit.devices?.length ?? 0
@@ -654,5 +696,142 @@ export function computeTunnelGroupSummary(
     totalCorridorLength: Math.round(totalTunnelLength + totalConnectorLength),
     totalDeviceCount,
     totalFacilityCount,
+  }
+}
+
+export type GroupVerticalSmoothMode = 'uniform_grade' | 'level'
+
+export interface SmoothGroupVerticalProfileResult {
+  tunnels: TunnelUnitDocument[]
+  connectors: TunnelConnectorConfig[]
+  gradePercent: number
+  startElevation: number
+  endElevation: number
+}
+
+/**
+ * 一键顺平隧道群纵断面（消除相邻隧道间的高程跳变与洞身波浪起伏）：
+ * - 沿全线累计水平里程（含洞身弧长、洞门延伸与连接段净距）重新分配每座隧道的起止高程；
+ * - 所有隧道切换为平纵分离（linear）模式，并拉平隧道与连接段的全部中间控制点高程；
+ * - uniform_grade 模式以首末隧道起止高程连坡，并将全线纵坡限制在合理上限（默认 ±3%）内；
+ * - level 模式以首座隧道起点高程为基准将整组隧道群拉平为 0% 纵坡。
+ */
+export function smoothTunnelGroupVerticalProfile(
+  tunnels: readonly TunnelUnitDocument[],
+  connectors: readonly TunnelConnectorConfig[],
+  options: {
+    mode?: GroupVerticalSmoothMode
+    maxGradePercent?: number
+  } = {},
+): SmoothGroupVerticalProfileResult {
+  const mode: GroupVerticalSmoothMode = options.mode ?? 'uniform_grade'
+  const maxGrade = Math.max(0.5, Math.min(8, options.maxGradePercent ?? 3.0))
+
+  const nextTunnels = tunnels.map(
+    unit => JSON.parse(JSON.stringify(unit)) as TunnelUnitDocument,
+  )
+  const nextConnectors = connectors.map(
+    conn => JSON.parse(JSON.stringify(conn)) as TunnelConnectorConfig,
+  )
+
+  if (nextTunnels.length === 0) {
+    return {
+      tunnels: nextTunnels,
+      connectors: nextConnectors,
+      gradePercent: 0,
+      startElevation: 0,
+      endElevation: 0,
+    }
+  }
+
+  // 1. 计算各座隧道沿整条走廊的起止水平里程
+  const startStations: number[] = []
+  const endStations: number[] = []
+  let cursorS = 0
+
+  for (let i = 0; i < nextTunnels.length; i++) {
+    const unit = nextTunnels[i]!
+    const align = buildCenterlineAlignment(
+      unit.tunnel.startPoint,
+      unit.tunnel.endPoint,
+      unit.tunnel.controlPoints,
+      4,
+      { verticalProfileMode: 'linear' },
+    )
+    const startS = cursorS
+    const endS = startS + align.horizontalLength
+    startStations.push(startS)
+    endStations.push(endS)
+
+    if (i < nextTunnels.length - 1) {
+      const nextUnit = nextTunnels[i + 1]!
+      const conn = nextConnectors.find(
+        c => c.fromTunnelId === unit.id && c.toTunnelId === nextUnit.id,
+      )
+      const geom = resolveConnectorGeometry(
+        unit.tunnel,
+        nextUnit.tunnel,
+        conn?.structureType,
+        conn?.controlPoints,
+      )
+      cursorS = endS + GROUP_PORTAL_EXTENSION * 2 + geom.actualGapMeters
+    }
+  }
+
+  const totalSpan = Math.max(1, endStations[endStations.length - 1]! - startStations[0]!)
+  const startElevation = Number(nextTunnels[0]!.tunnel.startPoint.elevation.toFixed(2))
+  const rawEndElevation = nextTunnels[nextTunnels.length - 1]!.tunnel.endPoint.elevation
+
+  let gradePercent = 0
+  if (mode === 'uniform_grade') {
+    const rawGrade = ((rawEndElevation - startElevation) / totalSpan) * 100
+    gradePercent = Math.max(-maxGrade, Math.min(maxGrade, rawGrade))
+  }
+  const slope = gradePercent / 100
+  const elevAt = (s: number): number =>
+    Number((startElevation + (s - startStations[0]!) * slope).toFixed(2))
+
+  // 2. 重写每座隧道起止高程与中间控制点高程，并强制开启平纵分离
+  for (let i = 0; i < nextTunnels.length; i++) {
+    const unit = nextTunnels[i]!
+    unit.tunnel.verticalProfileMode = 'linear'
+    unit.tunnel.startPoint = {
+      ...unit.tunnel.startPoint,
+      elevation: elevAt(startStations[i]!),
+    }
+    unit.tunnel.endPoint = {
+      ...unit.tunnel.endPoint,
+      elevation: elevAt(endStations[i]!),
+    }
+    if (unit.tunnel.controlPoints && unit.tunnel.controlPoints.length > 0) {
+      unit.tunnel.controlPoints = flattenControlPointElevations(
+        unit.tunnel.startPoint,
+        unit.tunnel.endPoint,
+        unit.tunnel.controlPoints,
+      )
+    }
+  }
+
+  // 3. 同步拉平所有连接段的自定义中间控制点高程，确保洞门之间零跳变
+  const unitMap = new Map(nextTunnels.map(u => [u.id, u]))
+  for (const conn of nextConnectors) {
+    if (!conn.controlPoints || conn.controlPoints.length === 0) continue
+    const fromUnit = unitMap.get(conn.fromTunnelId)
+    const toUnit = unitMap.get(conn.toTunnelId)
+    if (!fromUnit || !toUnit) continue
+    const geom = resolveConnectorGeometry(fromUnit.tunnel, toUnit.tunnel, conn.structureType)
+    conn.controlPoints = flattenControlPointElevations(
+      geom.startGeo,
+      geom.endGeo,
+      conn.controlPoints,
+    )
+  }
+
+  return {
+    tunnels: nextTunnels,
+    connectors: nextConnectors,
+    gradePercent: Number(gradePercent.toFixed(3)),
+    startElevation,
+    endElevation: elevAt(endStations[endStations.length - 1]!),
   }
 }

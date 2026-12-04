@@ -71,9 +71,11 @@ import { adaptStudioDocToSurvey } from './studioProjectAdapter'
 import { addStudioTunnelInterior } from './studioTunnelInterior'
 import { addStudioTunnelDetails } from './studioTunnelDetails'
 import { addStudioPortalSite } from './studioPortalSite'
+import type { PortalExcavationBox } from './studioPortalExcavation'
 import { addStudioCanopies } from './studioCanopy'
 import { addStudioPortalBoards } from './studioPortalBoards'
 import { addStudioPortalTrafficSigns } from './studioPortalTrafficSigns'
+import type { ClippingPolygon } from 'cesium'
 
 export const GROUP_TUNNEL_PICK_PREFIX = 'studio-group-tunnel:'
 export const GROUP_CONNECTOR_PICK_PREFIX = 'studio-group-connector:'
@@ -83,6 +85,12 @@ export const GROUP_CONNECTOR_FACILITY_PREFIX = 'studio-group-conn-fac:'
 export interface StudioTunnelGroupHandle {
   /** 获取整条隧道群覆盖的包围球（供「全群总览」视角一键居中） */
   getGroupBoundingSphere: () => BoundingSphere | null
+  /** 汇总所有上下文隧道洞口的局部地形裁剪多边形 */
+  getExcavations: () => ClippingPolygon[]
+  /** 汇总所有上下文隧道洞口的开挖路堑区域（供相机防穿山守卫在洞口开挖区内放行） */
+  getExcavationBoxes: () => PortalExcavationBox[]
+  /** 同步上下文隧道的地下/实景模式（网格或地下模式下隐藏山石补壁） */
+  setUnderground: (enabled: boolean) => void
   /** 开关同屏上下文隧道与连接段显隐 */
   setContextVisible: (visible: boolean) => void
   /** 同步隧道群所有非活跃隧道的墙体显隐 */
@@ -352,6 +360,9 @@ function appendArchHeadwallMesh(
 }
 
 interface ContextTunnelHandle {
+  getExcavations: () => ClippingPolygon[]
+  getExcavationBoxes: () => PortalExcavationBox[]
+  setUnderground: (enabled: boolean) => void
   setVisible: (visible: boolean) => void
   setWallsVisible: (visible: boolean) => void
   setWallOpacity: (opacity: number) => void
@@ -373,6 +384,8 @@ function buildFullFidelityContextTunnel(
     hasPrevDivider: boolean
     hasNextDivider: boolean
     initialVisible: boolean
+    initialUnderground: boolean
+    onExcavationsReady?: () => void
   },
   labels: LabelCollection,
   allWorldPoints: Cartesian3[],
@@ -425,6 +438,7 @@ function buildFullFidelityContextTunnel(
   const portalSites: Array<Awaited<ReturnType<typeof addStudioPortalSite>>> = []
   let disposed = false
   let currentVisible = options.initialVisible
+  let currentUnderground = options.initialUnderground
 
   const portalEnds: Array<{ end: 0 | 1; hideCrossover: boolean }> = []
   if (!options.hasPrevDivider) {
@@ -449,8 +463,10 @@ function buildFullFidelityContextTunnel(
         project.bores.map(bore => mouthName(project, bore.id, end)),
         unit.tunnel.portalArch.textColor,
       )
+      site.setUnderground(currentUnderground)
       site.setVisible(currentVisible)
       portalSites.push(site)
+      options.onExcavationsReady?.()
       viewer.scene.requestRender()
     }),
   )
@@ -490,6 +506,17 @@ function buildFullFidelityContextTunnel(
   applyVisible(options.initialVisible)
 
   return {
+    getExcavations: () => (currentVisible ? portalSites.flatMap(s => s.excavations) : []),
+    getExcavationBoxes: () =>
+      currentVisible
+        ? portalSites
+            .map(s => s.excavationBox)
+            .filter((box): box is PortalExcavationBox => box !== null)
+        : [],
+    setUnderground(enabled: boolean) {
+      currentUnderground = enabled
+      for (const s of portalSites) s.setUnderground(enabled)
+    },
     setVisible: applyVisible,
     setWallsVisible(visible: boolean) {
       for (const h of interiors) h.setWallsVisible(visible)
@@ -1164,12 +1191,19 @@ function buildConnectorPrimitives(
 export function addStudioTunnelGroupContext(
   viewer: Viewer,
   doc: TunnelSceneDocument,
-  options: { visible?: boolean } = {},
+  options: {
+    visible?: boolean
+    underground?: boolean
+    onExcavationsReady?: () => void
+  } = {},
 ): StudioTunnelGroupHandle {
   const group = doc.group
   if (!group || group.tunnels.length <= 1) {
     return {
       getGroupBoundingSphere: () => null,
+      getExcavations: () => [],
+      getExcavationBoxes: () => [],
+      setUnderground: () => {},
       setContextVisible: () => {},
       setWallsVisible: () => {},
       setWallOpacity: () => {},
@@ -1178,6 +1212,7 @@ export function addStudioTunnelGroupContext(
   }
 
   const initialVisible = options.visible !== false
+  const initialUnderground = options.underground ?? false
   const contextTunnelHandles: ContextTunnelHandle[] = []
   const connectorPrimitives: Primitive[] = []
   const connectorEntities: Entity[] = []
@@ -1193,6 +1228,7 @@ export function addStudioTunnelGroupContext(
       activeUnit.tunnel.endPoint,
       activeUnit.tunnel.controlPoints,
       8,
+      { verticalProfileMode: activeUnit.tunnel.verticalProfileMode ?? 'linear' },
     )
     for (const s of [-GROUP_PORTAL_EXTENSION, activeAlign.horizontalLength * 0.5, activeAlign.horizontalLength + GROUP_PORTAL_EXTENSION]) {
       const ecef = activeAlign.pointEcefAt(s, 0, 4)
@@ -1223,6 +1259,8 @@ export function addStudioTunnelGroupContext(
         hasPrevDivider,
         hasNextDivider,
         initialVisible,
+        initialUnderground,
+        onExcavationsReady: options.onExcavationsReady,
       },
       labels,
       allWorldPoints,
@@ -1399,6 +1437,12 @@ export function addStudioTunnelGroupContext(
 
   return {
     getGroupBoundingSphere: () => (boundingSphere ? BoundingSphere.clone(boundingSphere) : null),
+    getExcavations: () => contextTunnelHandles.flatMap(h => h.getExcavations()),
+    getExcavationBoxes: () => contextTunnelHandles.flatMap(h => h.getExcavationBoxes()),
+    setUnderground(enabled: boolean) {
+      for (const h of contextTunnelHandles) h.setUnderground(enabled)
+      if (!viewer.isDestroyed()) viewer.scene.requestRender()
+    },
     setContextVisible: applyVisible,
     setWallsVisible(visible: boolean) {
       for (const h of contextTunnelHandles) h.setWallsVisible(visible)

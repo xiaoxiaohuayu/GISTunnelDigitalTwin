@@ -11,6 +11,7 @@
 import {
   BoundingSphere,
   Cartesian3,
+  ClippingPolygon,
   ClippingPolygonCollection,
   Color,
   ComponentDatatype,
@@ -35,6 +36,7 @@ import type { TunnelDeviceItem } from '../devices/deviceSchema'
 import { resolveApproachLengths } from '../geometry/alignmentMath'
 import { addStudioCanopies } from './studioCanopy'
 import { addStudioPortalSite } from './studioPortalSite'
+import type { PortalExcavationBox } from './studioPortalExcavation'
 import { addStudioTunnelInterior } from './studioTunnelInterior'
 import { addStudioTunnelDetails } from './studioTunnelDetails'
 
@@ -44,6 +46,8 @@ export type StudioEnvironmentMode = 'grid' | 'terrain' | 'translucent'
 
 export interface StudioTunnelModelHandle {
   clippingSupported: boolean
+  getExcavations: () => ClippingPolygon[]
+  getExcavationBoxes: () => PortalExcavationBox[]
   setWallsVisible: (visible: boolean) => void
   setWallOpacity: (opacity: number) => void
   setStudioLights: (devices: readonly TunnelDeviceItem[]) => void
@@ -330,6 +334,11 @@ export async function buildStudioTunnelModel(
 
   return {
     clippingSupported,
+    getExcavations: () => sites.flatMap(({ site }) => site.excavations),
+    getExcavationBoxes: () =>
+      sites
+        .map(({ site }) => site.excavationBox)
+        .filter((box): box is PortalExcavationBox => box !== null),
     setWallsVisible(visible: boolean) {
       wallsVisible = visible
       boreHandles.forEach(handle => handle.setWallsVisible(visible))

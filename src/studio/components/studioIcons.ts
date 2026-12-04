@@ -43,7 +43,10 @@ import IconMaximize from '~icons/lucide/maximize-2'
 import IconMinimize from '~icons/lucide/minimize-2'
 import IconMoon from '~icons/lucide/moon'
 import IconMountain from '~icons/lucide/mountain'
+import IconNavigation from '~icons/lucide/navigation'
 import IconPackage from '~icons/lucide/package'
+import IconPause from '~icons/lucide/pause'
+import IconPlay from '~icons/lucide/play'
 import IconSnowflake from '~icons/lucide/snowflake'
 import IconSun from '~icons/lucide/sun'
 import IconSunset from '~icons/lucide/sunset'
@@ -116,6 +119,9 @@ export const STUDIO_ICONS = {
   back: IconArrowLeft,
   'panel-left': IconPanelLeft,
   'panel-right': IconPanelRight,
+  play: IconPlay,
+  pause: IconPause,
+  navigation: IconNavigation,
   search: IconSearch,
   x: IconX,
   plus: IconPlus,

@@ -7,6 +7,9 @@ import {
   STUDIO_ATMOSPHERE_PRESETS,
   StudioCesiumEngine,
   type LiveTrafficPerfStats,
+  type RoamingScope,
+  type RoamingStateSnapshot,
+  type RoamingViewHeightMode,
   type StudioAtmosphereMode,
   type StudioCameraPreset,
   type StudioEnvironmentMode,
@@ -43,6 +46,7 @@ import type { TunnelFacilityItem } from '../schema/tunnelSchema'
 import { formatChainage } from '../geometry/alignmentMath'
 import DeviceControlPanel from '../components/DeviceControlPanel.vue'
 import StudioIcon, { type StudioIconName } from '../components/StudioIcon.vue'
+import StudioRoamingBar from '../components/StudioRoamingBar.vue'
 import '../studio-theme.css'
 
 const { navigateTo } = useAppRouter()
@@ -60,6 +64,7 @@ const atmosphereMode = ref<StudioAtmosphereMode>('sunny')
 const atmosphereMenuOpen = ref(false)
 const atmosphereMenuRef = ref<HTMLDivElement | null>(null)
 const isFullscreen = ref(false)
+const roamingState = ref<RoamingStateSnapshot | null>(null)
 
 // 实时联动运行态（WebSocket / 本地 BroadcastChannel，不污染编辑器基准配置）
 const runtimeState = ref<TunnelRuntimeState>(createInitialRuntimeState())
@@ -361,6 +366,51 @@ function initLiveOperations(): void {
   engine?.setLiveTrafficPaused(trafficPaused.value)
   engine?.setLiveTrafficDensity(trafficDensity.value)
   engine?.setLiveTrafficLodEnabled(trafficLodEnabled.value)
+}
+
+function toggleRoaming(): void {
+  if (!engine) return
+  if (roamingState.value?.active) {
+    engine.stopRoaming()
+  } else {
+    engine.startRoaming()
+  }
+}
+
+function handleRoamingTogglePlay(): void {
+  engine?.toggleRoamingPlay()
+}
+
+function handleRoamingStop(): void {
+  engine?.stopRoaming()
+}
+
+function handleRoamingSpeed(speedKmh: number): void {
+  engine?.setRoamingSpeed(speedKmh)
+}
+
+function handleRoamingProgress(ratio: number): void {
+  engine?.setRoamingProgress(ratio)
+}
+
+function handleRoamingBore(boreId: string): void {
+  engine?.setRoamingBore(boreId)
+}
+
+function handleRoamingScope(scope: RoamingScope): void {
+  engine?.setRoamingScope(scope)
+}
+
+function handleRoamingReversed(reversed: boolean): void {
+  engine?.setRoamingReversed(reversed)
+}
+
+function handleRoamingViewHeightMode(mode: RoamingViewHeightMode): void {
+  engine?.setRoamingViewHeightMode(mode)
+}
+
+function handleRoamingLoop(loop: boolean): void {
+  engine?.setRoamingLoop(loop)
 }
 
 function selectPreset(preset: StudioCameraPreset): void {
@@ -830,13 +880,27 @@ function handleKeydown(event: KeyboardEvent): void {
       trafficDensityMenuOpen.value = false
       return
     }
+    if (roamingState.value?.active) {
+      engine?.stopRoaming()
+      return
+    }
     if (selectedEntity.value) {
       closeEntityDetail()
       return
     }
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.code === 'Space' && roamingState.value?.active) {
+    event.preventDefault()
+    engine?.toggleRoamingPlay()
+    return
+  }
   const lower = event.key.toLowerCase()
+  if (lower === 'r') {
+    event.preventDefault()
+    toggleRoaming()
+    return
+  }
   if (lower === 'w' || lower === 'a' || lower === 's' || lower === 'd') {
     event.preventDefault()
     moveShiftHeld = event.shiftKey
@@ -951,6 +1015,7 @@ onMounted(async () => {
           environmentMode.value = 'translucent'
           clippingNotice.value = '当前浏览器或显卡不支持洞口地形裁切，已自动切换为地下透视模式'
         }
+        roamingState.value = engine?.getRoamingState() ?? null
         initLiveOperations()
       },
       onError: message => {
@@ -968,6 +1033,9 @@ onMounted(async () => {
       },
       onSelectConnector: connectorId => {
         engine?.focusConnector(connectorId)
+      },
+      onRoamingStateChange: nextState => {
+        roamingState.value = nextState
       },
     },
     {
@@ -1809,11 +1877,26 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
-    <!-- 底部居中悬浮控制条：视角预设 + 地形/透视切换 + 车流/墙体/昼夜 -->
+    <!-- 底部居中悬浮控制条：漫游面板 + 视角预设 + 地形/透视切换 + 车流/墙体/昼夜 -->
     <div
       v-if="!isLoading && !errorMessage"
       class="pointer-events-none absolute bottom-4 inset-x-3 z-20 flex flex-col items-center gap-2"
     >
+      <StudioRoamingBar
+        v-if="roamingState?.active"
+        class="pointer-events-auto"
+        :state="roamingState"
+        @toggle-play="handleRoamingTogglePlay"
+        @stop="handleRoamingStop"
+        @set-speed="handleRoamingSpeed"
+        @set-progress="handleRoamingProgress"
+        @set-bore="handleRoamingBore"
+        @set-scope="handleRoamingScope"
+        @set-reversed="handleRoamingReversed"
+        @set-view-height-mode="handleRoamingViewHeightMode"
+        @set-loop="handleRoamingLoop"
+      />
+
       <div
         class="pointer-events-auto flex items-center gap-2 flex-wrap justify-center px-2.5 py-1.5 rounded-[12px] bg-[#0e1420]/86 backdrop-blur-md border border-solid border-[#2b3952]/85 shadow-2xl max-w-full"
       >
@@ -1824,13 +1907,27 @@ onBeforeUnmount(() => {
             :key="preset.value"
             type="button"
             class="studio-tool-btn"
-            :class="{ 'studio-tool-btn--active': activePreset === preset.value }"
+            :class="{ 'studio-tool-btn--active': !roamingState?.active && activePreset === preset.value }"
             :title="`${preset.label} (快捷键 ${preset.key})`"
             @click="selectPreset(preset.value)"
           >
             <span>{{ preset.label }}</span>
           </button>
         </div>
+
+        <!-- 隧道自动漫游入口 -->
+        <button
+          type="button"
+          class="studio-tool-btn studio-tool-btn--outlined"
+          :class="{
+            '!border-[#38e8c6]/70 !bg-[#0f3a2c] !text-[#8ef7e0] font-600': roamingState?.active,
+          }"
+          title="沿弯曲中线第一人称自动漫游（快捷键 R 开启/退出，Space 暂停）"
+          @click="toggleRoaming"
+        >
+          <StudioIcon name="navigation" :size="13" />
+          <span>{{ roamingState?.active ? '漫游中' : '隧道漫游' }}</span>
+        </button>
 
         <span class="hidden md:inline-block w-[1px] h-5 bg-[var(--ide-border)]" aria-hidden="true" />
 
@@ -2006,7 +2103,7 @@ onBeforeUnmount(() => {
       <div
         class="px-3 py-1 rounded-full bg-[#09101d]/75 border border-solid border-[#25324a]/70 text-[11px] text-[var(--ide-text-muted)]"
       >
-        左键平移 · 右键旋转 · 滚轮缩放 · WASD 移动视角（Shift 加速）· 快捷键 1–4 切换视角
+        左键平移 · 右键旋转 · 滚轮缩放 · WASD 移动（Shift 加速）· 快捷键 1–4 视角 · R 漫游 / Space 暂停
       </div>
     </div>
 

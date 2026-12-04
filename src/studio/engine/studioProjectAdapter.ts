@@ -266,7 +266,9 @@ function buildCurvedSurvey(
  */
 export function adaptStudioDocToSurvey(doc: TunnelSceneDocument): AdaptedTunnelScene {
   const { tunnel, facilities } = doc
-  const alignment = buildCenterlineAlignment(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints, 2)
+  const alignment = buildCenterlineAlignment(tunnel.startPoint, tunnel.endPoint, tunnel.controlPoints, 2, {
+    verticalProfileMode: tunnel.verticalProfileMode ?? 'linear',
+  })
   const horizontalLength = Math.max(80, Math.round(alignment.horizontalLength))
 
   // 保留全部可见洞筒（支持单洞、双洞及三洞及以上多洞扩展）

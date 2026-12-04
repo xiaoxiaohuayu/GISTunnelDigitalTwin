@@ -27,7 +27,11 @@ import {
 import type { Entity, Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
 import type { GeoPoint, TunnelSceneDocument } from '../schema/tunnelSchema'
-import { buildCenterlineAlignment, type CenterlineAlignment } from '../geometry/centerlineMath'
+import {
+  buildCenterlineAlignment,
+  flattenControlPointElevations,
+  type CenterlineAlignment,
+} from '../geometry/centerlineMath'
 
 /** 拾取 ID 前缀（保留用于外部兼容与实体识别） */
 export const CENTERLINE_CP_PICK_PREFIX = 'studio-centerline-cp:'
@@ -286,7 +290,27 @@ export function createStudioCenterlineEditor(
       cp.id === state.node.key ? { ...cp, ...state.currentGeo } : cp,
     )
 
-    const previewAlignment = buildCenterlineAlignment(nextStart, nextEnd, nextMiddle, 6)
+    const mode = currentDoc.tunnel.verticalProfileMode ?? 'linear'
+    const previewAlignment = buildCenterlineAlignment(nextStart, nextEnd, nextMiddle, 6, {
+      verticalProfileMode: mode,
+    })
+    const displayMiddle =
+      mode === 'linear' && nextMiddle.length > 0
+        ? flattenControlPointElevations(nextStart, nextEnd, nextMiddle)
+        : nextMiddle
+    if (mode === 'linear' && state.node.kind === 'middle') {
+      const matched = displayMiddle.find(cp => cp.id === state.node.key)
+      if (matched) {
+        state.currentGeo = { ...state.currentGeo, elevation: matched.elevation }
+        const snappedTop = controlPointWorld(state.currentGeo, GUIDE_ELEVATION_OFFSET)
+        const snappedBase = controlPointWorld(state.currentGeo, 0.3)
+        state.node.topWorld = snappedTop
+        state.node.pointEntity.position = new ConstantPositionProperty(snappedTop)
+        if (state.node.dropEntity.polyline) {
+          state.node.dropEntity.polyline.positions = new ConstantProperty([snappedBase, snappedTop])
+        }
+      }
+    }
     state.previewLength = previewAlignment.horizontalLength
     state.previewMinRadius = previewAlignment.minCurveRadius
 
@@ -297,7 +321,7 @@ export function createStudioCenterlineEditor(
 
     const polyPositions = [
       controlPointWorld(nextStart),
-      ...nextMiddle.map(cp => controlPointWorld(cp)),
+      ...displayMiddle.map(cp => controlPointWorld(cp)),
       controlPointWorld(nextEnd),
     ]
     if (polygonEntity?.polyline) {
@@ -305,7 +329,7 @@ export function createStudioCenterlineEditor(
     }
 
     // 同步更新各段「+ 加弯点」位置
-    const allPts: GeoPoint[] = [nextStart, ...nextMiddle, nextEnd]
+    const allPts: GeoPoint[] = [nextStart, ...displayMiddle, nextEnd]
     for (let i = 0; i < insertNodes.length && i < allPts.length - 1; i++) {
       const a = allPts[i]!
       const b = allPts[i + 1]!
@@ -422,7 +446,9 @@ export function createStudioCenterlineEditor(
       const dy = event.clientY - drag.startClientY
       if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
       drag.moved = true
-      drag.verticalMode = event.shiftKey
+      const allowVerticalDrag =
+        drag.node.kind !== 'middle' || currentDoc?.tunnel.verticalProfileMode === 'custom'
+      drag.verticalMode = event.shiftKey && allowVerticalDrag
 
       if (drag.verticalMode) {
         // 按住 Shift 竖向拖拽：向上拖动增加高程，向下拖动降低高程
@@ -533,7 +559,11 @@ export function createStudioCenterlineEditor(
     }
 
     const { startPoint, endPoint } = doc.tunnel
-    const middlePoints = doc.tunnel.controlPoints ?? []
+    const rawMiddlePoints = doc.tunnel.controlPoints ?? []
+    const middlePoints =
+      alignment.verticalProfileMode === 'linear' && rawMiddlePoints.length > 0
+        ? flattenControlPointElevations(startPoint, endPoint, rawMiddlePoints)
+        : rawMiddlePoints
 
     // 1. 平滑中线曲线
     curveEntity = viewer.entities.add({

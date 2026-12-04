@@ -292,7 +292,8 @@ function updatePointCoord(
               :precision="1"
               :step="1"
               :controls="false"
-              @update:model-value="(val: unknown) => updatePointCoord(cp, 'elevation', Number(val))"
+              disabled
+              title="连接段高程自动按前后洞门线性纵坡顺接"
             />
           </div>
         </div>
