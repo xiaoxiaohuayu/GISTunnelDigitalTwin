@@ -48,3 +48,12 @@
   }
 }/* 应用为全屏工作台，页面本身不允许滚动（Cesium 挂件曾把 body 撑出滚动条） */
 html, body, #app { height: 100%; overflow: hidden; }
+/* 减少动态：统一把过渡与动画压到不可感知，布置型动效仍保留终态 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
