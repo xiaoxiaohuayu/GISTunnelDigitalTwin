@@ -29,10 +29,10 @@ import type { TunnelSurvey } from '../../types/tunnel'
 import { boreLength, mouthName, type TunnelProject } from '../../engines/projectConfig'
 import { boreIndices } from '../../engines/projectSurvey'
 import { sceneResources } from '../../engines/sceneResources'
-import { tunnelPoint } from '../../engines/tunnelDetails'
 import type { TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
 import { resolveApproachLengths } from '../geometry/alignmentMath'
+import { buildCenterlineAlignment } from '../geometry/centerlineMath'
 import { addStudioCanopies } from './studioCanopy'
 import { addStudioPortalSite } from './studioPortalSite'
 import { addStudioTunnelInterior } from './studioTunnelInterior'
@@ -88,17 +88,16 @@ function createTunnelFloorReferenceGrid(viewer: Viewer, survey: TunnelSurvey, do
   const halfW = Math.min(maxSafeHalfW, Math.max(140, maxOffset + 180))
   const z = -0.02
 
-  // 以双洞中线为参考中心点沿里程扫掠铺设参考网格带
+  // 始终沿本座隧道自身中线与端点切线延展铺设参考网格，避免洞门外被相邻连接段的弯道或纵坡折弯
+  const selfAlignment = buildCenterlineAlignment(
+    doc.tunnel.startPoint,
+    doc.tunnel.endPoint,
+    doc.tunnel.controlPoints,
+    4,
+  )
   const centerPoint = (s: number, lateral: number): Cartesian3 => {
-    if (survey.actualPointAt && survey.project?.bores[0]) {
-      return survey.actualPointAt(0, s, survey.project.bores[0].offset + lateral, z)
-    }
-    if (survey.tubes.length >= 2) {
-      const p0 = tunnelPoint(survey, 0, s, lateral, z)
-      const p1 = tunnelPoint(survey, 1, s, lateral, z)
-      return Cartesian3.midpoint(p0, p1, new Cartesian3())
-    }
-    return tunnelPoint(survey, 0, s, lateral, z)
+    const ecef = selfAlignment.pointEcefAt(s, lateral, z)
+    return new Cartesian3(ecef.x, ecef.y, ecef.z)
   }
 
   const stripStep = survey.isCurved ? 16 : Math.max(80, maxS - minS)
