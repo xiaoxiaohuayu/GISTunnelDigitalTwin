@@ -1,45 +1,33 @@
-/* Tunnel Twin — Atlas shell
- * 一套令牌，一个强调色，实色面板 + 发丝线。
- * 视觉方向：航图 / 工程图框，而不是科幻玻璃 HUD。
- * 规则：面板不磨砂、不发光、不用渐变描边；语义色只出现在状态上。
+/* Tunnel Twin — Atlas 外壳
+ * 实色面板、发丝线、单一强调色；顶栏 / 数据带 / 列表 / 空态等原语。
+ * 未被引用的旧玻璃外壳规则已删除。
  */
 
 :root {
-  /* 版面 */
-  --atlas-void: #050a14;
+  /* 版面 */ --atlas-void: #050a14;
   --atlas-shell: rgba(10, 17, 34, 0.94);
   --atlas-shell-solid: #0a1122;
   --atlas-raised: #0f1930;
   --atlas-inset: #060c18;
-
-  /* 线 */
-  --atlas-line: rgba(138, 181, 232, 0.16);
+  /* 线 */ --atlas-line: rgba(138, 181, 232, 0.16);
   --atlas-line-strong: rgba(150, 192, 240, 0.34);
-
-  /* 文字 */
-  --atlas-ink: #e8f0fb;
+  /* 文字 */ --atlas-ink: #e8f0fb;
   --atlas-ink-2: #a9bed8;
   --atlas-ink-3: #7489a6;
-
-  /* 交互与状态 */
-  --atlas-accent: #5fa9f0;
+  /* 交互与状态 */ --atlas-accent: #5fa9f0;
   --atlas-accent-wash: rgba(95, 169, 240, 0.14);
   --atlas-ok: #46c98e;
   --atlas-warn: #e0a23d;
   --atlas-danger: #dc5a4f;
   --atlas-violet: #a48bf0;
-
-  /* 形状与动效 */
-  --atlas-r-xs: 4px;
+  /* 形状与动效 */ --atlas-r-xs: 4px;
   --atlas-r-sm: 6px;
   --atlas-r-md: 10px;
   --atlas-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
   --atlas-ease: cubic-bezier(0.2, 0, 0, 1);
   --atlas-t-state: 120ms;
   --atlas-t-panel: 180ms;
-
-  /* 兼容旧令牌名（逐步废弃） */
-  --twin-accent: var(--atlas-accent);
+  /* 兼容旧令牌名（逐步废弃） */ --twin-accent: var(--atlas-accent);
   --twin-violet: var(--atlas-violet);
   --twin-border: var(--atlas-line);
   --twin-border-strong: var(--atlas-line-strong);
@@ -47,72 +35,6 @@
   --twin-glass-header: var(--atlas-raised);
   --twin-glass-dock: var(--atlas-shell);
   --twin-shadow: var(--atlas-shadow);
-}
-
-/* 视口只做最轻的边缘压暗，不再叠双层渐变 */
-.viewport::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  background: radial-gradient(130% 100% at 50% 45%, transparent 72%, rgba(4, 9, 22, 0.28) 100%);
-}
-
-/* ── 顶部标识 ───────────────────────────────────────────── */
-.scene-context {
-  z-index: 6;
-  top: 16px;
-  left: 16px;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: var(--atlas-r-md);
-  background: var(--atlas-shell);
-  border: 1px solid var(--atlas-line);
-  box-shadow: var(--atlas-shadow);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--atlas-ink);
-}
-
-.scene-context::before {
-  display: none;
-}
-
-.scene-live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--atlas-ok);
-  box-shadow: none;
-  animation: atlasPulse 2.8s ease-in-out infinite;
-}
-
-.scene-context > span:last-child {
-  color: var(--atlas-ink-3);
-  font-size: 11px;
-  font-weight: 400;
-  letter-spacing: 0;
-  padding-left: 10px;
-  border-left: 1px solid var(--atlas-line);
-  font-variant-numeric: tabular-nums;
-}
-
-/* ── 顶部动作 ───────────────────────────────────────────── */
-.scene-actions {
-  top: 16px;
-  right: 16px;
-  padding: 4px;
-  gap: 2px;
-  border-radius: var(--atlas-r-md);
-  background: var(--atlas-shell);
-  border: 1px solid var(--atlas-line);
-  box-shadow: var(--atlas-shadow);
-}
-
-.scene-actions::before {
-  display: none;
 }
 
 .event-indicator {
@@ -129,345 +51,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── 底部场景工具条：三组，发丝线分隔 ───────────────────── */
-.viewport-tools {
-  left: 50%;
-  right: auto;
-  bottom: 28px;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: calc(100% - 32px);
-  padding: 5px 6px;
-  gap: 2px;
-  border-radius: var(--atlas-r-md);
-  background: var(--atlas-shell);
-  border: 1px solid var(--atlas-line);
-  box-shadow: var(--atlas-shadow);
-}
-
-.viewport-tools::before {
-  display: none;
-}
-
-.tool-group {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 1px;
-}
-
-.tool-group + .tool-group {
-  margin-left: 4px;
-  padding-left: 8px;
-  border-left: 1px solid var(--atlas-line);
-}
-
-.tool-group-label {
-  display: inline-flex;
-  align-items: center;
-  margin-right: 4px;
-  padding-left: 2px;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--atlas-ink-3);
-  user-select: none;
-}
-
-.tool-group-label::before {
-  display: none;
-}
-
-.viewport-tools button {
-  min-height: 28px;
-  padding: 0 9px;
-  border-radius: var(--atlas-r-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--atlas-ink-2);
-  font-size: 12px;
-  line-height: 1;
-  transition:
-    background-color var(--atlas-t-state) var(--atlas-ease),
-    border-color var(--atlas-t-state) var(--atlas-ease),
-    color var(--atlas-t-state) var(--atlas-ease);
-}
-
-.viewport-tools button:hover:not(:disabled) {
-  background: var(--atlas-raised);
-  border-color: var(--atlas-line);
-  color: var(--atlas-ink);
-}
-
-.viewport-tools button[aria-pressed='true'] {
-  background: var(--atlas-accent-wash);
-  border-color: rgba(95, 169, 240, 0.42);
-  color: #cfe6ff;
-}
-
-.scene-help {
-  bottom: 8px;
-  right: 18px;
-  z-index: 4;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  color: rgba(169, 190, 216, 0.72);
-  font-size: 11px;
-  letter-spacing: 0;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
-}
-
-/* ── 侧栏 / 抽屉 ────────────────────────────────────────── */
-.scene-panel,
-.event-drawer.scene-panel,
-.device-inspector {
-  border-radius: var(--atlas-r-md);
-  background: var(--atlas-shell);
-  border: 1px solid var(--atlas-line);
-  box-shadow: var(--atlas-shadow);
-  animation: panelSlideIn var(--atlas-t-panel) var(--atlas-ease);
-}
-
-.scene-panel::before,
-.event-drawer.scene-panel::before {
-  display: none;
-}
-
-.scene-panel > header,
-.device-inspector > header {
-  background: var(--atlas-raised);
-  border-bottom: 1px solid var(--atlas-line);
-}
-
-.scene-panel h2,
-.device-inspector h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--atlas-ink);
-}
-
-.scene-panel h2::before,
-.device-inspector h2::before {
-  display: none;
-}
-
-.systems-form fieldset {
-  border-top: 1px solid var(--atlas-line);
-}
-
-.systems-form legend {
-  font-size: 13px;
-  letter-spacing: 0;
-  color: var(--atlas-ink);
-}
-
-/* 配置与台账弹窗 */
-.project-editor {
-  border-radius: var(--atlas-r-md);
-  background: var(--atlas-shell-solid);
-  border: 1px solid var(--atlas-line-strong);
-  box-shadow: 0 24px 64px rgba(2, 6, 18, 0.66);
-}
-
-.project-header,
-.project-footer {
-  background: var(--atlas-raised);
-  border-color: var(--atlas-line);
-}
-
-/* ── 浮层小组件 ─────────────────────────────────────────── */
-.arrival,
-.scene-loading,
-.roaming-controls,
-.monitor-view,
-.viewport-message {
-  border-radius: var(--atlas-r-md);
-  background: var(--atlas-shell);
-  border: 1px solid var(--atlas-line-strong);
-  box-shadow: var(--atlas-shadow);
-}
-
-.arrival {
-  border-left: 1px solid var(--atlas-line-strong);
-}
-
-.scene-progress {
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(138, 181, 232, 0.16);
-}
-
-.scene-progress > span {
-  border-radius: 999px;
-  background: var(--atlas-accent);
-  box-shadow: none;
-}
-
-.broadcast-state {
-  border-radius: var(--atlas-r-sm);
-  background: rgba(58, 38, 12, 0.94);
-  border: 1px solid rgba(224, 162, 61, 0.5);
-  box-shadow: var(--atlas-shadow);
-}
-
-/* ── 3D 标牌 ────────────────────────────────────────────── */
-.overlay-leaders line {
-  stroke: rgba(138, 181, 232, 0.5);
-  stroke-width: 1;
-}
-
-.overlay-leaders line.selected {
-  stroke: var(--atlas-accent);
-  stroke-width: 1.5;
-}
-
-.overlay-leaders circle {
-  fill: var(--atlas-accent);
-  filter: none;
-}
-
-.scene-overlay-card {
-  border-radius: var(--atlas-r-sm);
-  padding: 8px 10px;
-  background: rgba(9, 16, 31, 0.94);
-  border: 1px solid var(--atlas-line);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
-  color: var(--atlas-ink);
-  transition:
-    border-color var(--atlas-t-state) var(--atlas-ease),
-    background-color var(--atlas-t-state) var(--atlas-ease);
-}
-
-.scene-overlay-card:hover {
-  transform: none;
-  border-color: var(--atlas-line-strong);
-  background: #101a30;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
-}
-
-.scene-overlay-card.selected {
-  border: 1px solid var(--atlas-accent);
-  padding: 8px 10px;
-  background: #101a30;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
-}
-
-.scene-overlay-card.warning {
-  border-color: rgba(224, 162, 61, 0.6);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
-}
-
-.scene-overlay-card.alarm {
-  border-color: rgba(220, 90, 79, 0.66);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
-}
-
-/* ── 滚动条 ─────────────────────────────────────────────── */
-.scene-panel::-webkit-scrollbar,
-.device-inspector::-webkit-scrollbar,
-.project-body::-webkit-scrollbar,
-.ledger-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.scene-panel::-webkit-scrollbar-thumb,
-.device-inspector::-webkit-scrollbar-thumb,
-.project-body::-webkit-scrollbar-thumb,
-.ledger-scroll::-webkit-scrollbar-thumb {
-  background: rgba(138, 181, 232, 0.22);
-  border-radius: 999px;
-}
-
-.scene-panel::-webkit-scrollbar-thumb:hover,
-.device-inspector::-webkit-scrollbar-thumb:hover,
-.project-body::-webkit-scrollbar-thumb:hover,
-.ledger-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(138, 181, 232, 0.4);
-}
-
-@keyframes atlasPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-
-@keyframes panelSlideIn {
-  from { opacity: 0; transform: translateX(8px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
-@media (max-width: 1280px) {
-  .tool-group-label {
-    display: none;
-  }
-}
-
-@media (max-width: 1100px) {
-  .viewport-tools {
-    left: 12px;
-    right: 12px;
-    transform: none;
-    width: auto;
-    max-width: none;
-    justify-content: flex-start;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .viewport-tools::-webkit-scrollbar {
-    display: none;
-  }
-}
-
-@media (max-width: 760px) {
-  .scene-context {
-    top: 54px;
-    left: 8px;
-    padding: 6px 9px;
-    border-radius: var(--atlas-r-sm);
-  }
-  .scene-actions {
-    top: 8px;
-    left: 8px;
-    right: 8px;
-    padding: 3px;
-    border-radius: var(--atlas-r-sm);
-  }
-  .viewport-tools {
-    left: 8px;
-    right: 8px;
-    bottom: 16px;
-    padding: 4px 5px;
-    border-radius: var(--atlas-r-sm);
-    justify-content: flex-start;
-    flex-wrap: nowrap;
-  }
-  .viewport-tools button {
-    white-space: nowrap;
-  }
-  .tool-group + .tool-group {
-    margin-left: 2px;
-    padding-left: 5px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .scene-live-dot,
-  .scene-panel,
-  .event-drawer.scene-panel,
-  .device-inspector {
-    animation: none;
-  }
-  .scene-overlay-card {
-    transition: none;
-  }
-}
-
-/* ── 顶栏（单条实色栏，三段式） ─────────────────────────── */
 .twin-topbar {
   position: absolute;
   top: 12px;
@@ -552,7 +135,9 @@
 }
 
 .twin-data-v.is-warn { color: #e9b263; }
+
 .twin-data-v.is-danger { color: #e5837a; }
+
 .twin-data-v.is-ok { color: #7fd7b0; }
 
 .twin-topbar-actions {
@@ -563,7 +148,6 @@
   border-left: 1px solid var(--atlas-line);
 }
 
-/* ── 通用面板与列表 ─────────────────────────────────────── */
 .ui-panel {
   background: var(--atlas-shell);
   border: 1px solid var(--atlas-line);
@@ -581,7 +165,6 @@
   color: var(--atlas-ink-3);
 }
 
-/* KPI 条：无彩卡，靠发丝线分段 */
 .twin-kpis {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -596,9 +179,7 @@
   padding: 9px 12px;
 }
 
-.twin-kpi + .twin-kpi {
-  border-left: 1px solid var(--atlas-line);
-}
+.twin-kpi + .twin-kpi { border-left: 1px solid var(--atlas-line); }
 
 .twin-kpi-k {
   font-size: 11px;
@@ -622,10 +203,11 @@
 }
 
 .twin-kpi-v.is-danger { color: #e5837a; }
+
 .twin-kpi-v.is-warn { color: #e9b263; }
+
 .twin-kpi-v.is-accent { color: #8ec5f5; }
 
-/* 列表项：状态点 + 文本，不用彩色整卡 */
 .twin-event {
   display: block;
   width: 100%;
@@ -636,9 +218,7 @@
   background: var(--atlas-raised);
   color: var(--atlas-ink);
   cursor: pointer;
-  transition:
-    background-color var(--atlas-t-state) var(--atlas-ease),
-    border-color var(--atlas-t-state) var(--atlas-ease);
+  transition: background-color var(--atlas-t-state) var(--atlas-ease), border-color var(--atlas-t-state) var(--atlas-ease);
 }
 
 .twin-event:hover {
@@ -646,13 +226,9 @@
   border-color: var(--atlas-line-strong);
 }
 
-.twin-event:active {
-  background: #0e1830;
-}
+.twin-event:active { background: #0e1830; }
 
-.twin-event.is-resolved {
-  opacity: 0.55;
-}
+.twin-event.is-resolved { opacity: 0.55; }
 
 .twin-event-state {
   display: inline-flex;
@@ -672,7 +248,9 @@
 }
 
 .twin-event-state.is-danger { color: #e5837a; }
+
 .twin-event-state.is-warn { color: #e9b263; }
+
 .twin-event-state.is-idle { color: var(--atlas-ink-3); }
 
 .twin-event-title {
@@ -722,17 +300,16 @@
     padding: 4px 4px 4px 8px;
     border-radius: var(--atlas-r-sm);
   }
+
   .twin-topbar-actions {
     margin-left: auto;
     padding-left: 4px;
     border-left: 0;
   }
-  .twin-topbar-actions .studio-tool-btn span:not(.studio-icon) {
-    display: none;
-  }
+
+  .twin-topbar-actions .studio-tool-btn span:not(.studio-icon) { display: none; }
 }
 
-/* 轻量动作按钮：文字型与描边型，主色只出现在 hover */
 .twin-link-btn {
   border: 0;
   background: transparent;
@@ -758,10 +335,7 @@
   padding: 2px 8px;
   border-radius: var(--atlas-r-xs);
   cursor: pointer;
-  transition:
-    background-color var(--atlas-t-state) var(--atlas-ease),
-    border-color var(--atlas-t-state) var(--atlas-ease),
-    color var(--atlas-t-state) var(--atlas-ease);
+  transition: background-color var(--atlas-t-state) var(--atlas-ease), border-color var(--atlas-t-state) var(--atlas-ease), color var(--atlas-t-state) var(--atlas-ease);
 }
 
 .twin-action-btn:hover {
@@ -780,19 +354,15 @@
   border-color: rgba(70, 201, 142, 0.7);
 }
 
-/* 统一焦点环：所有可交互元素 */
 .twin-topbar :focus-visible,
 .twin-event:focus-visible,
-.viewport-tools button:focus-visible,
 .twin-link-btn:focus-visible,
 .twin-action-btn:focus-visible,
-.scene-overlay-card:focus-visible,
 .ui-panel button:focus-visible {
   outline: 2px solid var(--atlas-accent);
   outline-offset: 2px;
 }
 
-/* 底部场景工具条容器（三组 + 发丝线） */
 .twin-scene-dock {
   display: flex;
   align-items: center;
@@ -807,9 +377,7 @@
   scrollbar-width: none;
 }
 
-.twin-scene-dock::-webkit-scrollbar {
-  display: none;
-}
+.twin-scene-dock::-webkit-scrollbar { display: none; }
 
 .twin-dock-divider {
   flex: 0 0 auto;
@@ -831,15 +399,12 @@
     padding: 3px 4px;
     border-radius: var(--atlas-r-sm);
   }
-  .twin-dock-divider {
-    margin: 0 2px;
-  }
-  .twin-scene-dock .studio-tool-btn span {
-    display: none;
-  }
+
+  .twin-dock-divider { margin: 0 2px; }
+
+  .twin-scene-dock .studio-tool-btn span { display: none; }
 }
 
-/* 移动端：右栏改为底部抽屉，工具条只留图标但保留纯文字按钮 */
 @media (max-width: 760px) {
   .twin-monitor {
     top: auto;
@@ -851,12 +416,8 @@
     max-height: 56dvh;
     border-radius: var(--atlas-r-md);
   }
-  .twin-scene-dock .studio-tool-btn:not(:has(.studio-icon)) span {
-    display: inline;
-  }
-  .scene-help {
-    display: none;
-  }
+
+  .twin-scene-dock .studio-tool-btn:not(:has(.studio-icon)) span { display: inline; }
 }
 
 @media (max-width: 560px) {
@@ -864,12 +425,10 @@
     flex: 1 1 auto;
     gap: 6px;
   }
-  .twin-topbar-id h1 {
-    max-width: 42%;
-  }
-  .twin-badge {
-    display: none;
-  }
+
+  .twin-topbar-id h1 { max-width: 42%; }
+
+  .twin-badge { display: none; }
 }
 
 .twin-hint {
@@ -881,22 +440,15 @@
 }
 
 @media (max-width: 760px) {
-  .twin-hint {
-    display: none;
-  }
-  .twin-scene-dock button {
-    white-space: nowrap;
-  }
-  .twin-scene-dock {
-    flex-wrap: nowrap;
-  }
+  .twin-hint { display: none; }
+
+  .twin-scene-dock button { white-space: nowrap; }
+
+  .twin-scene-dock { flex-wrap: nowrap; }
 }
 
 @media (max-width: 560px) {
-  .twin-topbar-id h1 {
-    max-width: 58%;
-  }
-  .twin-topbar-id .el-select {
-    display: none;
-  }
+  .twin-topbar-id h1 { max-width: 58%; }
+
+  .twin-topbar-id .el-select { display: none; }
 }
