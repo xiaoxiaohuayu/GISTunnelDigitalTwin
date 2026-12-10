@@ -174,6 +174,22 @@ czm_material czm_getMaterial(czm_materialInput materialInput) {
   return material;
 }`
 
+const walkwayShader = `
+czm_material czm_getMaterial(czm_materialInput materialInput) {
+  czm_material material = czm_getDefaultMaterial(materialInput);
+  vec2 st = materialInput.st;
+  float isSide = step(1.5, st.t);
+  vec2 uvTop = vec2(clamp(st.t, 0.002, 0.998), st.s / 0.85);
+  vec2 uvSide = vec2(mix(0.22, 0.78, clamp(st.t - 2.0, 0.0, 1.0)), st.s / 0.85);
+  vec3 topColor = textureGrad(u_image, vec2(uvTop.x, fract(uvTop.y)), dFdx(uvTop), dFdy(uvTop)).rgb;
+  vec3 sideColor = textureGrad(u_image, vec2(uvSide.x, fract(uvSide.y)), dFdx(uvSide), dFdy(uvSide)).rgb * 0.9;
+  material.diffuse = mix(topColor, sideColor, isSide) * 0.86;
+  material.specular = 0.05;
+  material.shininess = 18.0;
+  material.alpha = 1.0;
+  return material;
+}`
+
 function neutralLightImage(): string {
   const canvas = document.createElement('canvas')
   canvas.width = 1
@@ -216,6 +232,7 @@ function createSurface(
     }),
   )
   const isLining = type === 'StudioConcreteLining'
+  const isWalkway = type === 'StudioWalkway'
   const isTranslucent = isLining && opacity < 0.99
   const textureName = isLining ? 'wall' : type === 'StudioAsphalt' ? 'asphalt' : null
   const textureUniforms = textureName
@@ -224,9 +241,13 @@ function createSurface(
         u_arm: `${import.meta.env.BASE_URL}textures/${textureName}-arm.jpg`,
         u_normal: `${import.meta.env.BASE_URL}textures/${textureName}-normal.jpg`,
       }
-    : {}
+    : isWalkway
+      ? {
+          u_image: `${import.meta.env.BASE_URL}textures/jiangjungou/walkway-curb.jpg`,
+        }
+      : {}
   const shading =
-    (textureName !== 'asphalt' ? '#define TUNNEL_WALL\n' : '') +
+    (textureName !== 'asphalt' && !isWalkway ? '#define TUNNEL_WALL\n' : '') +
     surfaceLightingShader +
     sampleLightingShader +
     (textureName ? textureShader : '')
@@ -450,6 +471,99 @@ export function addStudioTunnelInterior(
       )
       materials.push(curbSurf)
       allPrimitives.push(curbSurf.primitive)
+
+      // 两侧检修道路沿（使用将军沟隧道预制混凝土盖板贴图，顶面完整铺贴左右压边与横缝，立面与端面匹配混凝土纹理）
+      const walkwayRuns: number[][] = []
+      let currentRun: number[] = []
+      for (let i = 1; i < stations.length; i++) {
+        const s0 = stations[i - 1]!
+        const s1 = stations[i]!
+        const mid = (s0 + s1) / 2
+        const opening = side === innerSide && passages.some(p => Math.abs(mid - p.station) < p.halfWidth)
+        if (!opening) {
+          if (currentRun.length === 0) currentRun.push(s0)
+          currentRun.push(s1)
+        } else if (currentRun.length > 0) {
+          walkwayRuns.push(currentRun)
+          currentRun = []
+        }
+      }
+      if (currentRun.length > 0) walkwayRuns.push(currentRun)
+
+      if (walkwayRuns.length > 0) {
+        const walkwayPositions: number[] = []
+        const walkwayUv: number[] = []
+        const walkwayIndices: number[] = []
+        const yTopInner = 4.49
+        const yTopOuter = 5.49
+        const yLowerInner = 4.515
+        const zBottom = 0.2
+        const zLip = 0.485
+        const zTop = 0.525
+
+        const pushStrip = (
+          run: number[],
+          latA: number,
+          zA: number,
+          tA: number,
+          latB: number,
+          zB: number,
+          tB: number,
+        ) => {
+          const base = walkwayPositions.length / 3
+          run.forEach((station, row) => {
+            const width = studioLayByWidthAt(station, doc, survey, tube, side)
+            const ptA = tunnelPoint(survey, tube, station, side * (latA + width), zA)
+            const ptB = tunnelPoint(survey, tube, station, side * (latB + width), zB)
+            walkwayPositions.push(ptA.x, ptA.y, ptA.z, ptB.x, ptB.y, ptB.z)
+            walkwayUv.push(station, tA, station, tB)
+            if (row > 0) {
+              const a = base + (row - 1) * 2
+              walkwayIndices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
+            }
+          })
+        }
+
+        const pushEndCap = (station: number) => {
+          const width = studioLayByWidthAt(station, doc, survey, tube, side)
+          const base = walkwayPositions.length / 3
+          const p0 = tunnelPoint(survey, tube, station, side * (4.5 + width), zBottom)
+          const p1 = tunnelPoint(survey, tube, station, side * (yTopOuter + width), zBottom)
+          const p2 = tunnelPoint(survey, tube, station, side * (yTopOuter + width), zTop)
+          const p3 = tunnelPoint(survey, tube, station, side * (4.5 + width), zTop)
+          walkwayPositions.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z)
+          // 横向附加轻微桩号渐变以保证端面切空间非退化，同时采样中心混凝土纹理
+          walkwayUv.push(station, 2.0, station + 0.6, 2.0, station + 0.6, 2.85, station, 2.85)
+          walkwayIndices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+        }
+
+        for (const run of walkwayRuns) {
+          // 1. 路沿顶面：u = 0..1 映射整幅将军沟预制盖板（含左右压边条）
+          pushStrip(run, yTopInner, zTop, 0.0, yTopOuter, zTop, 1.0)
+          // 2. 内侧顶帽檐口立面（压在黄黑路缘石上方，形成立体厚度）
+          pushStrip(run, yTopInner, zLip, 2.0, yTopInner, zTop, 2.18)
+          // 3. 内侧下部背板（略微退后于黄黑条纹，避免重叠闪烁）
+          pushStrip(run, yLowerInner, zBottom, 2.0, yLowerInner, zLip, 2.85)
+          // 4. 首尾端头封口立面（洞口与横洞开口断面）
+          pushEndCap(run[0]!)
+          pushEndCap(run[run.length - 1]!)
+        }
+
+        const walkwaySurf = createSurface(
+          viewer,
+          walkwayPositions,
+          walkwayUv,
+          walkwayIndices,
+          walkwayShader,
+          'StudioWalkway',
+          survey.length,
+          tube,
+          1,
+          options.pickId,
+        )
+        materials.push(walkwaySurf)
+        allPrimitives.push(walkwaySurf.primitive)
+      }
     }
   }
 

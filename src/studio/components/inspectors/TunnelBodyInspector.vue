@@ -3,11 +3,18 @@ import { computed, ref, watch } from 'vue'
 import type {
   CenterlineControlPoint,
   GeoPoint,
+  PortalFacadeTexture,
+  PortalTitleMode,
   TunnelBodyConfig,
   TunnelBoreConfig,
   TunnelWallConfig,
   VerticalProfileMode,
 } from '../../schema/tunnelSchema'
+import {
+  PORTAL_FACADE_TEXTURE_OPTIONS,
+  PORTAL_TITLE_IMAGE_PRESETS,
+} from '../../schema/defaultScene'
+import { resolvePortalImageUrl } from '../../engine/studioPortalSite'
 import StudioIcon from '../StudioIcon.vue'
 import {
   computeEndPointFromVector,
@@ -277,6 +284,89 @@ function asNum(value: unknown, cb: (num: number) => void): void {
     cb(Number(value))
   }
 }
+
+const portalImageError = ref('')
+
+const draftTitleMode = computed<PortalTitleMode>(() => draftTunnel.value.portalArch.titleMode ?? 'text')
+const draftFacadeTexture = computed<PortalFacadeTexture>(
+  () => draftTunnel.value.portalArch.facadeTexture ?? 'default',
+)
+
+/** 将用户上传的本地门头图片缩放压缩为 Data URL，避免体积过大超出本地存储限制 */
+function readCompressedPortalImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('请选择 PNG、JPG 或 WebP 格式的图片文件'))
+      return
+    }
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('图片读取失败'))
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : ''
+      if (!rawUrl) {
+        reject(new Error('图片内容为空'))
+        return
+      }
+      const img = new Image()
+      img.onerror = () => reject(new Error('图片解析失败，请更换有效图片'))
+      img.onload = () => {
+        const maxWidth = 1400
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1
+        const width = Math.max(1, Math.round(img.width * scale))
+        const height = Math.max(1, Math.round(img.height * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(rawUrl)
+          return
+        }
+        ctx.drawImage(img, 0, 0, width, height)
+        const preserveAlpha = file.type === 'image/png' || file.type === 'image/webp'
+        resolve(preserveAlpha ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.88))
+      }
+      img.src = rawUrl
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+async function handlePortalImageUpload(
+  event: Event,
+  target: { scope: 'shared' } | { scope: 'bore'; boreId: string; end: 'start' | 'end' },
+): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  portalImageError.value = ''
+  try {
+    const dataUrl = await readCompressedPortalImage(file)
+    if (target.scope === 'shared') {
+      updateDraftArch({ titleMode: 'image', titleImageUrl: dataUrl })
+    } else if (target.end === 'start') {
+      updateDraftBore(target.boreId, { startPortalImageUrl: dataUrl })
+      if (draftTitleMode.value !== 'image') updateDraftArch({ titleMode: 'image' })
+    } else {
+      updateDraftBore(target.boreId, { endPortalImageUrl: dataUrl })
+      if (draftTitleMode.value !== 'image') updateDraftArch({ titleMode: 'image' })
+    }
+  } catch (err) {
+    portalImageError.value = err instanceof Error ? err.message : '图片处理失败'
+  } finally {
+    input.value = ''
+  }
+}
+
+function applyPortalTitlePreset(preset: (typeof PORTAL_TITLE_IMAGE_PRESETS)[number]): void {
+  portalImageError.value = ''
+  updateDraftArch({
+    titleMode: 'image',
+    titleImageUrl: preset.url,
+    titleImageWidth: preset.width,
+    titleImageHeight: preset.height,
+  })
+}
 </script>
 
 <template>
@@ -338,12 +428,12 @@ function asNum(value: unknown, cb: (num: number) => void): void {
       </div>
     </section>
 
-    <!-- 各洞口门头题字与行车方向 -->
+    <!-- 各洞口门头题字与写实贴图 -->
     <section class="twin-card p-3 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <div class="studio-section-head studio-section-head--inline">
           <StudioIcon name="portal-sign" :size="13" />
-          <h3 class="twin-section-title">各洞口门头题字</h3>
+          <h3 class="twin-section-title">洞口门头与贴图</h3>
         </div>
         <div class="flex items-center gap-2">
           <button
@@ -356,7 +446,7 @@ function asNum(value: unknown, cb: (num: number) => void): void {
             <StudioIcon name="swap" :size="11" />
             <span>互换上下行</span>
           </button>
-          <div class="flex items-center gap-1">
+          <div v-if="draftTitleMode === 'text'" class="flex items-center gap-1">
             <span class="text-[11px] text-twin-muted">字色</span>
             <el-color-picker
               size="small"
@@ -365,6 +455,146 @@ function asNum(value: unknown, cb: (num: number) => void): void {
             />
           </div>
         </div>
+      </div>
+
+      <!-- 洞门端墙写实纹理选择 -->
+      <div class="space-y-1">
+        <label class="text-[11px] text-twin-muted block">洞门端墙材质贴图</label>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button
+            v-for="opt in PORTAL_FACADE_TEXTURE_OPTIONS"
+            :key="opt.value"
+            type="button"
+            class="px-1.5 py-1 rounded-[5px] border border-solid text-[11px] font-500 cursor-pointer transition-colors"
+            :class="
+              draftFacadeTexture === opt.value
+                ? 'border-atlas-accent/65 bg-atlas-accent/22 text-white'
+                : 'border-white/12 bg-white/4 text-twin-muted hover:bg-white/10 hover:text-twin-text'
+            "
+            @click="updateDraftArch({ facadeTexture: opt.value })"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
+
+      <!-- 门头隧道名形式：文字题字 / 图片贴图 -->
+      <div class="p-2.5 rounded-[6px] bg-white/4 border border-solid border-white/10 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-600 text-twin-text">拱门上方隧道名形式</span>
+          <div class="grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              class="px-2 py-0.5 rounded-[5px] border border-solid text-[11px] font-500 cursor-pointer transition-colors"
+              :class="
+                draftTitleMode === 'text'
+                  ? 'border-atlas-accent/65 bg-atlas-accent/22 text-white'
+                  : 'border-white/12 bg-white/4 text-twin-muted hover:text-white'
+              "
+              @click="updateDraftArch({ titleMode: 'text' })"
+            >
+              文字题字
+            </button>
+            <button
+              type="button"
+              class="px-2 py-0.5 rounded-[5px] border border-solid text-[11px] font-500 cursor-pointer transition-colors"
+              :class="
+                draftTitleMode === 'image'
+                  ? 'border-atlas-ok/65 bg-atlas-ok/20 text-atlas-ok'
+                  : 'border-white/12 bg-white/4 text-twin-muted hover:text-white'
+              "
+              @click="updateDraftArch({ titleMode: 'image' })"
+            >
+              图片贴图
+            </button>
+          </div>
+        </div>
+
+        <template v-if="draftTitleMode === 'image'">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              v-for="preset in PORTAL_TITLE_IMAGE_PRESETS"
+              :key="preset.id"
+              type="button"
+              class="px-2 py-1 rounded-[5px] border border-solid text-[11px] cursor-pointer transition-colors"
+              :class="
+                draftTunnel.portalArch.titleImageUrl === preset.url
+                  ? 'border-atlas-ok/60 bg-atlas-ok/16 text-atlas-ok font-600'
+                  : 'border-white/15 bg-white/6 hover:bg-white/12 text-twin-text'
+              "
+              @click="applyPortalTitlePreset(preset)"
+            >
+              {{ preset.label }}
+            </button>
+            <label
+              class="px-2 py-1 rounded-[5px] border border-solid border-atlas-accent/45 bg-atlas-accent/14 hover:bg-atlas-accent/24 text-[11px] text-atlas-accent font-500 cursor-pointer transition-colors"
+            >
+              上传本地图片
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                class="sr-only"
+                @change="handlePortalImageUpload($event, { scope: 'shared' })"
+              />
+            </label>
+            <button
+              v-if="draftTunnel.portalArch.titleImageUrl"
+              type="button"
+              class="px-2 py-1 rounded-[5px] border border-solid border-white/12 bg-white/4 hover:bg-atlas-danger/20 text-[11px] text-twin-muted hover:text-[#ff9f9c] cursor-pointer"
+              @click="updateDraftArch({ titleImageUrl: '' })"
+            >
+              清空
+            </button>
+          </div>
+
+          <div
+            v-if="draftTunnel.portalArch.titleImageUrl"
+            class="rounded-[5px] overflow-hidden border border-solid border-white/15 bg-black/35 p-1"
+          >
+            <img
+              :src="resolvePortalImageUrl(draftTunnel.portalArch.titleImageUrl)"
+              alt="洞口门头贴图预览"
+              class="w-full max-h-[68px] object-contain block"
+            />
+          </div>
+          <div v-else class="text-[11px] text-twin-muted">
+            尚未选择统一门头图片（未配置时自动回退为文字题字）。支持透明底 PNG 书法字或石碑整图。
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 pt-0.5">
+            <div class="space-y-0.5">
+              <div class="flex items-center justify-between text-[11px] text-twin-muted">
+                <span>牌面宽度</span>
+                <span class="tabular">{{ (draftTunnel.portalArch.titleImageWidth ?? 5.4).toFixed(1) }} m</span>
+              </div>
+              <el-slider
+                size="small"
+                :min="3"
+                :max="9"
+                :step="0.2"
+                :model-value="draftTunnel.portalArch.titleImageWidth ?? 5.4"
+                @update:model-value="(value: unknown) => asNum(value, titleImageWidth => updateDraftArch({ titleImageWidth }))"
+              />
+            </div>
+            <div class="space-y-0.5">
+              <div class="flex items-center justify-between text-[11px] text-twin-muted">
+                <span>牌面高度</span>
+                <span class="tabular">{{ (draftTunnel.portalArch.titleImageHeight ?? 1.05).toFixed(2) }} m</span>
+              </div>
+              <el-slider
+                size="small"
+                :min="0.5"
+                :max="2.2"
+                :step="0.05"
+                :model-value="draftTunnel.portalArch.titleImageHeight ?? 1.05"
+                @update:model-value="(value: unknown) => asNum(value, titleImageHeight => updateDraftArch({ titleImageHeight }))"
+              />
+            </div>
+          </div>
+          <div v-if="portalImageError" class="text-[11px] text-atlas-danger">
+            {{ portalImageError }}
+          </div>
+        </template>
       </div>
 
       <div
@@ -378,23 +608,77 @@ function asNum(value: unknown, cb: (num: number) => void): void {
             {{ getBoreDirectionLabel(bore.direction) }} · {{ bore.laneCount }}车道
           </span>
         </div>
-        <div class="space-y-1">
-          <label class="text-[11px] text-twin-muted block">起点洞口文字（留空跟随主名称）</label>
-          <el-input
-            size="small"
-            :model-value="bore.startPortalName ?? ''"
-            :placeholder="draftTunnel.name || '青山隧道'"
-            @update:model-value="(value: unknown) => updateDraftBore(bore.id, { startPortalName: String(value ?? '') })"
-          />
-        </div>
-        <div class="space-y-1">
-          <label class="text-[11px] text-twin-muted block">终点洞口文字（留空跟随主名称）</label>
-          <el-input
-            size="small"
-            :model-value="bore.endPortalName ?? ''"
-            :placeholder="draftTunnel.name || '青山隧道'"
-            @update:model-value="(value: unknown) => updateDraftBore(bore.id, { endPortalName: String(value ?? '') })"
-          />
+        <template v-if="draftTitleMode === 'text'">
+          <div class="space-y-1">
+            <label class="text-[11px] text-twin-muted block">起点洞口文字（留空跟随主名称）</label>
+            <el-input
+              size="small"
+              :model-value="bore.startPortalName ?? ''"
+              :placeholder="draftTunnel.name || '青山隧道'"
+              @update:model-value="(value: unknown) => updateDraftBore(bore.id, { startPortalName: String(value ?? '') })"
+            />
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] text-twin-muted block">终点洞口文字（留空跟随主名称）</label>
+            <el-input
+              size="small"
+              :model-value="bore.endPortalName ?? ''"
+              :placeholder="draftTunnel.name || '青山隧道'"
+              @update:model-value="(value: unknown) => updateDraftBore(bore.id, { endPortalName: String(value ?? '') })"
+            />
+          </div>
+        </template>
+        <div v-else class="grid grid-cols-2 gap-1.5">
+          <div class="space-y-1">
+            <span class="text-[11px] text-twin-muted block">起点独立图片</span>
+            <div class="flex items-center gap-1">
+              <label
+                class="flex-1 text-center px-1.5 py-1 rounded-[5px] border border-solid border-white/15 bg-white/6 hover:bg-white/12 text-[11px] text-twin-text cursor-pointer truncate"
+              >
+                {{ bore.startPortalImageUrl ? '已设独立图' : '沿用主贴图' }}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  class="sr-only"
+                  @change="handlePortalImageUpload($event, { scope: 'bore', boreId: bore.id, end: 'start' })"
+                />
+              </label>
+              <button
+                v-if="bore.startPortalImageUrl"
+                type="button"
+                class="px-1.5 py-1 rounded-[5px] border-0 bg-white/8 hover:bg-atlas-danger/25 text-[11px] text-twin-muted hover:text-[#ff9f9c] cursor-pointer"
+                title="清除独立图片"
+                @click="updateDraftBore(bore.id, { startPortalImageUrl: '' })"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <span class="text-[11px] text-twin-muted block">终点独立图片</span>
+            <div class="flex items-center gap-1">
+              <label
+                class="flex-1 text-center px-1.5 py-1 rounded-[5px] border border-solid border-white/15 bg-white/6 hover:bg-white/12 text-[11px] text-twin-text cursor-pointer truncate"
+              >
+                {{ bore.endPortalImageUrl ? '已设独立图' : '沿用主贴图' }}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  class="sr-only"
+                  @change="handlePortalImageUpload($event, { scope: 'bore', boreId: bore.id, end: 'end' })"
+                />
+              </label>
+              <button
+                v-if="bore.endPortalImageUrl"
+                type="button"
+                class="px-1.5 py-1 rounded-[5px] border-0 bg-white/8 hover:bg-atlas-danger/25 text-[11px] text-twin-muted hover:text-[#ff9f9c] cursor-pointer"
+                title="清除独立图片"
+                @click="updateDraftBore(bore.id, { endPortalImageUrl: '' })"
+              >
+                ×
+              </button>
+            </div>
+          </div>
         </div>
         <div class="grid grid-cols-2 gap-2 pt-0.5">
           <div class="space-y-1">

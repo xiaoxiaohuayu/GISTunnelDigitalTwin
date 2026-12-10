@@ -30,7 +30,7 @@ import type { TunnelSurvey } from '../../types/tunnel'
 import { boreLength, mouthName, type TunnelProject } from '../../engines/projectConfig'
 import { boreIndices } from '../../engines/projectSurvey'
 import { sceneResources } from '../../engines/sceneResources'
-import type { TunnelSceneDocument } from '../schema/tunnelSchema'
+import type { PortalArchConfig, TunnelBoreConfig, TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { TunnelDeviceItem } from '../devices/deviceSchema'
 import { resolveApproachLengths } from '../geometry/alignmentMath'
 import { buildCenterlineAlignment } from '../geometry/centerlineMath'
@@ -55,7 +55,12 @@ export interface StudioTunnelModelHandle {
   setDaylight: (isDay: boolean) => void
   setAtmosphereLighting: (environment: 'day' | 'night' | 'fog', streetLightsOn: boolean) => void
   setUnderground: (enabled: boolean) => void
-  applyPortalNames: (project: TunnelProject, textColor?: string) => void
+  applyPortalNames: (
+    project: TunnelProject,
+    textColor?: string,
+    portalArch?: PortalArchConfig,
+    bores?: readonly TunnelBoreConfig[],
+  ) => void
   rebuildCanopies: (survey: TunnelSurvey, doc: TunnelSceneDocument) => void
   rebuildInterior: (survey: TunnelSurvey, doc: TunnelSceneDocument) => void
   dispose: () => void
@@ -279,6 +284,7 @@ export async function buildStudioTunnelModel(
         end,
         site: await addStudioPortalSite(viewer, survey, end, {
           hideCrossover: end === 0 ? portalOptions.startHideCrossover : portalOptions.endHideCrossover,
+          facadeTexture: doc.tunnel.portalArch.facadeTexture,
         }),
       })),
     )
@@ -390,9 +396,25 @@ export async function buildStudioTunnelModel(
     setUnderground(enabled: boolean) {
       applyEnvironmentMode(enabled ? 'grid' : 'terrain')
     },
-    applyPortalNames(project: TunnelProject, textColor?: string) {
+    applyPortalNames(
+      project: TunnelProject,
+      textColor?: string,
+      portalArch?: PortalArchConfig,
+      bores?: readonly TunnelBoreConfig[],
+    ) {
       sites.forEach(({ end, site }) => {
-        site.setNames(project.bores.map(bore => mouthName(project, bore.id, end)), textColor)
+        const boreImageUrls = project.bores.map(bore => {
+          const matched = bores?.find(item => item.id === bore.id)
+          return end === 0 ? matched?.startPortalImageUrl : matched?.endPortalImageUrl
+        })
+        site.setNames(
+          project.bores.map(bore => mouthName(project, bore.id, end)),
+          {
+            textColor,
+            portalArch,
+            boreImageUrls,
+          },
+        )
       })
     },
     rebuildCanopies(nextSurvey: TunnelSurvey, nextDoc: TunnelSceneDocument) {

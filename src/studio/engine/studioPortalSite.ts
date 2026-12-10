@@ -20,15 +20,17 @@ import {
   Model,
   Plane,
   Quaternion,
+  TextureUniform,
   UniformType,
 } from 'cesium'
-import type { Viewer } from 'cesium'
+import type { UniformSpecifier, Viewer } from 'cesium'
 import type { TunnelSurvey } from '../../types/tunnel'
 import { mouthName } from '../../engines/projectConfig'
 import { surveyFrameAt, surveyGradeAt } from '../../engines/projectSurvey'
 import { modelAssetUrl } from '../../engines/modelAssets'
 import { PORTAL_EXTENSION, tunnelPoint } from '../../engines/tunnelDetails'
 import type { SystemsState } from '../../engines/tunnelSystemsState'
+import type { PortalArchConfig, PortalFacadeTexture } from '../schema/tunnelSchema'
 import {
   studioPortalAlong,
   studioPortalGeometryUrl,
@@ -37,6 +39,13 @@ import {
 import { addStudioPortalLandscape } from './studioPortalLandscape'
 import { addStudioPortalExcavation } from './studioPortalExcavation'
 
+export interface StudioPortalNameOptions {
+  textColor?: string
+  portalArch?: PortalArchConfig
+  /** 每个洞筒在当前端（起/终点）的独立门头图片地址 */
+  boreImageUrls?: Array<string | undefined>
+}
+
 export interface StudioPortalSiteOptions {
   /** 自定义点击拾取 ID（供隧道群上下文隧道点击洞门切换目标） */
   pickId?: string
@@ -44,6 +53,23 @@ export interface StudioPortalSiteOptions {
   hideCrossover?: boolean
   /** 上下文隧道可跳过洞口周边景观树石以提升全群渲染性能 */
   skipLandscape?: boolean
+  /** 洞门端墙写实贴图风格 */
+  facadeTexture?: PortalFacadeTexture
+}
+
+/** 将内置相对贴图路径解析为浏览器可访问的完整 URL（Data URL 与 http(s) 原样返回） */
+export function resolvePortalImageUrl(raw?: string): string {
+  const trimmed = raw?.trim() ?? ''
+  if (!trimmed) return ''
+  if (/^(?:data:|blob:|https?:\/\/|\/)/i.test(trimmed)) return trimmed
+  const base = import.meta.env.BASE_URL || './'
+  return `${base.replace(/\/?$/, '/')}${trimmed.replace(/^\/+/, '')}`
+}
+
+function facadeTexturePath(style?: PortalFacadeTexture): string {
+  if (style === 'stone_masonry') return resolvePortalImageUrl('textures/jiangjungou/portal-stone-wall.jpg')
+  if (style === 'weathered_concrete') return resolvePortalImageUrl('textures/jiangjungou/portal-concrete.jpg')
+  return ''
 }
 
 export async function addStudioPortalSite(
@@ -126,6 +152,34 @@ export async function addStudioPortalSite(
   )
   structures.imageBasedLighting.sphericalHarmonicCoefficients = daylight
 
+  const facadeUrl = facadeTexturePath(options.facadeTexture)
+  const useFacadeTexture = Boolean(facadeUrl)
+  const facadeUniforms: Record<string, UniformSpecifier> = useFacadeTexture
+    ? {
+        u_facadeTex: {
+          type: UniformType.SAMPLER_2D,
+          value: new TextureUniform({ url: facadeUrl }),
+        },
+        u_facadeMix: { type: UniformType.FLOAT, value: 0.86 },
+      }
+    : {}
+  const facadeShaderSnippet = useFacadeTexture
+    ? `
+      // 在端墙与拱门主体混凝土区域叠加写实砌石/混凝土贴图，避开路面和自发光灯具
+      if (vertex.y > 0.35 && length(material.emissive) <= 0.05) {
+        vec3 faceN = normalize(cross(dFdx(vertex), dFdy(vertex)));
+        vec2 wallUv = abs(faceN.x) > 0.45
+          ? fract(vec2(vertex.z * 0.24, vertex.y * 0.24))
+          : fract(vec2(vertex.x * 0.24, vertex.y * 0.24));
+        vec3 texColor = czm_srgbToLinear(texture(u_facadeTex, wallUv).rgb);
+        float chroma = max(max(material.diffuse.r, material.diffuse.g), material.diffuse.b)
+          - min(min(material.diffuse.r, material.diffuse.g), material.diffuse.b);
+        float concreteMask = smoothstep(0.18, 0.06, chroma);
+        material.diffuse = mix(material.diffuse, texColor * mix(0.62, 1.02, u_day), u_facadeMix * concreteMask);
+      }
+    `
+    : ''
+
   const lighting = new CustomShader({
     uniforms: {
       u_street: { type: UniformType.FLOAT, value: 0 },
@@ -134,12 +188,14 @@ export async function addStudioPortalSite(
       u_hideZ1: { type: UniformType.FLOAT, value: 999 },
       u_nameLeft: { type: UniformType.FLOAT, value: survey.project ? studioPortalAlong(survey.project, end, -12) : 0 },
       u_nameRight: { type: UniformType.FLOAT, value: survey.project ? studioPortalAlong(survey.project, end, 12) : 0 },
+      ...facadeUniforms,
     },
     fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
       material.diffuse *= mix(0.6, 1.0, u_day);
       vec3 vertex = fsInput.attributes.positionMC;
       bool fascia = vertex.y > 8.9 && vertex.y < 10.0 && (abs(vertex.x - u_nameLeft + 1.54) < 0.04 || abs(vertex.x - u_nameRight + 1.54) < 0.04);
       if (fascia && (abs(vertex.z - u_hideZ0) < 6.0 || abs(vertex.z - u_hideZ1) < 6.0)) discard;
+      ${facadeShaderSnippet}
       if (length(material.emissive) > 0.05 && material.emissive.g > material.emissive.r * 0.7) {
         material.diffuse = mix(vec3(0.055, 0.065, 0.075), vec3(1.0, 0.94, 0.78), u_street);
         material.roughness = 0.28;
@@ -158,12 +214,14 @@ export async function addStudioPortalSite(
         u_day: { type: UniformType.FLOAT, value: 1 },
         u_street: { type: UniformType.FLOAT, value: 0 },
         u_hideZ0: { type: UniformType.FLOAT, value: 999 },
+        ...facadeUniforms,
       },
       fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
         material.diffuse *= mix(0.6, 1.0, u_day);
         vec3 vertex = fsInput.attributes.positionMC;
         bool fascia = vertex.y > 8.9 && vertex.y < 10.0 && abs(vertex.x + 1.54) < 0.04;
         if (fascia && abs(vertex.z - u_hideZ0) < 6.0) discard;
+        ${facadeShaderSnippet}
         if (length(material.emissive) > 0.05 && material.emissive.g > material.emissive.r * 0.7) {
           material.diffuse = mix(vec3(0.055, 0.065, 0.075), vec3(1.0, 0.94, 0.78), u_street);
           material.roughness = 0.28;
@@ -218,13 +276,26 @@ export async function addStudioPortalSite(
     return canvas.toDataURL()
   }
 
-  function setNames(names: string[], textColor = '#e8eddf') {
+  function setNames(names: string[], textColorOrOptions: string | StudioPortalNameOptions = '#e8eddf') {
+    const opts: StudioPortalNameOptions =
+      typeof textColorOrOptions === 'string'
+        ? { textColor: textColorOrOptions }
+        : textColorOrOptions
+    const portalArch = opts.portalArch
+    const textColor = opts.textColor ?? portalArch?.textColor ?? '#e8eddf'
+    const isImageMode = portalArch?.titleMode === 'image'
+    const sharedImageUrl = resolvePortalImageUrl(portalArch?.titleImageUrl)
+    const panelWidth = Math.max(2.5, Math.min(10, portalArch?.titleImageWidth ?? 5.4))
+    const panelHeight = Math.max(0.45, Math.min(2.6, portalArch?.titleImageHeight ?? 1.05))
+
     const hideZ = [999, 999]
     let slot = 0
     const customColor = textColor.toLowerCase() !== '#e8eddf'
     survey.tubes.forEach((_, tube) => {
       const name = (names[tube] ?? '青山隧道').trim() || '青山隧道'
-      const custom = name !== '青山隧道' || customColor
+      const boreImageUrl = resolvePortalImageUrl(opts.boreImageUrls?.[tube]) || sharedImageUrl
+      const useImage = isImageMode && Boolean(boreImageUrl)
+      const custom = useImage || name !== '青山隧道' || customColor
       if (tube < 2) {
         if (custom && slot < 2) hideZ[slot++] = -studioPortalNameLateral(survey.project, end, tube)
       } else {
@@ -233,7 +304,17 @@ export async function addStudioPortalSite(
           custom ? -studioPortalNameLateral(survey.project, end, tube) : 999,
         )
       }
-      if (custom) nameMaterials[tube]!.image = new ConstantProperty(paintName(name, textColor))
+      if (useImage) {
+        nameMaterials[tube]!.image = new ConstantProperty(boreImageUrl)
+        if (namePanels[tube]?.plane) {
+          namePanels[tube]!.plane!.dimensions = new ConstantProperty(new Cartesian2(panelWidth, panelHeight))
+        }
+      } else if (custom) {
+        nameMaterials[tube]!.image = new ConstantProperty(paintName(name, textColor))
+        if (namePanels[tube]?.plane) {
+          namePanels[tube]!.plane!.dimensions = new ConstantProperty(new Cartesian2(5, 0.85))
+        }
+      }
       namePanelVisible[tube] = custom
       namePanels[tube]!.show = siteVisible && custom
     })

@@ -203,46 +203,6 @@ export function addStudioTunnelDetails(
     )
   }
 
-  function addStrip(
-    id: string,
-    tube: number,
-    side: -1 | 1,
-    start: number,
-    end: number,
-    y: number,
-    z: number,
-    width: number,
-    height: number,
-    color: string,
-  ): void {
-    const fullId = `${idPrefix}${id}`
-    const geometry = BoxGeometry.createGeometry(
-      BoxGeometry.fromDimensions({
-        dimensions: new Cartesian3(end - start, width, height),
-        vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
-      }),
-    )!
-    const positions = geometry.attributes.position!.values
-    for (let i = 0; i < positions.length; i += 3) {
-      const station = positions[i]! < 0 ? start : end
-      const widening = studioLayByWidthAt(station, doc, survey, tube, side)
-      const point = tunnelPoint(survey, tube, station, side * (y + widening) + positions[i + 1]!, z + positions[i + 2]!)
-      positions[i] = point.x
-      positions[i + 1] = point.y
-      positions[i + 2] = point.z
-    }
-    geometry.boundingSphere = BoundingSphere.fromVertices(positions)
-    GeometryPipeline.computeNormal(geometry)
-    surfaces.push({ id: fullId, station: (start + end) / 2, tube, color: Color.fromCssColorString(color) })
-    boxes.push(
-      new GeometryInstance({
-        id: fullId,
-        geometry,
-        attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString(color)) },
-      }),
-    )
-  }
-
   const { start: startApproach, end: endApproach } = resolveApproachLengths(doc.tunnel)
 
   for (const tube of boreIndices(survey)) {
@@ -380,16 +340,6 @@ export function addStudioTunnelDetails(
       }
 
       const stations = studioProjectStations(doc, survey, tube)
-      for (let i = 1; i < stations.length; i++) {
-        const start = stations[i - 1]!
-        const end = stations[i]!
-        const mid = (start + end) / 2
-        const opening = side === innerSide && passages.some(p => Math.abs(mid - p.station) < p.halfWidth)
-        if (!opening) {
-          addStrip(`walkway-${tube}-${side}-${start}`, tube, side, start, end, 5, 0.36, 0.9, 0.32, '#a7aaa0')
-          addStrip(`curb-cap-${tube}-${side}-${start}`, tube, side, start, end, 4.57, 0.5, 0.16, 0.055, '#d0d0bc')
-        }
-      }
 
       for (const [y, z, w, h] of [
         [4.9, 3.88, 0.045, 0.13],

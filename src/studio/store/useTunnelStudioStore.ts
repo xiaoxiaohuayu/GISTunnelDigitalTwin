@@ -17,9 +17,11 @@ import {
 } from '../schema/tunnelSchema'
 import {
   createDefaultSceneDocument,
+  createSceneDocumentByPreset,
   ensureTunnelGroup,
   validateSceneDocument,
   WALL_MATERIAL_PRESETS,
+  type StudioScenePresetId,
 } from '../schema/defaultScene'
 import { computeEndPointFromVector, computeTunnelAlignmentMetrics } from '../geometry/alignmentMath'
 import {
@@ -243,6 +245,13 @@ export function useTunnelStudioStore() {
     if (sel.kind !== 'connector_device') return null
     const conn = groupConnectors.value.find(c => c.id === sel.connectorId)
     return (conn?.devices ?? []).find(d => d.id === sel.id) ?? null
+  })
+
+  const activeScenePresetId = computed<StudioScenePresetId | 'custom'>(() => {
+    const id = documentRef.value.id
+    if (id === 'studio-jiangjungou-01') return 'jiangjungou'
+    if (id === 'studio-tunnel-group-01') return 'qingshan_group'
+    return 'custom'
   })
 
   const validationErrors = computed(() => validateSceneDocument(documentRef.value))
@@ -1331,6 +1340,32 @@ export function useTunnelStudioStore() {
     select({ kind: 'tunnel' })
   }
 
+  /** 切换内置场景预设（如：青山隧道群 / 将军沟隧道），支持一步撤销 */
+  function loadScenePreset(presetId: StudioScenePresetId): { deviceCount: number } {
+    const fresh = createSceneDocumentByPreset(presetId)
+    let deviceCount = fresh.devices?.length ?? 0
+    if (presetId === 'jiangjungou' && deviceCount === 0) {
+      const autoDevices = generateStandardDevicesForTunnel(fresh.tunnel, fresh.facilities)
+      fresh.devices = autoDevices
+      if (fresh.group?.tunnels[0]) {
+        fresh.group.tunnels[0].devices = JSON.parse(JSON.stringify(autoDevices))
+      }
+      deviceCount = autoDevices.length
+    }
+    commitMutation(draft => {
+      draft.id = fresh.id
+      draft.tunnel = fresh.tunnel
+      draft.wall = fresh.wall
+      draft.facilities = fresh.facilities
+      draft.devices = fresh.devices ?? []
+      draft.group = fresh.group
+      draft.extensions = fresh.extensions
+    }, true)
+    targetBoreIdRef.value = 'auto'
+    select({ kind: 'tunnel' })
+    return { deviceCount }
+  }
+
   function exportJson(): string {
     return JSON.stringify(documentRef.value, null, 2)
   }
@@ -1426,6 +1461,7 @@ export function useTunnelStudioStore() {
     groupTunnels,
     groupConnectors,
     activeTunnelId,
+    activeScenePresetId,
     groupSummary,
     selectedConnector,
     selectedConnectorFacility,
@@ -1493,6 +1529,7 @@ export function useTunnelStudioStore() {
     removeDevicesBatch,
     duplicateDevice,
     autoPopulateScene,
+    loadScenePreset,
     resetToDefault,
     exportJson,
     importJson,

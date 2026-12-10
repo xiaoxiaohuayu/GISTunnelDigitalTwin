@@ -38,6 +38,12 @@ export type BoreDirection = 'upbound' | 'downbound' | 'bidirectional'
 /** 隧道洞口拱形门头结构形式 */
 export type PortalArchStyle = 'bamboo_cut' | 'end_wall' | 'wing_wall' | 'canopy_arch'
 
+/** 洞口拱形门头名称渲染模式：文字绘制或图片贴图 */
+export type PortalTitleMode = 'text' | 'image'
+
+/** 洞口端墙写实贴图预设 */
+export type PortalFacadeTexture = 'default' | 'stone_masonry' | 'weathered_concrete'
+
 /** 隧道洞口拱形结构配置 */
 export interface PortalArchConfig {
   /** 洞口建筑形式 */
@@ -54,6 +60,16 @@ export interface PortalArchConfig {
   startPortalTitle: string
   /** 结束端洞口自定义名称（留空则使用隧道主名称） */
   endPortalTitle: string
+  /** 门头名称显示方式（默认 text，可选 image 图片贴图） */
+  titleMode?: PortalTitleMode
+  /** 门头统一图片贴图地址（支持内置相对路径或上传的 Data URL） */
+  titleImageUrl?: string
+  /** 门头图片贴图宽度（米，默认 5.4） */
+  titleImageWidth?: number
+  /** 门头图片贴图高度（米，默认 1.05） */
+  titleImageHeight?: number
+  /** 洞门端墙表面写实贴图风格（默认 default 素混凝土） */
+  facadeTexture?: PortalFacadeTexture
 }
 
 /** 单个隧道洞筒配置 */
@@ -75,6 +91,10 @@ export interface TunnelBoreConfig {
   startPortalName?: string
   /** 终点洞口门头自定义文字（留空则跟随隧道主名称） */
   endPortalName?: string
+  /** 起点洞口门头独立图片贴图（留空则跟随门头统一图片） */
+  startPortalImageUrl?: string
+  /** 终点洞口门头独立图片贴图（留空则跟随门头统一图片） */
+  endPortalImageUrl?: string
   /** 是否启用渲染 */
   visible: boolean
 }

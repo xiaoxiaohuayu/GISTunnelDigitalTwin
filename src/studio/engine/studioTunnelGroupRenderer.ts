@@ -249,6 +249,64 @@ function createAsphaltStripPrimitive(
   })
 }
 
+/** 创建带将军沟预制盖板贴图的检修道路沿带 Primitive（用于 0m 紧邻焊接过渡段） */
+function createWalkwayStripPrimitive(
+  positions: number[],
+  uvs: number[],
+  indices: number[],
+  pickId: string,
+): Primitive | null {
+  if (positions.length < 9 || indices.length < 3) return null
+  const attrs = new GeometryAttributes()
+  attrs.position = new GeometryAttribute({
+    componentDatatype: ComponentDatatype.DOUBLE,
+    componentsPerAttribute: 3,
+    values: new Float64Array(positions),
+  })
+  attrs.st = new GeometryAttribute({
+    componentDatatype: ComponentDatatype.FLOAT,
+    componentsPerAttribute: 2,
+    values: new Float32Array(uvs),
+  })
+  const geometry = GeometryPipeline.computeNormal(
+    new Geometry({
+      attributes: attrs,
+      indices: new Uint32Array(indices),
+      primitiveType: PrimitiveType.TRIANGLES,
+      boundingSphere: BoundingSphere.fromVertices(positions),
+    }),
+  )
+  const material = new Material({
+    fabric: {
+      type: 'StudioGroupWalkway',
+      uniforms: {
+        u_image: `${import.meta.env.BASE_URL}textures/jiangjungou/walkway-curb.jpg`,
+      },
+      source: `czm_material czm_getMaterial(czm_materialInput materialInput) {
+        czm_material m = czm_getDefaultMaterial(materialInput);
+        vec2 uv = vec2(clamp(materialInput.st.x, 0.002, 0.998), fract(materialInput.st.y / 0.85));
+        m.diffuse = texture(u_image, uv).rgb * 0.78;
+        m.specular = 0.05;
+        m.shininess = 18.0;
+        m.alpha = 1.0;
+        return m;
+      }`,
+    },
+    translucent: false,
+  })
+  return new Primitive({
+    asynchronous: false,
+    compressVertices: false,
+    geometryInstances: new GeometryInstance({ id: pickId, geometry }),
+    appearance: new MaterialAppearance({
+      material,
+      materialSupport: MaterialAppearance.MaterialSupport.TEXTURED,
+      faceForward: true,
+      closed: false,
+    }),
+  })
+}
+
 /** 绘制 0m 分界门楼实体高速公路门头牌（高清 Canvas：深蓝反光底板 + 双白边框 + 居中单行隧道名） */
 function paintDividerSignboard(mainTitle: string): string {
   const canvas = document.createElement('canvas')
@@ -454,14 +512,23 @@ function buildFullFidelityContextTunnel(
         pickId,
         hideCrossover,
         skipLandscape: true,
+        facadeTexture: unit.tunnel.portalArch.facadeTexture,
       })
       if (disposed || viewer.isDestroyed()) {
         site.dispose()
         return
       }
+      const boreImageUrls = project.bores.map(bore => {
+        const matched = unit.tunnel.bores.find(item => item.id === bore.id)
+        return end === 0 ? matched?.startPortalImageUrl : matched?.endPortalImageUrl
+      })
       site.setNames(
         project.bores.map(bore => mouthName(project, bore.id, end)),
-        unit.tunnel.portalArch.textColor,
+        {
+          textColor: unit.tunnel.portalArch.textColor,
+          portalArch: unit.tunnel.portalArch,
+          boreImageUrls,
+        },
       )
       site.setUnderground(currentUnderground)
       site.setVisible(currentVisible)
@@ -844,8 +911,7 @@ function buildConnectorPrimitives(
     }
 
     // 4. 逐洞筒零缝隙焊接过渡段（两端各嵌入相邻隧道洞口 2.2m，彻底消灭弯道斜交外弯侧裂开的路面/墙体/路缘缝隙）
-    const walkwayColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#a7aaa0'))
-    const curbCapColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#d0d0bc'))
+    const walkwayBodyColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#9a9c96'))
     for (const bore of activeBores) {
       const roadHalf = Math.max(4.5, (bore.laneCount * bore.laneWidth) / 2)
       const wallHalf = 5.5 + Math.max(0, roadHalf - 3.5)
@@ -898,7 +964,26 @@ function buildConnectorPrimitives(
       const jointWallPrim = createColoredSurfacePrimitive(wallPos, wallIdx, '#747a78', pickId, 1, false)
       if (jointWallPrim) created.push(jointWallPrim)
 
-      // 4.3 两侧过渡检修道 + 黑黄警示路缘石 + 洞内连续白色实线车道线与边线
+      // 4.25 过渡段两侧检修道预制盖板贴图顶面（与洞内将军沟路沿贴图无缝衔接）
+      for (const side of [-1, 1] as const) {
+        const wPos: number[] = []
+        const wUv: number[] = []
+        const wIdx: number[] = []
+        boreCurve.samples.forEach((sample, row) => {
+          const pIn = boreCurve.pointAtSample(row, side * 4.49, 0.526)
+          const pOut = boreCurve.pointAtSample(row, side * 5.49, 0.526)
+          wPos.push(pIn.x, pIn.y, pIn.z, pOut.x, pOut.y, pOut.z)
+          wUv.push(0.0, sample.s, 1.0, sample.s)
+          if (row > 0) {
+            const a = (row - 1) * 2
+            wIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
+          }
+        })
+        const wPrim = createWalkwayStripPrimitive(wPos, wUv, wIdx, pickId)
+        if (wPrim) created.push(wPrim)
+      }
+
+      // 4.3 两侧过渡检修道基体 + 黑黄警示路缘石 + 洞内连续白色实线车道线与边线
       for (let idx = 0; idx < boreCurve.samples.length - 1; idx++) {
         const c0Raw = boreCurve.pointAtSample(idx, 0, 0.21)
         const c1Raw = boreCurve.pointAtSample(idx + 1, 0, 0.21)
@@ -932,8 +1017,7 @@ function buildConnectorPrimitives(
         }
 
         for (const side of [-1, 1] as const) {
-          pushJointBox(side * 5.0, 0.16, 0.92, 0.32, walkwayColor)
-          pushJointBox(side * 4.57, 0.31, 0.16, 0.06, curbCapColor)
+          pushJointBox(side * 5.01, 0.15, 0.94, 0.30, walkwayBodyColor)
           pushJointBox(side * 4.52, 0.14, 0.08, 0.27, idx % 2 === 0 ? hazardYellow : hazardBlack)
           pushJointBox(side * 4.35, 0.04, 0.14, 0.025, whiteAttr)
         }

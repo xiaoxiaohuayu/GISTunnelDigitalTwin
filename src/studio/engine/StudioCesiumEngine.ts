@@ -226,17 +226,25 @@ function resolveActivePortalOptions(doc: TunnelSceneDocument): StudioTunnelModel
   }
 }
 
-/** 决定是否需要重建洞口 GLB 的结构指纹（忽略洞口起止文字与起始桩号，避免修改时触发洞口重载） */
+/** 决定是否需要重建洞口 GLB 的结构指纹（忽略洞口起止文字/贴图与起始桩号，避免修改时触发洞口重载） */
 function portalStructureKey(doc: TunnelSceneDocument): string {
   return JSON.stringify({
     activeTunnelId: doc.group?.activeTunnelId ?? doc.id,
     portalOptions: resolveActivePortalOptions(doc),
+    facadeTexture: doc.tunnel.portalArch.facadeTexture ?? 'default',
     startPoint: doc.tunnel.startPoint,
     endPoint: doc.tunnel.endPoint,
     controlPoints: doc.tunnel.controlPoints ?? [],
     verticalProfileMode: doc.tunnel.verticalProfileMode ?? 'linear',
     bores: doc.tunnel.bores.map(
-      ({ startPortalName: _s, endPortalName: _e, startChainage: _c, ...rest }) => rest,
+      ({
+        startPortalName: _s,
+        endPortalName: _e,
+        startPortalImageUrl: _si,
+        endPortalImageUrl: _ei,
+        startChainage: _c,
+        ...rest
+      }) => rest,
     ),
   })
 }
@@ -293,6 +301,11 @@ function groupContextKey(doc: TunnelSceneDocument): string {
       bores: t.tunnel.bores,
       archColor: t.tunnel.portalArch.archColor,
       textColor: t.tunnel.portalArch.textColor,
+      titleMode: t.tunnel.portalArch.titleMode ?? 'text',
+      titleImageUrl: t.tunnel.portalArch.titleImageUrl ?? '',
+      titleImageWidth: t.tunnel.portalArch.titleImageWidth ?? 5.4,
+      titleImageHeight: t.tunnel.portalArch.titleImageHeight ?? 1.05,
+      facadeTexture: t.tunnel.portalArch.facadeTexture ?? 'default',
       startApproachLength: t.tunnel.startApproachLength,
       endApproachLength: t.tunnel.endApproachLength,
       facilities: t.facilities,
@@ -537,7 +550,12 @@ export class StudioCesiumEngine {
       this.currentAlignment = adapted.alignment
       this.currentDoc = doc
       this.wallsVisible = doc.wall.visible
-      this.tunnelModel.applyPortalNames(adapted.project, doc.tunnel.portalArch.textColor)
+      this.tunnelModel.applyPortalNames(
+        adapted.project,
+        doc.tunnel.portalArch.textColor,
+        doc.tunnel.portalArch,
+        doc.tunnel.bores,
+      )
       this.tunnelModel.setWallsVisible(doc.wall.visible)
       this.tunnelModel.setWallOpacity(doc.wall.opacity)
       this.groupContext?.setWallsVisible(doc.wall.visible)
@@ -616,7 +634,12 @@ export class StudioCesiumEngine {
 
       const preset = getAtmospherePreset(this.atmosphereMode)
       this.wallsVisible = doc.wall.visible
-      builtModel.applyPortalNames(adapted.project, doc.tunnel.portalArch.textColor)
+      builtModel.applyPortalNames(
+        adapted.project,
+        doc.tunnel.portalArch.textColor,
+        doc.tunnel.portalArch,
+        doc.tunnel.bores,
+      )
       builtModel.setWallsVisible(doc.wall.visible)
       builtModel.setWallOpacity(doc.wall.opacity)
       builtModel.setStudioLights(doc.devices ?? [])
@@ -656,10 +679,16 @@ export class StudioCesiumEngine {
       this.updateInteriorTerrainState()
 
       if (savedPos && savedDir && savedUp) {
-        viewer.camera.setView({
-          destination: savedPos,
-          orientation: { direction: savedDir, up: savedUp },
-        })
+        const cameraDistance = Cartesian3.distance(savedPos, adapted.survey.center)
+        const jumpThreshold = Math.max(8000, adapted.length * 6)
+        if (cameraDistance > jumpThreshold) {
+          this.focusPreset('start_portal')
+        } else {
+          viewer.camera.setView({
+            destination: savedPos,
+            orientation: { direction: savedDir, up: savedUp },
+          })
+        }
       }
       viewer.scene.requestRender()
     } catch (error) {

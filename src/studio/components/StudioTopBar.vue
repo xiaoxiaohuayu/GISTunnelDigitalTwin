@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { TunnelAlignmentMetrics } from '../geometry/alignmentMath'
+import { STUDIO_SCENE_PRESETS, type StudioScenePresetId } from '../schema/defaultScene'
 import StudioIcon from './StudioIcon.vue'
 
 defineProps<{
   tunnelName: string
+  activePresetId: StudioScenePresetId | 'custom'
   alignment: TunnelAlignmentMetrics
   canUndo: boolean
   canRedo: boolean
@@ -18,11 +20,19 @@ const emit = defineEmits<{
   preview: []
   exportJson: []
   importJson: [raw: string]
+  selectPreset: [presetId: StudioScenePresetId]
   autoPopulate: []
   resetDefault: []
   openControl: []
   toggleRight: []
 }>()
+
+function onPresetChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'qingshan_group' || value === 'jiangjungou') {
+    emit('selectPreset', value)
+  }
+}
 
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
@@ -76,6 +86,27 @@ function onFileChange(event: Event): void {
       </div>
 
       <span class="hidden sm:inline-block w-[1px] h-4 bg-[var(--ide-border)] mx-0.5 shrink-0" aria-hidden="true" />
+
+      <div class="flex items-center gap-1 shrink-0" role="group" aria-label="隧道场景切换">
+        <select
+          class="h-[28px] px-2 rounded-[6px] border border-solid border-[var(--ide-border)] bg-[var(--ide-subbar)] text-[12px] text-[var(--ide-text)] font-500 outline-none cursor-pointer hover:border-atlas-accent/55 focus:border-atlas-accent"
+          aria-label="选择内置隧道场景"
+          title="切换内置隧道场景（青山隧道群 / 将军沟隧道）"
+          :value="activePresetId"
+          @change="onPresetChange"
+        >
+          <option
+            v-for="preset in STUDIO_SCENE_PRESETS"
+            :key="preset.id"
+            :value="preset.id"
+          >
+            {{ preset.label }} · {{ preset.region }}
+          </option>
+          <option v-if="activePresetId === 'custom'" value="custom" disabled>
+            自定义导入场景
+          </option>
+        </select>
+      </div>
 
       <div class="hidden sm:flex items-center gap-0.5 shrink-0" role="group" aria-label="文件与历史">
         <button

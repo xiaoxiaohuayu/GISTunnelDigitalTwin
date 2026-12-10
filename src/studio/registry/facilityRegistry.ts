@@ -4,7 +4,7 @@ import type {
   TunnelBodyConfig,
   TunnelFacilityItem,
 } from '../schema/tunnelSchema'
-import { computeAlignmentMetrics } from '../geometry/alignmentMath'
+import { computeAlignmentMetrics } from '../geometry/alignmentMath.ts'
 
 /**
  * 设施注册表描述符：

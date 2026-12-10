@@ -1,14 +1,15 @@
 import {
   STUDIO_SCHEMA_VERSION,
+  type PortalFacadeTexture,
   type TunnelConnectorConfig,
   type TunnelSceneDocument,
   type TunnelUnitDocument,
   type WallMaterialPreset,
-} from './tunnelSchema'
-import { computeEndPointFromVector, computeTunnelAlignmentMetrics } from '../geometry/alignmentMath'
-import { generatePresetControlPoints } from '../geometry/centerlineMath'
-import { computeContinuedTunnelGeometry } from '../geometry/tunnelGroupMath'
-import { FACILITY_REGISTRY } from '../registry/facilityRegistry'
+} from './tunnelSchema.ts'
+import { computeEndPointFromVector, computeTunnelAlignmentMetrics } from '../geometry/alignmentMath.ts'
+import { generatePresetControlPoints } from '../geometry/centerlineMath.ts'
+import { computeContinuedTunnelGeometry } from '../geometry/tunnelGroupMath.ts'
+import { FACILITY_REGISTRY } from '../registry/facilityRegistry.ts'
 
 export const WALL_MATERIAL_PRESETS: Record<
   WallMaterialPreset,
@@ -391,6 +392,260 @@ export function createDefaultSceneDocument(): TunnelSceneDocument {
     },
     extensions: {},
   }
+}
+
+export const PORTAL_TITLE_IMAGE_PRESETS: readonly {
+  id: string
+  label: string
+  url: string
+  width: number
+  height: number
+}[] = [
+  {
+    id: 'jiangjungou-gold-stone',
+    label: '将军沟隧道（石碑金字）',
+    url: 'textures/jiangjungou/portal-title-jiangjungou.png',
+    width: 5.6,
+    height: 1.1,
+  },
+] as const
+
+export const PORTAL_FACADE_TEXTURE_OPTIONS: readonly {
+  value: PortalFacadeTexture
+  label: string
+}[] = [
+  { value: 'default', label: '默认素混凝土' },
+  { value: 'stone_masonry', label: '将军沟青灰砌石' },
+  { value: 'weathered_concrete', label: '实拍预制混凝土' },
+] as const
+
+export type StudioScenePresetId = 'qingshan_group' | 'jiangjungou'
+
+export const STUDIO_SCENE_PRESETS: readonly {
+  id: StudioScenePresetId
+  label: string
+  region: string
+  description: string
+}[] = [
+  {
+    id: 'qingshan_group',
+    label: '青山隧道群',
+    region: '四川都江堰',
+    description: '三座山区隧道与跨谷大桥演示隧道群',
+  },
+  {
+    id: 'jiangjungou',
+    label: '将军沟隧道',
+    region: '新疆果子沟 G30',
+    description: '基于将军沟真实双洞弯曲坐标与写实石砌洞口构建的大弯道双洞隧道（约 1450 m）',
+  },
+] as const
+
+/**
+ * 创建「将军沟隧道」独立场景配置（新疆伊犁连霍高速 G30 果子沟路段）：
+ * - 弯曲中线直接提取自业务部将军沟三维模型的双洞真实 WGS84 坐标（约 1450 m，转角 ~105°，纵坡 -2.54%）；
+ * - 采用平纵分离恒定纵坡与标准双洞间距，洞口默认启用青灰砌石写实端墙与「将军沟隧道」石碑金字贴图。
+ */
+export function createJiangjungouSceneDocument(): TunnelSceneDocument {
+  const startPoint = {
+    longitude: 81.145902,
+    latitude: 44.457448,
+    elevation: 1827.13,
+  }
+  const endPoint = {
+    longitude: 81.159374,
+    latitude: 44.462156,
+    elevation: 1790.35,
+  }
+  const controlPoints = [
+    { id: 'jjg-cp-1', label: '弯道控制点 1', longitude: 81.147437, latitude: 44.456744, elevation: 1823.08 },
+    { id: 'jjg-cp-2', label: '弯道控制点 2', longitude: 81.149161, latitude: 44.456324, elevation: 1819.43 },
+    { id: 'jjg-cp-3', label: '弯道控制点 3', longitude: 81.150976, latitude: 44.456213, elevation: 1815.89 },
+    { id: 'jjg-cp-4', label: '弯道控制点 4', longitude: 81.152774, latitude: 44.456417, elevation: 1812.21 },
+    { id: 'jjg-cp-5', label: '弯道控制点 5', longitude: 81.154454, latitude: 44.456918, elevation: 1808.71 },
+    { id: 'jjg-cp-6', label: '弯道控制点 6', longitude: 81.155946, latitude: 44.457668, elevation: 1804.92 },
+    { id: 'jjg-cp-7', label: '弯道控制点 7', longitude: 81.15722, latitude: 44.458602, elevation: 1801.14 },
+    { id: 'jjg-cp-8', label: '弯道控制点 8', longitude: 81.158236, latitude: 44.459686, elevation: 1797.37 },
+    { id: 'jjg-cp-9', label: '弯道控制点 9', longitude: 81.158962, latitude: 44.460884, elevation: 1793.79 },
+  ]
+
+  const unit: TunnelUnitDocument = {
+    id: 'tunnel-jiangjungou',
+    tunnel: {
+      name: '将军沟隧道',
+      code: 'G30-GZG-JJG',
+      startPoint,
+      endPoint,
+      controlPoints,
+      verticalProfileMode: 'linear',
+      startApproachLength: 160,
+      endApproachLength: 160,
+      portalArch: {
+        style: 'end_wall',
+        archColor: '#989fa6',
+        textColor: '#f3d06b',
+        depth: 6,
+        headwallHeight: 2.8,
+        startPortalTitle: '',
+        endPortalTitle: '',
+        titleMode: 'image',
+        titleImageUrl: 'textures/jiangjungou/portal-title-jiangjungou.png',
+        titleImageWidth: 5.6,
+        titleImageHeight: 1.1,
+        facadeTexture: 'stone_masonry',
+      },
+      bores: [
+        {
+          id: 'bore-up',
+          name: '左洞（伊宁方向）',
+          direction: 'upbound',
+          laneCount: 2,
+          laneWidth: 3.75,
+          lateralOffset: -12,
+          startChainage: 4169000,
+          visible: true,
+        },
+        {
+          id: 'bore-down',
+          name: '右洞（赛里木湖方向）',
+          direction: 'downbound',
+          laneCount: 2,
+          laneWidth: 3.75,
+          lateralOffset: 12,
+          startChainage: 4169000,
+          visible: true,
+        },
+      ],
+    },
+    wall: {
+      visible: true,
+      opacity: 1,
+      materialPreset: 'concrete',
+      wallColor: '#8d969f',
+      archColor: '#5c646c',
+      wainscotHeight: 2.4,
+      wainscotColor: '#cfd6dc',
+      springLineHeight: 2.5,
+      archCrownHeight: 8.2,
+      sidewalkWidth: 0.9,
+      sidewalkHeight: 0.36,
+      jointSpacing: 6,
+    },
+    facilities: [
+      {
+        id: 'jjg-ped-1',
+        type: 'pedestrian_passage',
+        name: '1 号人行横洞',
+        visible: true,
+        station: 360,
+        width: 2.2,
+        height: 2.6,
+        wallColor: '#647180',
+      },
+      {
+        id: 'jjg-veh-1',
+        type: 'vehicle_passage',
+        name: '1 号车行横洞',
+        visible: true,
+        station: 725,
+        width: 4.5,
+        height: 5.0,
+        skewAngle: 60,
+        wallColor: '#647180',
+      },
+      {
+        id: 'jjg-ped-2',
+        type: 'pedestrian_passage',
+        name: '2 号人行横洞',
+        visible: true,
+        station: 1090,
+        width: 2.2,
+        height: 2.6,
+        wallColor: '#647180',
+      },
+      {
+        id: 'jjg-bay-up',
+        type: 'parking_bay',
+        name: '左洞紧急停车带',
+        visible: true,
+        boreId: 'bore-up',
+        station: 520,
+        length: 40,
+        taperLength: 12,
+        extraWidth: 3.5,
+        side: 'right',
+        showSignage: true,
+      },
+      {
+        id: 'jjg-bay-down',
+        type: 'parking_bay',
+        name: '右洞紧急停车带',
+        visible: true,
+        boreId: 'bore-down',
+        station: 930,
+        length: 40,
+        taperLength: 12,
+        extraWidth: 3.5,
+        side: 'right',
+        showSignage: true,
+      },
+      {
+        id: 'jjg-sign-start',
+        type: 'portal_sign',
+        name: '西洞口隧道名牌',
+        visible: true,
+        boreId: 'bore-up',
+        portalEnd: 'start',
+        offsetFromPortal: 56,
+        mountType: 'cantilever',
+        title: '将军沟隧道',
+        subtitle: 'JIANGJUNGOU TUNNEL',
+        lengthText: '全长 1450 m',
+        notice: 'G30 连霍高速 · 弯道慢行 开启近光灯',
+        backgroundColor: '#007d65',
+      },
+      {
+        id: 'jjg-traffic-start',
+        type: 'portal_traffic_sign',
+        name: '西洞口限速标志',
+        visible: true,
+        boreId: 'bore-up',
+        portalEnd: 'start',
+        offsetFromPortal: 34,
+        mountType: 'gantry',
+        signs: [
+          { id: 'jjg-s1', preset: 'speed_limit', value: '60', label: '限速 60' },
+          { id: 'jjg-s2', preset: 'height_limit', value: '5m', label: '限高 5m' },
+          { id: 'jjg-s3', preset: 'no_lane_change', value: '', label: '禁止变道' },
+        ],
+      },
+    ],
+    devices: [],
+  }
+
+  return {
+    schemaVersion: STUDIO_SCHEMA_VERSION,
+    id: 'studio-jiangjungou-01',
+    updatedAt: new Date().toISOString(),
+    tunnel: JSON.parse(JSON.stringify(unit.tunnel)),
+    wall: JSON.parse(JSON.stringify(unit.wall)),
+    facilities: JSON.parse(JSON.stringify(unit.facilities)),
+    devices: [],
+    group: {
+      name: '将军沟隧道',
+      activeTunnelId: unit.id,
+      tunnels: [unit],
+      connectors: [],
+    },
+    extensions: {},
+  }
+}
+
+export function createSceneDocumentByPreset(presetId: StudioScenePresetId): TunnelSceneDocument {
+  if (presetId === 'jiangjungou') {
+    return createJiangjungouSceneDocument()
+  }
+  return createDefaultSceneDocument()
 }
 
 /**

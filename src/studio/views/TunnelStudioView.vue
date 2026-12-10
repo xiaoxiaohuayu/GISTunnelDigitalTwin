@@ -6,6 +6,7 @@ import { useTunnelStudioStore } from '../store/useTunnelStudioStore'
 import { FACILITY_REGISTRY } from '../registry/facilityRegistry'
 import { DEVICE_CATALOG } from '../devices/deviceCatalog'
 import type { GeoPoint } from '../schema/tunnelSchema'
+import { STUDIO_SCENE_PRESETS, type StudioScenePresetId } from '../schema/defaultScene'
 import { resolveConnectorGeometry } from '../geometry/tunnelGroupMath'
 import type { CenterlinePresetKind } from '../geometry/centerlineMath'
 import type { CenterlinePointKey } from '../engine/studioCenterlineEditor'
@@ -621,6 +622,16 @@ async function handleAutoPopulate(): Promise<void> {
   }
 }
 
+async function handleSelectScenePreset(presetId: StudioScenePresetId): Promise<void> {
+  if (store.activeScenePresetId.value === presetId) return
+  const preset = STUDIO_SCENE_PRESETS.find(item => item.id === presetId)
+  centerlineEditVisible.value = false
+  selectedControlPointKey.value = null
+  const { deviceCount } = store.loadScenePreset(presetId)
+  const extra = deviceCount > 0 ? `（含 ${deviceCount} 台可交互设备）` : ''
+  showNotice(`已切换至「${preset?.label ?? presetId}」${extra}`, { canUndo: true })
+}
+
 async function handleResetDefault(): Promise<void> {
   try {
     await ElMessageBox.confirm(
@@ -652,6 +663,7 @@ function handleOpenControl(): void {
     <!-- 顶部 44px 贴边工具栏 -->
     <StudioTopBar
       :tunnel-name="store.doc.value.tunnel.name"
+      :active-preset-id="store.activeScenePresetId.value"
       :alignment="store.alignment.value"
       :can-undo="store.canUndo.value"
       :can-redo="store.canRedo.value"
@@ -662,6 +674,7 @@ function handleOpenControl(): void {
       @preview="navigateTo('studio-preview')"
       @export-json="handleExportJson"
       @import-json="handleImportJson"
+      @select-preset="handleSelectScenePreset"
       @auto-populate="handleAutoPopulate"
       @reset-default="handleResetDefault"
       @open-control="handleOpenControl"
