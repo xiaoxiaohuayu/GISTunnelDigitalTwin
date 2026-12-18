@@ -27,13 +27,11 @@ import {
   type TilingScheme,
 } from 'cesium'
 import {
-  evaluateCorridorsFlattenedHeight,
   geoBboxesIntersect,
   type GeoBoundingBoxRad,
   type TerrainFlattenCorridor,
 } from '../geometry/terrainFlattenMath'
-
-const MAX_SHORT = 32767
+import { subdivideAndFlattenQuantizedMesh } from '../geometry/terrainMeshSubdivide'
 
 /** Cesium 1.146 QuantizedMeshTerrainData 内部字段访问视图（用于无损重编码顶点高程） */
 interface QuantizedMeshInternal {
@@ -60,7 +58,8 @@ interface QuantizedMeshInternal {
 }
 
 /**
- * 对单个 QuantizedMesh 瓦片执行无损压平重编码；若瓦片内无顶点受影响，原样返回以节省开销
+ * 对单个 QuantizedMesh 瓦片执行走廊自适应局部细分与无损压平重编码；
+ * 若瓦片内无顶点受影响，原样返回以节省开销
  */
 function flattenQuantizedMeshTile(
   data: QuantizedMeshTerrainData,
@@ -70,72 +69,59 @@ function flattenQuantizedMeshTile(
 ): QuantizedMeshTerrainData {
   const internal = data as unknown as QuantizedMeshInternal
   const srcVertices = internal._quantizedVertices
-  if (!srcVertices || srcVertices.length < 3) return data
+  if (!srcVertices || srcVertices.length < 3 || !internal._indices) return data
 
-  const vertexCount = Math.floor(srcVertices.length / 3)
-  const oldMinH = internal._minimumHeight
-  const oldMaxH = internal._maximumHeight
-  const oldSpan = oldMaxH - oldMinH
+  const result = subdivideAndFlattenQuantizedMesh(
+    {
+      quantizedVertices: srcVertices,
+      indices: internal._indices,
+      minimumHeight: internal._minimumHeight,
+      maximumHeight: internal._maximumHeight,
+      tileRect: {
+        west: tileRect.west,
+        south: tileRect.south,
+        east: tileRect.east,
+        north: tileRect.north,
+      },
+      encodedNormals: internal._encodedNormals,
+    },
+    corridors,
+    {
+      targetEdgeMeters: 6,
+      maxIterations: 9,
+      maxVertices: 32768,
+    },
+  )
 
-  const lonSpan = tileRect.east - tileRect.west
-  const latSpan = tileRect.north - tileRect.south
+  if (!result.modified) return data
 
-  const newHeights = new Float64Array(vertexCount)
-  let modified = false
-  let newMinH = oldMinH
-  let newMaxH = oldMaxH
-
-  for (let i = 0; i < vertexCount; i++) {
-    const u = srcVertices[i]!
-    const v = srcVertices[vertexCount + i]!
-    const hq = srcVertices[2 * vertexCount + i]!
-
-    const lonRad = tileRect.west + (u / MAX_SHORT) * lonSpan
-    const latRad = tileRect.south + (v / MAX_SHORT) * latSpan
-    const rawH = oldMinH + (hq / MAX_SHORT) * oldSpan
-
-    const nextH = evaluateCorridorsFlattenedHeight(lonRad, latRad, rawH, corridors)
-    newHeights[i] = nextH
-    if (Math.abs(nextH - rawH) > 0.02) {
-      modified = true
-    }
-    if (nextH < newMinH) newMinH = nextH
-    if (nextH > newMaxH) newMaxH = nextH
-  }
-
-  if (!modified) return data
-
-  const newSpan = Math.max(0.01, newMaxH - newMinH)
-  const nextVertices = new Uint16Array(srcVertices.length)
-  // 原样拷贝 u 与 v 平面
-  nextVertices.set(srcVertices.subarray(0, 2 * vertexCount), 0)
-  for (let i = 0; i < vertexCount; i++) {
-    const norm = Math.max(0, Math.min(1, (newHeights[i]! - newMinH) / newSpan))
-    nextVertices[2 * vertexCount + i] = Math.round(norm * MAX_SHORT)
-  }
-
-  const obb = OrientedBoundingBox.fromRectangle(tileRect, newMinH, newMaxH, ellipsoid)
+  const obb = OrientedBoundingBox.fromRectangle(
+    tileRect,
+    result.minimumHeight,
+    result.maximumHeight,
+    ellipsoid,
+  )
   const boundingSphere = BoundingSphere.fromOrientedBoundingBox(obb)
 
   return new QuantizedMeshTerrainData({
-    quantizedVertices: nextVertices,
-    indices: internal._indices,
-    minimumHeight: newMinH,
-    maximumHeight: newMaxH,
+    quantizedVertices: result.quantizedVertices,
+    indices: result.indices,
+    minimumHeight: result.minimumHeight,
+    maximumHeight: result.maximumHeight,
     boundingSphere,
     orientedBoundingBox: obb,
     horizonOcclusionPoint: internal._horizonOcclusionPoint,
-    westIndices: internal._westIndices,
-    southIndices: internal._southIndices,
-    eastIndices: internal._eastIndices,
-    northIndices: internal._northIndices,
-    westSkirtHeight: Math.max(internal._westSkirtHeight, 8),
-    southSkirtHeight: Math.max(internal._southSkirtHeight, 8),
-    eastSkirtHeight: Math.max(internal._eastSkirtHeight, 8),
-    northSkirtHeight: Math.max(internal._northSkirtHeight, 8),
+    westIndices: result.westIndices,
+    southIndices: result.southIndices,
+    eastIndices: result.eastIndices,
+    northIndices: result.northIndices,
+    westSkirtHeight: Math.max(internal._westSkirtHeight, 12),
+    southSkirtHeight: Math.max(internal._southSkirtHeight, 12),
+    eastSkirtHeight: Math.max(internal._eastSkirtHeight, 12),
+    northSkirtHeight: Math.max(internal._northSkirtHeight, 12),
     childTileMask: internal._childTileMask,
     createdByUpsampling: internal._createdByUpsampling,
-    encodedNormals: internal._encodedNormals,
+    encodedNormals: result.encodedNormals,
     waterMask: internal._waterMask,
     credits: internal._credits,
   })

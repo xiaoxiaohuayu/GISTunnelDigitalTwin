@@ -567,10 +567,21 @@ export async function addStudioPortalExcavation(
     for (let x = maxFrontReach; x <= -4.0; x += 2.0) {
       // 在相邻 ±1.5m 横宽内取最大高程，避免单点漏检凸起山棱
       const localMax = Math.max(zAt(x, y - 1.5), zAt(x, y), zAt(x, y + 1.5))
-      if (localMax > -0.28) {
-        firstX = Math.max(maxFrontReach, Math.min(-6.5, x - 2.6))
+      if (localMax > -0.45) {
+        firstX = Math.max(maxFrontReach, Math.min(-6.5, x - 3.0))
         break
       }
+    }
+    // 若洞口近端存在高于路面的山坡，裁剪前沿至少覆盖至 -11.5m，
+    // 与外部压平走廊（距洞门 7m 起达 100% 压平）重叠 >= 4.5m，彻底消除衔接盲区绿坎
+    const nearPortalHigh = Math.max(
+      zAt(-8, y),
+      zAt(-5, y),
+      zAt(-2, y),
+      zAt(2, y),
+    )
+    if (nearPortalHigh > -0.45) {
+      firstX = Math.min(firstX, -11.5)
     }
     rowFrontRaw.push(firstX)
   }

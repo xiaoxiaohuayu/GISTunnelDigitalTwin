@@ -185,8 +185,8 @@ function asNum(value: unknown, cb: (num: number) => void): void {
     </section>
 
     <div v-if="canDelete" class="pt-3 mt-3 border-t border-solid border-atlas-danger/25">
-      <div class="px-2.5 py-2 mb-2 rounded-lg bg-atlas-danger/12/50 border border-solid border-atlas-danger/30 text-[11px] text-atlas-danger flex items-start gap-2">
-        <span class="text-atlas-danger mt-0.5 shrink-0">⚠️</span>
+      <div class="px-2.5 py-2 mb-2 rounded-lg bg-[#3a161d]/75 border border-solid border-[#f87171]/40 text-[11px] text-[#fecaca] flex items-start gap-2">
+        <span class="text-[#fca5a5] mt-0.5 shrink-0">⚠️</span>
         <span>删除洞筒后，该洞筒下的所有设备和设施也会被移除</span>
       </div>
       <el-button size="small" type="danger" plain class="w-full" @click="emit('remove')">

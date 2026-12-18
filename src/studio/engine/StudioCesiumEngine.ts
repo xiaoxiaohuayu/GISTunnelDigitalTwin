@@ -316,6 +316,8 @@ function groupContextKey(doc: TunnelSceneDocument): string {
 export class StudioCesiumEngine {
   private viewer: Viewer | null = null
   private rawTerrainProvider: TerrainProvider | null = null
+  private flattenedTerrainProvider: TerrainProvider | null = null
+  private terrainFlatteningApplied = false
   private lastFlattenCorridorsSig = ''
   private clickHandler: ScreenSpaceEventHandler | null = null
   private resizeObserver: ResizeObserver | null = null
@@ -405,10 +407,16 @@ export class StudioCesiumEngine {
       this.rawTerrainProvider = rawTerrainProvider
       const initialCorridors = extractTunnelGroupFlattenCorridors(initialDoc)
       this.lastFlattenCorridorsSig = buildCorridorsSignature(initialCorridors)
-      const terrainProvider =
+      this.flattenedTerrainProvider =
         initialCorridors.length > 0
           ? createFlattenedTerrainProvider(rawTerrainProvider, initialCorridors)
-          : rawTerrainProvider
+          : null
+      const useFlattenedInitially =
+        this.environmentMode !== 'translucent' && this.flattenedTerrainProvider !== null
+      this.terrainFlatteningApplied = useFlattenedInitially
+      const terrainProvider = useFlattenedInitially
+        ? this.flattenedTerrainProvider!
+        : rawTerrainProvider
 
       const viewer = new Viewer(container, {
         baseLayer: new ImageryLayer(imageryProvider),
@@ -920,6 +928,7 @@ export class StudioCesiumEngine {
     this.portalWindows?.setEnabled(mode === 'terrain')
     this.atmosphere?.setEnvironmentMode(mode)
     this.gridChainageRuler?.setVisible(this.chainageMarkersVisible && mode === 'grid')
+    this.applyActiveTerrainProvider()
     this.syncGroupClippingPolygons()
     if (this.viewer && !this.viewer.isDestroyed()) {
       // 由 cameraGuard 精细执行“室外防穿山 + 洞口开挖路堑放行 + 洞内防穿墙”，避免原生碰撞把洞口开挖区内的相机顶回山顶
@@ -1067,6 +1076,19 @@ export class StudioCesiumEngine {
     }
   }
 
+  /** 根据当前环境模式切换原生/压平地形：地下透视模式显示原生未压平山体轮廓，避免深埋压平深井拉伸 */
+  private applyActiveTerrainProvider(): void {
+    const viewer = this.viewer
+    const raw = this.rawTerrainProvider
+    if (!viewer || viewer.isDestroyed() || !raw) return
+    const wantFlattened =
+      this.environmentMode !== 'translucent' && this.flattenedTerrainProvider !== null
+    if (wantFlattened === this.terrainFlatteningApplied) return
+    viewer.terrainProvider = wantFlattened ? this.flattenedTerrainProvider! : raw
+    this.terrainFlatteningApplied = wantFlattened
+    viewer.scene.requestRender()
+  }
+
   /** 同步整组隧道群露天引道与连接段的实时地形压平包装器（签名不变时零重载） */
   private syncTerrainFlattening(doc: TunnelSceneDocument): void {
     const viewer = this.viewer
@@ -1074,10 +1096,24 @@ export class StudioCesiumEngine {
     if (!viewer || viewer.isDestroyed() || !raw) return
     const corridors = extractTunnelGroupFlattenCorridors(doc)
     const sig = buildCorridorsSignature(corridors)
-    if (sig === this.lastFlattenCorridorsSig) return
+    if (sig === this.lastFlattenCorridorsSig) {
+      this.applyActiveTerrainProvider()
+      return
+    }
     this.lastFlattenCorridorsSig = sig
-    viewer.terrainProvider =
-      corridors.length > 0 ? createFlattenedTerrainProvider(raw, corridors) : raw
+    this.flattenedTerrainProvider =
+      corridors.length > 0 ? createFlattenedTerrainProvider(raw, corridors) : null
+    if (this.environmentMode === 'translucent') {
+      if (this.terrainFlatteningApplied) {
+        viewer.terrainProvider = raw
+        this.terrainFlatteningApplied = false
+        viewer.scene.requestRender()
+      }
+      return
+    }
+    const wantFlattened = this.flattenedTerrainProvider !== null
+    viewer.terrainProvider = wantFlattened ? this.flattenedTerrainProvider! : raw
+    this.terrainFlatteningApplied = wantFlattened
     viewer.scene.requestRender()
   }
 
@@ -2186,6 +2222,9 @@ export class StudioCesiumEngine {
     this.disposeSceneHandles()
     this.portalWindows?.dispose()
     this.portalWindows = null
+    this.rawTerrainProvider = null
+    this.flattenedTerrainProvider = null
+    this.terrainFlatteningApplied = false
     if (this.viewer && !this.viewer.isDestroyed()) {
       this.viewer.destroy()
     }

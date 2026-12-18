@@ -11,7 +11,7 @@
  *    - open_road（露天高速路基：双洞沥青路面 + 虚线车道线 + 路缘底座 + 镀锌双波金属护栏与反光标）
  *    - bridge（桥梁连接段：箱梁 + 盖梁 + 双柱桥墩 + 混凝土防撞护墙 + 金属扶手）
  *    - shed（明洞/棚洞：半圆弧形钢拱肋 + 弧面采光顶棚 + 洞内实线 + 混凝土防撞边墙）
- *    - portal_divider（0m 紧邻连拱混凝土分界门楼 + 黑黄警示拱环 + 双面高清实体门牌 + 拱形钢构采光棚洞）
+ *    - 紧邻无缝衔接（净距 <= 3.5m 时隐藏相撞的独立洞门，逐洞筒平滑焊接路面、半圆拱衬砌与检修道）
  * 3. 为上下文隧道与连接段挂接统一拾取 ID，支持 3D 视口直接点击切换编辑目标。
  */
 import {
@@ -22,14 +22,12 @@ import {
   Color,
   ColorGeometryInstanceAttribute,
   ComponentDatatype,
-  ConstantProperty,
   Geometry,
   GeometryAttribute,
   GeometryAttributes,
   GeometryInstance,
   GeometryPipeline,
   HorizontalOrigin,
-  ImageMaterialProperty,
   LabelCollection,
   LabelStyle,
   Material,
@@ -39,10 +37,8 @@ import {
   Matrix4,
   NearFarScalar,
   PerInstanceColorAppearance,
-  Plane,
   Primitive,
   PrimitiveType,
-  Quaternion,
   Transforms,
   VerticalOrigin,
 } from 'cesium'
@@ -100,7 +96,7 @@ export interface StudioTunnelGroupHandle {
   dispose: () => void
 }
 
-/** 判断某条连接段是否渲染为 0m 紧邻连拱分界门楼 */
+/** 判断某条连接段是否属于紧邻无缝衔接（隐藏会物理相撞的独立洞门，改由平滑过渡段无缝融合） */
 export function isPortalDividerConnector(
   connector: TunnelConnectorConfig,
   fromUnit: TunnelUnitDocument,
@@ -113,7 +109,7 @@ export function isPortalDividerConnector(
     connector.structureType,
     connector.controlPoints,
   )
-  return geom.actualGapMeters <= 12
+  return geom.isZeroGap
 }
 
 function makeEnuHeadingFrame(worldPoint: Cartesian3, headingDeg: number, gradePercent = 0): Matrix4 {
@@ -307,116 +303,6 @@ function createWalkwayStripPrimitive(
   })
 }
 
-/** 绘制 0m 分界门楼实体高速公路门头牌（高清 Canvas：深蓝反光底板 + 双白边框 + 居中单行隧道名） */
-function paintDividerSignboard(mainTitle: string): string {
-  const canvas = document.createElement('canvas')
-  canvas.width = 1024
-  canvas.height = 176
-  const ctx = canvas.getContext('2d')!
-
-  // 高速公路反光蓝底色渐变
-  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height)
-  grad.addColorStop(0, '#0c529c')
-  grad.addColorStop(1, '#083a73')
-  ctx.fillStyle = grad
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-
-  // 白色反光双线外框
-  ctx.strokeStyle = '#f1f5f9'
-  ctx.lineWidth = 6
-  ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20)
-  ctx.strokeStyle = 'rgba(241,245,249,0.45)'
-  ctx.lineWidth = 2
-  ctx.strokeRect(18, 18, canvas.width - 36, canvas.height - 36)
-
-  // 居中单行隧道名称（实时同步隧道/洞口名称，简洁真实）
-  ctx.fillStyle = '#ffffff'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  const text = mainTitle.trim() || '隧道分界'
-  let fontSize = 80
-  do {
-    ctx.font = `700 ${fontSize}px "PingFang SC", "Microsoft YaHei", sans-serif`
-    fontSize -= 2
-  } while (ctx.measureText(text).width > 900 && fontSize > 32)
-  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2)
-
-  return canvas.toDataURL()
-}
-
-/** 构造一座连拱混凝土端墙的封闭 3D 网格（实心墙体 + 精准半圆拱洞口开孔） */
-function appendArchHeadwallMesh(
-  frame: Matrix4,
-  boreCenterY: number,
-  archHalfW: number,
-  wallLeftY: number,
-  wallRightY: number,
-  wallTopZ: number,
-  halfDepthX: number,
-  positions: number[],
-  indices: number[],
-): void {
-  const springZ = 2.5
-  const archR = archHalfW
-  const segs = 20
-
-  // 沿拱洞内缘从右脚 (-archR) 逆时针到左脚 (+archR) 采样
-  const innerArc: Array<[number, number]> = [[boreCenterY - archR, 0.2]]
-  for (let i = 0; i <= segs; i++) {
-    const theta = Math.PI - (i / segs) * Math.PI // PI -> 0 => cos: -1 -> +1
-    innerArc.push([boreCenterY + archR * Math.cos(theta), springZ + archR * Math.sin(theta)])
-  }
-  innerArc.push([boreCenterY + archR, 0.2])
-
-  // 对应的外轮廓边界点（确保每个条带从内弧无缝张成到矩形端墙外框，无自交）
-  const outerRim: Array<[number, number]> = innerArc.map((_, idx) => {
-    if (idx === 0) return [wallLeftY, 0.2]
-    if (idx === innerArc.length - 1) return [wallRightY, 0.2]
-    if (idx === 1) return [wallLeftY, springZ]
-    if (idx === innerArc.length - 2) return [wallRightY, springZ]
-    const t = (idx - 1) / segs // 0 -> 1
-    const oy = wallLeftY + (wallRightY - wallLeftY) * t
-    return [oy, wallTopZ]
-  })
-
-  const pushWorld = (x: number, y: number, z: number): number => {
-    const idx = positions.length / 3
-    const p = Matrix4.multiplyByPoint(frame, new Cartesian3(x, y, z), new Cartesian3())
-    positions.push(p.x, p.y, p.z)
-    return idx
-  }
-
-  // 生成前后两张带半圆拱孔的立面墙（x = -halfDepthX 和 x = +halfDepthX）
-  const frontInner: number[] = []
-  const frontOuter: number[] = []
-  const backInner: number[] = []
-  const backOuter: number[] = []
-
-  for (let i = 0; i < innerArc.length; i++) {
-    const [iy, iz] = innerArc[i]!
-    const [oy, oz] = outerRim[i]!
-    frontInner.push(pushWorld(-halfDepthX, iy, iz))
-    frontOuter.push(pushWorld(-halfDepthX, oy, oz))
-    backInner.push(pushWorld(halfDepthX, iy, iz))
-    backOuter.push(pushWorld(halfDepthX, oy, oz))
-  }
-
-  for (let i = 0; i < innerArc.length - 1; i++) {
-    // 前立面
-    indices.push(frontInner[i]!, frontOuter[i]!, frontOuter[i + 1]!)
-    indices.push(frontInner[i]!, frontOuter[i + 1]!, frontInner[i + 1]!)
-    // 后立面
-    indices.push(backInner[i]!, backOuter[i + 1]!, backOuter[i]!)
-    indices.push(backInner[i]!, backInner[i + 1]!, backOuter[i + 1]!)
-    // 拱洞内侧厚度面（沿半圆拱圈连接前后立面）
-    indices.push(frontInner[i]!, frontInner[i + 1]!, backInner[i + 1]!)
-    indices.push(frontInner[i]!, backInner[i + 1]!, backInner[i]!)
-    // 外轮廓厚度面（顶面 + 两侧外墙面）
-    indices.push(frontOuter[i]!, backOuter[i + 1]!, frontOuter[i + 1]!)
-    indices.push(frontOuter[i]!, backOuter[i]!, backOuter[i + 1]!)
-  }
-}
-
 interface ContextTunnelHandle {
   getExcavations: () => ClippingPolygon[]
   getExcavationBoxes: () => PortalExcavationBox[]
@@ -602,18 +488,18 @@ function buildFullFidelityContextTunnel(
 }
 
 /**
- * 渲染相邻两座隧道之间的连接段（露天路基 / 桥梁 / 拱形明洞 / 0m 连拱分界门楼 + 采光棚洞）
+ * 渲染相邻两座隧道之间的连接段（紧邻平滑无缝过渡 / 露天路基 / 桥梁 / 拱形明洞）
  */
 function buildConnectorPrimitives(
-  viewer: Viewer,
   connector: TunnelConnectorConfig,
   fromUnit: TunnelUnitDocument,
   toUnit: TunnelUnitDocument,
   labels: LabelCollection,
   allWorldPoints: Cartesian3[],
-): { primitives: Primitive[]; entities: Entity[] } {
-  if (!connector.visible) return { primitives: [], entities: [] }
+): { primitives: Primitive[]; wallPrimitives: Primitive[]; entities: Entity[] } {
+  if (!connector.visible) return { primitives: [], wallPrimitives: [], entities: [] }
   const created: Primitive[] = []
+  const wallPrimitives: Primitive[] = []
   const createdEntities: Entity[] = []
   const pickId = `${GROUP_CONNECTOR_PICK_PREFIX}${connector.id}`
 
@@ -634,12 +520,9 @@ function buildConnectorPrimitives(
   const boxInstances: GeometryInstance[] = []
 
   const concreteColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#bfc7ce'))
-  const trimStoneColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#d5dce2'))
-  const darkTrimColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#4a5562'))
   const barrierColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#94a0ad'))
   const pierColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#7a8592'))
   const steelColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#506273'))
-  const steelLightColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#758a9e'))
   const guardTopColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#c3ccd4'))
   const guardMidColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#8b959e'))
   const guardPostColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#7d8893'))
@@ -647,277 +530,16 @@ function buildConnectorPrimitives(
   const hazardBlack = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#1c2430'))
   const whiteAttr = ColorGeometryInstanceAttribute.fromColor(Color.WHITE)
 
-  // ── 情况 A：0m 紧邻连拱混凝土分界门楼 + 拱形钢构采光棚洞 + 逐洞筒无缝过渡衬砌与路面 ──
+  // ── 情况 A：紧邻无缝衔接（净距 <= 3.5m），逐洞筒平滑焊接路面、衬砌墙体、检修道与标线，不生成突兀门楼或棚洞 ──
   if (geom.isZeroGap) {
-    const midPos = new Cartesian3(geom.midEcef.x, geom.midEcef.y, geom.midEcef.z)
-    const frame = makeEnuHeadingFrame(midPos, geom.midHeadingDeg, geom.midGradePercent)
-
-    // 按横向位置从小到大排序洞筒，方便构建连拱端墙与实体中隔墩
-    const sortedBores = [...activeBores].sort((a, b) => -a.lateralOffset - -b.lateralOffset)
-    const boreCenters = sortedBores.map(b => {
-      const roadHalf = Math.max(4.5, (b.laneCount * b.laneWidth) / 2)
-      const wallHalf = 5.5 + Math.max(0, roadHalf - 3.5)
-      return { bore: b, centerY: -b.lateralOffset, wallHalf, roadHalf }
-    })
-
-    const leftWallOuter = boreCenters[0]!.centerY - boreCenters[0]!.wallHalf - 2.6
-    const rightWallOuter =
-      boreCenters[boreCenters.length - 1]!.centerY + boreCenters[boreCenters.length - 1]!.wallHalf + 2.6
-    const totalSpan = rightWallOuter - leftWallOuter
-    const spanCenterY = (leftWallOuter + rightWallOuter) * 0.5
-    const wallTopZ = 11.15
-    const halfWallDepth = 1.75
-    const shedHalfLen = Math.max(13, geom.actualGapMeters * 0.5 + 11)
-
-    const addLocalBox = (
-      x: number,
-      y: number,
-      z: number,
-      dx: number,
-      dy: number,
-      dz: number,
-      colorAttr: ColorGeometryInstanceAttribute,
-      rollRad = 0,
-    ) => {
-      const localMat =
-        rollRad === 0
-          ? Matrix4.fromTranslation(new Cartesian3(x, y, z))
-          : Matrix4.fromRotationTranslation(Matrix3.fromRotationX(rollRad), new Cartesian3(x, y, z))
-      const mat = Matrix4.multiply(frame, localMat, new Matrix4())
-      boxInstances.push(
-        new GeometryInstance({
-          id: pickId,
-          geometry: BoxGeometry.fromDimensions({
-            dimensions: new Cartesian3(dx, dy, dz),
-            vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
-          }),
-          modelMatrix: mat,
-          attributes: { color: colorAttr },
-        }),
-      )
-    }
-
-    // 1. 实体连拱混凝土端墙（带 20 段精准半圆拱洞口开孔 + 中央实心隔墩无缝相连）
-    const headwallPos: number[] = []
-    const headwallIdx: number[] = []
-    boreCenters.forEach((item, idx) => {
-      const segLeft =
-        idx === 0
-          ? leftWallOuter
-          : (boreCenters[idx - 1]!.centerY + item.centerY) * 0.5
-      const segRight =
-        idx === boreCenters.length - 1
-          ? rightWallOuter
-          : (item.centerY + boreCenters[idx + 1]!.centerY) * 0.5
-      appendArchHeadwallMesh(
-        frame,
-        item.centerY,
-        item.wallHalf,
-        segLeft,
-        segRight,
-        wallTopZ,
-        halfWallDepth,
-        headwallPos,
-        headwallIdx,
-      )
-    })
-    const headwallPrim = createColoredSurfacePrimitive(
-      headwallPos,
-      headwallIdx,
-      '#c3cbd2',
-      pickId,
-      1,
-      false,
-    )
-    if (headwallPrim) created.push(headwallPrim)
-
-    // 2. 门楼建筑细部：顶部石材挑檐帽石、腰线饰条、外侧端柱与中隔墩竖向装饰柱 + 底部黑黄防撞墩
-    // 挑檐压顶帽石
-    addLocalBox(0, spanCenterY, wallTopZ + 0.36, halfWallDepth * 2 + 0.85, totalSpan + 1.0, 0.72, trimStoneColor)
-    // 深灰饰面腰线（洞拱顶与门牌之间）
-    addLocalBox(0, spanCenterY, 8.95, halfWallDepth * 2 + 0.24, totalSpan + 0.2, 0.26, darkTrimColor)
-    // 外侧翼墙端柱 + 底部防撞护角
-    for (const edgeY of [leftWallOuter + 0.45, rightWallOuter - 0.45]) {
-      addLocalBox(0, edgeY, wallTopZ * 0.5, halfWallDepth * 2 + 0.42, 0.95, wallTopZ, trimStoneColor)
-      for (const faceX of [-halfWallDepth - 0.38, halfWallDepth + 0.38]) {
-        addLocalBox(faceX, edgeY, 0.85, 0.4, 1.05, 1.35, hazardBlack)
-        addLocalBox(faceX + (faceX < 0 ? -0.18 : 0.18), edgeY, 1.15, 0.08, 0.92, 0.32, hazardYellow)
-        addLocalBox(faceX + (faceX < 0 ? -0.18 : 0.18), edgeY, 0.55, 0.08, 0.92, 0.32, hazardYellow)
-      }
-    }
-    // 中央实心隔墩竖向浮雕柱与底部黑黄防撞墩
-    for (let i = 0; i < boreCenters.length - 1; i++) {
-      const midPierY = (boreCenters[i]!.centerY + boreCenters[i + 1]!.centerY) * 0.5
-      const clearGap =
-        boreCenters[i + 1]!.centerY - boreCenters[i + 1]!.wallHalf - (boreCenters[i]!.centerY + boreCenters[i]!.wallHalf)
-      if (clearGap > 1.2) {
-        addLocalBox(0, midPierY, 4.5, halfWallDepth * 2 + 0.35, Math.min(2.6, clearGap * 0.45), 8.6, trimStoneColor)
-        for (const faceX of [-halfWallDepth - 0.3, halfWallDepth + 0.3]) {
-          addLocalBox(faceX, midPierY, 0.9, 0.48, Math.min(3.0, clearGap * 0.55), 1.45, hazardBlack)
-          addLocalBox(faceX + (faceX < 0 ? -0.22 : 0.22), midPierY, 1.22, 0.08, Math.min(2.7, clearGap * 0.48), 0.32, hazardYellow)
-          addLocalBox(faceX + (faceX < 0 ? -0.22 : 0.22), midPierY, 0.58, 0.08, Math.min(2.7, clearGap * 0.48), 0.32, hazardYellow)
-        }
-      }
-    }
-
-    // 3. 每个洞筒的拱圈黑黄反光警示拱环 + 拱形钢构采光棚洞 + 简洁单行实体门头牌
-    const worldOrientation = Quaternion.fromRotationMatrix(Matrix4.getMatrix3(frame, new Matrix3()))
-
-    for (const item of boreCenters) {
-      const { centerY, wallHalf } = item
-      const archR = wallHalf
-      const toBoreMatch = toUnit.tunnel.bores.find(b => b.id === item.bore.id) ?? toUnit.tunnel.bores[0]
-      const fromBoreMatch = fromUnit.tunnel.bores.find(b => b.id === item.bore.id) ?? item.bore
-      const signFrontImg = paintDividerSignboard(
-        toBoreMatch?.startPortalName?.trim() || toUnit.tunnel.name,
-      )
-      const signBackImg = paintDividerSignboard(
-        fromBoreMatch?.endPortalName?.trim() || fromUnit.tunnel.name,
-      )
-
-      // 3.1 拱圈前后内缘黑黄交替防撞反光拱环
-      const ringSegs = 18
-      for (let k = 0; k < ringSegs; k++) {
-        const a0 = (k / ringSegs) * Math.PI
-        const a1 = ((k + 1) / ringSegs) * Math.PI
-        const am = (a0 + a1) * 0.5
-        const segArc = (archR + 0.2) * (a1 - a0)
-        const ry = centerY + (archR + 0.16) * Math.cos(am)
-        const rz = 2.5 + (archR + 0.16) * Math.sin(am)
-        const tangentRoll = am - Math.PI * 0.5
-        const ringColor = k % 2 === 0 ? hazardYellow : hazardBlack
-        for (const faceX of [-halfWallDepth - 0.06, halfWallDepth + 0.06]) {
-          addLocalBox(faceX, ry, rz, 0.16, segArc + 0.05, 0.34, ringColor, tangentRoll)
-        }
-      }
-      // 拱脚直段黑黄警示条
-      for (const side of [-1, 1] as const) {
-        for (const faceX of [-halfWallDepth - 0.06, halfWallDepth + 0.06]) {
-          addLocalBox(faceX, centerY + side * (archR + 0.16), 1.35, 0.16, 0.34, 2.3, hazardBlack)
-          addLocalBox(faceX + (faceX < 0 ? -0.07 : 0.07), centerY + side * (archR + 0.16), 1.95, 0.06, 0.3, 0.48, hazardYellow)
-          addLocalBox(faceX + (faceX < 0 ? -0.07 : 0.07), centerY + side * (archR + 0.16), 0.95, 0.06, 0.3, 0.48, hazardYellow)
-        }
-      }
-
-      // 3.2 拱形钢结构遮光/采光棚洞（门楼前后各伸出一段弧形钢肋 + 纵向檩条 + 弧面采光顶棚）
-      const ribPositionsX: number[] = []
-      for (let rx = -shedHalfLen; rx <= -halfWallDepth - 1.2; rx += 2.6) ribPositionsX.push(rx)
-      for (let rx = halfWallDepth + 1.2; rx <= shedHalfLen; rx += 2.6) ribPositionsX.push(rx)
-
-      const ribSegs = 12
-      const shedR = archR + 0.38
-      for (const rx of ribPositionsX) {
-        // 两侧钢立柱
-        for (const side of [-1, 1] as const) {
-          addLocalBox(rx, centerY + side * shedR, 1.45, 0.34, 0.34, 2.5, steelColor)
-        }
-        // 半圆弧形钢拱肋
-        for (let k = 0; k < ribSegs; k++) {
-          const a0 = (k / ribSegs) * Math.PI
-          const a1 = ((k + 1) / ribSegs) * Math.PI
-          const am = (a0 + a1) * 0.5
-          const chord = 2 * shedR * Math.sin((a1 - a0) * 0.5)
-          const ry = centerY + shedR * Math.cos(am)
-          const rz = 2.5 + shedR * Math.sin(am)
-          addLocalBox(rx, ry, rz, 0.34, chord + 0.06, 0.36, steelColor, am - Math.PI * 0.5)
-        }
-      }
-
-      // 5 道沿拱弧分布的纵向钢檩条
-      for (const frac of [0.15, 0.32, 0.5, 0.68, 0.85]) {
-        const ang = frac * Math.PI
-        const py = centerY + (shedR + 0.16) * Math.cos(ang)
-        const pz = 2.5 + (shedR + 0.16) * Math.sin(ang)
-        addLocalBox(0, py, pz, shedHalfLen * 2, 0.22, 0.22, steelLightColor, ang - Math.PI * 0.5)
-      }
-
-      // 两侧连续防撞混凝土矮墙 + 顶缘金属扶手
-      for (const side of [-1, 1] as const) {
-        addLocalBox(0, centerY + side * (shedR + 0.12), 0.72, shedHalfLen * 2, 0.42, 1.05, barrierColor)
-        addLocalBox(0, centerY + side * (shedR + 0.12), 1.42, shedHalfLen * 2, 0.12, 0.12, guardTopColor)
-      }
-
-      // 弧面半透明钢化采光顶棚（前后两段，紧接分界门楼）
-      for (const [xA, xB] of [
-        [-shedHalfLen, -halfWallDepth],
-        [halfWallDepth, shedHalfLen],
-      ] as Array<[number, number]>) {
-        const canopyPos: number[] = []
-        const canopyIdx: number[] = []
-        const arcSteps = 12
-        const xs = [xA, (xA + xB) * 0.5, xB]
-        xs.forEach((cx, row) => {
-          for (let col = 0; col <= arcSteps; col++) {
-            const ang = (0.12 + (col / arcSteps) * 0.76) * Math.PI
-            const cy = centerY + (shedR + 0.24) * Math.cos(ang)
-            const cz = 2.5 + (shedR + 0.24) * Math.sin(ang)
-            const wp = Matrix4.multiplyByPoint(frame, new Cartesian3(cx, cy, cz), new Cartesian3())
-            canopyPos.push(wp.x, wp.y, wp.z)
-            if (row > 0 && col > 0) {
-              const stride = arcSteps + 1
-              const a = (row - 1) * stride + col - 1
-              const b = row * stride + col - 1
-              canopyIdx.push(a, b, a + 1, a + 1, b, b + 1)
-            }
-          }
-        })
-        const canopyPrim = createColoredSurfacePrimitive(canopyPos, canopyIdx, '#7cc2e8', pickId, 0.42, false)
-        if (canopyPrim) created.push(canopyPrim)
-      }
-
-      // 3.3 双面实体高速公路分界门头牌（挂于每个洞门拱顶正上方横额处，高出棚顶确保俯视无遮挡）
-      const frontBoardPos = Matrix4.multiplyByPoint(
-        frame,
-        new Cartesian3(-halfWallDepth - 0.12, centerY, 10.05),
-        new Cartesian3(),
-      )
-      const backBoardPos = Matrix4.multiplyByPoint(
-        frame,
-        new Cartesian3(halfWallDepth + 0.12, centerY, 10.05),
-        new Cartesian3(),
-      )
-      // 门牌背框
-      addLocalBox(-halfWallDepth - 0.06, centerY, 10.05, 0.08, 7.8, 1.34, darkTrimColor)
-      addLocalBox(halfWallDepth + 0.06, centerY, 10.05, 0.08, 7.8, 1.34, darkTrimColor)
-
-      createdEntities.push(
-        viewer.entities.add({
-          id: `${pickId}:sign-front:${item.bore.id}`,
-          position: frontBoardPos,
-          orientation: worldOrientation,
-          plane: {
-            plane: new Plane(new Cartesian3(-1, 0, 0), 0),
-            dimensions: new Cartesian2(7.6, 1.24),
-            material: new ImageMaterialProperty({
-              image: new ConstantProperty(signFrontImg),
-              transparent: false,
-            }),
-          },
-        }),
-        viewer.entities.add({
-          id: `${pickId}:sign-back:${item.bore.id}`,
-          position: backBoardPos,
-          orientation: worldOrientation,
-          plane: {
-            plane: new Plane(new Cartesian3(1, 0, 0), 0),
-            dimensions: new Cartesian2(7.6, 1.24),
-            material: new ImageMaterialProperty({
-              image: new ConstantProperty(signBackImg),
-              transparent: false,
-            }),
-          },
-        }),
-      )
-    }
-
-    // 4. 逐洞筒零缝隙焊接过渡段（两端各嵌入相邻隧道洞口 2.2m，彻底消灭弯道斜交外弯侧裂开的路面/墙体/路缘缝隙）
     const walkwayBodyColor = ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString('#9a9c96'))
     for (const bore of activeBores) {
       const roadHalf = Math.max(4.5, (bore.laneCount * bore.laneWidth) / 2)
-      const wallHalf = 5.5 + Math.max(0, roadHalf - 3.5)
+      // 与 studioTunnelInterior.ts 主隧道标准断面（半径 5.5m）严格对齐，避免 0m 衔接处外鼓
+      const wallHalf = 5.5 + Math.max(0, roadHalf - 4.5)
       const boreCurve = resolveConnectorBoreSamples(geom, bore.lateralOffset, 2.2)
 
-      // 4.1 无缝过渡沥青路面
+      // 1. 无缝过渡沥青路面
       const pList: number[] = []
       const uList: number[] = []
       const iList: number[] = []
@@ -936,7 +558,7 @@ function buildConnectorPrimitives(
       const roadPrim = createAsphaltStripPrimitive(pList, uList, iList, pickId)
       if (roadPrim) created.push(roadPrim)
 
-      // 4.2 无缝过渡半圆拱混凝土内壁衬砌（完全封死两洞交界外弯墙体裂口）
+      // 2. 无缝过渡半圆拱混凝土内壁衬砌（随隧道墙体显隐联动，完全封死两洞弯道交界墙缝）
       const archProfile: Array<[number, number]> = [
         [wallHalf, 0],
         [wallHalf, 2.5],
@@ -962,9 +584,12 @@ function buildConnectorPrimitives(
         })
       })
       const jointWallPrim = createColoredSurfacePrimitive(wallPos, wallIdx, '#747a78', pickId, 1, false)
-      if (jointWallPrim) created.push(jointWallPrim)
+      if (jointWallPrim) {
+        created.push(jointWallPrim)
+        wallPrimitives.push(jointWallPrim)
+      }
 
-      // 4.25 过渡段两侧检修道预制盖板贴图顶面（与洞内将军沟路沿贴图无缝衔接）
+      // 3. 过渡段两侧检修道预制盖板贴图顶面（与洞内路沿贴图无缝衔接）
       for (const side of [-1, 1] as const) {
         const wPos: number[] = []
         const wUv: number[] = []
@@ -983,7 +608,7 @@ function buildConnectorPrimitives(
         if (wPrim) created.push(wPrim)
       }
 
-      // 4.3 两侧过渡检修道基体 + 黑黄警示路缘石 + 洞内连续白色实线车道线与边线
+      // 4. 两侧过渡检修道基体 + 黑黄警示路缘石 + 洞内连续白色实线车道线与边线
       for (let idx = 0; idx < boreCurve.samples.length - 1; idx++) {
         const c0Raw = boreCurve.pointAtSample(idx, 0, 0.21)
         const c1Raw = boreCurve.pointAtSample(idx + 1, 0, 0.21)
@@ -1134,10 +759,10 @@ function buildConnectorPrimitives(
           }
         }
 
-        // 2.3 桥梁连接段：双幅混凝土箱梁 + 盖梁 + 双柱桥墩
+        // 2.3 桥梁连接段：双幅混凝土箱梁 + 盖梁 + 双柱桥墩（短桥仅铺箱梁，避免桥墩紧贴洞门）
         if (connector.structureType === 'bridge' && isOutsidePortals) {
           pushSegBox(0, 0, -0.82, segLen + 0.14, deckHalf * 2 + 0.7, 1.5, concreteColor)
-          if (idx > 1 && idx % 6 === 0) {
+          if (geom.actualGapMeters >= 18 && idx > 1 && idx % 6 === 0) {
             pushSegBox(0, 0, -2.05, 2.6, deckHalf * 1.65, 1.1, pierColor)
             for (const pSide of [-1, 1] as const) {
               const pierWorld = boreCurve.pointAtSample(idx, pSide * (deckHalf * 0.55), -26.0)
@@ -1230,7 +855,7 @@ function buildConnectorPrimitives(
   const facCount = connector.facilities?.length ?? 0
   const assetSuffix = devCount + facCount > 0 ? ` · ${facCount}设施/${devCount}设备` : ''
   const labelText = isDivider
-    ? `◀ ${fromUnit.tunnel.name} | ${toUnit.tunnel.name} ▶ · ${structLabel}（${ownerLabel}）${assetSuffix}`
+    ? `◀ ${fromUnit.tunnel.name} | ${toUnit.tunnel.name} ▶ · 无缝衔接（${ownerLabel}）${assetSuffix}`
     : `${connector.name} · ${Math.round(geom.actualGapMeters)}m · ${structLabel}（${ownerLabel}）${assetSuffix}`
 
   const labelPos = isDivider
@@ -1240,7 +865,7 @@ function buildConnectorPrimitives(
           geom.midHeadingDeg,
           geom.midGradePercent,
         ),
-        new Cartesian3(0, 0, 12.6),
+        new Cartesian3(0, 0, 9.5),
         new Cartesian3(),
       )
     : new Cartesian3(geom.midEcef.x, geom.midEcef.y, geom.midEcef.z)
@@ -1266,7 +891,7 @@ function buildConnectorPrimitives(
     disableDepthTestDistance: Number.POSITIVE_INFINITY,
   })
 
-  return { primitives: created, entities: createdEntities }
+  return { primitives: created, wallPrimitives, entities: createdEntities }
 }
 
 /**
@@ -1299,7 +924,10 @@ export function addStudioTunnelGroupContext(
   const initialUnderground = options.underground ?? false
   const contextTunnelHandles: ContextTunnelHandle[] = []
   const connectorPrimitives: Primitive[] = []
+  const connectorWallPrimitives = new Set<Primitive>()
   const connectorEntities: Entity[] = []
+  let contextVisibleState = initialVisible
+  let wallsVisibleState = doc.wall.visible
   const connectorAssetDisposers: Array<() => void> = []
   const labels = viewer.scene.primitives.add(new LabelCollection())
   const allWorldPoints: Cartesian3[] = []
@@ -1352,19 +980,21 @@ export function addStudioTunnelGroupContext(
     contextTunnelHandles.push(handle)
   })
 
-  // 2. 渲染相邻隧道连接段（露天路基 / 桥梁 / 拱形明洞 / 0m 连拱分界）及其自带的设备与设施
+  // 2. 渲染相邻隧道连接段（紧邻平滑衔接 / 露天路基 / 桥梁 / 拱形明洞）及其自带的设备与设施
   for (const conn of group.connectors) {
     const fromUnit = unitMap.get(conn.fromTunnelId)
     const toUnit = unitMap.get(conn.toTunnelId)
     if (!fromUnit || !toUnit) continue
-    const { primitives, entities } = buildConnectorPrimitives(
-      viewer,
+    const { primitives, wallPrimitives, entities } = buildConnectorPrimitives(
       conn,
       fromUnit,
       toUnit,
       labels,
       allWorldPoints,
     )
+    for (const wp of wallPrimitives) {
+      connectorWallPrimitives.add(wp)
+    }
     for (const p of primitives) {
       viewer.scene.primitives.add(p)
       connectorPrimitives.push(p)
@@ -1511,8 +1141,11 @@ export function addStudioTunnelGroupContext(
     allWorldPoints.length >= 2 ? BoundingSphere.fromPoints(allWorldPoints) : null
 
   const applyVisible = (visible: boolean) => {
+    contextVisibleState = visible
     for (const h of contextTunnelHandles) h.setVisible(visible)
-    for (const p of connectorPrimitives) p.show = visible
+    for (const p of connectorPrimitives) {
+      p.show = connectorWallPrimitives.has(p) ? visible && wallsVisibleState : visible
+    }
     for (const e of connectorEntities) e.show = visible
     labels.show = visible
     if (!viewer.isDestroyed()) viewer.scene.requestRender()
@@ -1529,7 +1162,12 @@ export function addStudioTunnelGroupContext(
     },
     setContextVisible: applyVisible,
     setWallsVisible(visible: boolean) {
+      wallsVisibleState = visible
       for (const h of contextTunnelHandles) h.setWallsVisible(visible)
+      for (const wp of connectorWallPrimitives) {
+        wp.show = contextVisibleState && visible
+      }
+      if (!viewer.isDestroyed()) viewer.scene.requestRender()
     },
     setWallOpacity(opacity: number) {
       for (const h of contextTunnelHandles) h.setWallOpacity(opacity)

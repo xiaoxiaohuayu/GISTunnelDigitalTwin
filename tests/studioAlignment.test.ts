@@ -165,7 +165,7 @@ test('隧道群续接：间隔 400m 与 0m 紧邻计算的洞门净距与连接�
   )
   assert.equal(connAB.isZeroGap, false)
 
-  // B -> C 净间隔 0m（紧邻分界门头棚架）
+  // B -> C 净间隔 0m（紧邻无缝平滑衔接）
   const tunnelC = computeContinuedTunnelGeometry(tunnelB, {
     gapMeters: 0,
     lengthMeters: 800,
@@ -178,6 +178,20 @@ test('隧道群续接：间隔 400m 与 0m 紧邻计算的洞门净距与连接�
     `0m 紧邻连接段实测净距应接近 0，实际：${connBC.actualGapMeters}`,
   )
   assert.equal(connBC.isZeroGap, true)
+
+  // 10m 短间隔应保持常规连接段平滑衔接，不再被强制归入零间距分支
+  const tunnelD = computeContinuedTunnelGeometry(tunnelB, {
+    gapMeters: 10,
+    lengthMeters: 800,
+    turnAngleDeg: 0,
+    curvePreset: 'straight',
+  })
+  const connBD = resolveConnectorGeometry(tunnelB, tunnelD, 'open_road')
+  assert.ok(
+    Math.abs(connBD.actualGapMeters - 10) < 1.5,
+    `10m 连接段实测净距偏差过大：${connBD.actualGapMeters}`,
+  )
+  assert.equal(connBD.isZeroGap, false)
 })
 
 test('平纵分离默认模式下中间控制点剧烈起伏不影响恒定纵坡，自由模式保留变坡能力', () => {

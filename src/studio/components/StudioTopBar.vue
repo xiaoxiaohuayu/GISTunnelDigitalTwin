@@ -108,17 +108,7 @@ function onFileChange(event: Event): void {
         </select>
       </div>
 
-      <div class="hidden sm:flex items-center gap-0.5 shrink-0" role="group" aria-label="文件与历史">
-        <button
-          type="button"
-          class="studio-tool-btn"
-          aria-label="导入场景 JSON 配置"
-          title="导入 JSON 配置"
-          @click="triggerImport"
-        >
-          <StudioIcon name="upload" :size="13" />
-          <span class="hidden md:inline">导入</span>
-        </button>
+      <div class="hidden sm:flex items-center gap-0.5 shrink-0" role="group" aria-label="快捷操作">
         <button
           type="button"
           class="studio-tool-btn"
@@ -218,6 +208,17 @@ function onFileChange(event: Event): void {
       >
         <StudioIcon name="eye" :size="13" />
         <span class="hidden sm:inline">预览</span>
+      </button>
+
+      <button
+        type="button"
+        class="studio-tool-btn studio-tool-btn--outlined"
+        aria-label="导入场景 JSON 配置"
+        title="导入场景 JSON 配置"
+        @click="triggerImport"
+      >
+        <StudioIcon name="upload" :size="13" />
+        <span class="hidden sm:inline">导入配置</span>
       </button>
 
       <button

@@ -30,10 +30,32 @@ import '../studio-theme.css'
 const { navigateTo } = useAppRouter()
 const store = useTunnelStudioStore()
 
+const RIGHT_PANEL_WIDTH_KEY = 'codex-aigis:studio-right-panel-width'
+const DEFAULT_RIGHT_PANEL_WIDTH = 324
+const MIN_RIGHT_PANEL_WIDTH = 260
+const MAX_RIGHT_PANEL_WIDTH = 560
+
+function loadSavedRightPanelWidth(): number {
+  if (typeof window === 'undefined') return DEFAULT_RIGHT_PANEL_WIDTH
+  try {
+    const raw = Number(window.localStorage.getItem(RIGHT_PANEL_WIDTH_KEY))
+    if (Number.isFinite(raw) && raw >= MIN_RIGHT_PANEL_WIDTH && raw <= MAX_RIGHT_PANEL_WIDTH) {
+      return Math.round(raw)
+    }
+  } catch {
+    // 忽略本地存储读取异常
+  }
+  return DEFAULT_RIGHT_PANEL_WIDTH
+}
+
 const viewportRef = ref<InstanceType<typeof StudioViewport> | null>(null)
 const isCompactViewport = ref(false)
 const leftDrawerOpen = ref(true)
 const rightOpen = ref(true)
+const rightPanelWidth = ref<number>(loadSavedRightPanelWidth())
+const isResizingRightPanel = ref(false)
+let resizeStartX = 0
+let resizeStartWidth = DEFAULT_RIGHT_PANEL_WIDTH
 const centerlineEditVisible = ref(false)
 const selectedControlPointKey = ref<CenterlinePointKey | null>(null)
 const addTunnelDialogOpen = ref(false)
@@ -126,7 +148,50 @@ onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
 })
 
+function onRightPanelResizeMove(event: PointerEvent): void {
+  if (!isResizingRightPanel.value) return
+  const deltaX = resizeStartX - event.clientX
+  const maxAllowed = Math.min(MAX_RIGHT_PANEL_WIDTH, Math.max(MIN_RIGHT_PANEL_WIDTH, window.innerWidth - 120))
+  rightPanelWidth.value = Math.round(
+    Math.max(MIN_RIGHT_PANEL_WIDTH, Math.min(maxAllowed, resizeStartWidth + deltaX)),
+  )
+}
+
+function stopRightPanelResize(): void {
+  if (!isResizingRightPanel.value) return
+  isResizingRightPanel.value = false
+  window.removeEventListener('pointermove', onRightPanelResizeMove)
+  window.removeEventListener('pointerup', stopRightPanelResize)
+  document.body.style.cursor = ''
+  try {
+    window.localStorage.setItem(RIGHT_PANEL_WIDTH_KEY, String(rightPanelWidth.value))
+  } catch {
+    // 忽略本地存储写入异常
+  }
+}
+
+function startRightPanelResize(event: PointerEvent): void {
+  if (event.button !== 0) return
+  event.preventDefault()
+  isResizingRightPanel.value = true
+  resizeStartX = event.clientX
+  resizeStartWidth = rightPanelWidth.value
+  document.body.style.cursor = 'col-resize'
+  window.addEventListener('pointermove', onRightPanelResizeMove)
+  window.addEventListener('pointerup', stopRightPanelResize)
+}
+
+function resetRightPanelWidth(): void {
+  rightPanelWidth.value = DEFAULT_RIGHT_PANEL_WIDTH
+  try {
+    window.localStorage.setItem(RIGHT_PANEL_WIDTH_KEY, String(DEFAULT_RIGHT_PANEL_WIDTH))
+  } catch {
+    // 忽略本地存储写入异常
+  }
+}
+
 onBeforeUnmount(() => {
+  stopRightPanelResize()
   window.removeEventListener('resize', updateViewportMode)
   window.removeEventListener('keydown', handleKeydown)
   if (toastTimer !== null) window.clearTimeout(toastTimer)
@@ -786,18 +851,39 @@ function handleOpenControl(): void {
         @toggle-wall-visible="store.updateWall({ visible: !store.doc.value.wall.visible })"
       />
 
-      <!-- 右侧：Realibox 风格上下分栏（上：场景大纲树 | 下：扁平属性配置） -->
+      <!-- 右侧：Realibox 风格上下分栏（左侧边缘支持鼠标拖拽调节宽度） -->
       <div
         v-show="rightOpen"
         :class="
           isCompactViewport
             ? 'absolute inset-y-0 right-0 z-30 flex min-h-0 shadow-2xl'
-            : 'flex min-h-0 shrink-0'
+            : 'relative flex min-h-0 shrink-0'
         "
       >
+        <!-- 右侧栏左边缘拖拽调宽手柄（横跨边线左右各 4px，不占布局宽度且易于抓取） -->
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调节右侧场景大纲宽度"
+          title="左右拖拽调节面板宽度（双击恢复默认）"
+          class="absolute inset-y-0 -left-[4px] w-[8px] cursor-col-resize z-30 flex items-center justify-center group"
+          @pointerdown="startRightPanelResize"
+          @dblclick="resetRightPanelWidth"
+        >
+          <span
+            class="w-[2px] h-full transition-colors"
+            :class="
+              isResizingRightPanel
+                ? 'bg-atlas-accent'
+                : 'bg-transparent group-hover:bg-atlas-accent/70'
+            "
+          />
+        </div>
+
         <aside
           aria-label="场景大纲与属性配置面板"
-          class="w-[318px] max-w-[calc(100vw-56px)] shrink-0 flex flex-col min-h-0 bg-[var(--ide-panel)] border-0 border-l border-solid border-[var(--ide-border)] overflow-hidden"
+          :style="{ width: `${rightPanelWidth}px` }"
+          class="max-w-[calc(100vw-56px)] shrink-0 flex flex-col min-h-0 bg-[var(--ide-panel)] border-0 border-l border-solid border-[var(--ide-border)] overflow-hidden"
         >
           <!-- 右上：场景层级大纲树 -->
           <StudioSceneTree
@@ -881,21 +967,10 @@ function handleOpenControl(): void {
                   showNotice('已删除连接段弯道点', { canUndo: true })
                 }"
                 @focus-control-point="handleFocusControlPoint"
-                @add-facility="type => {
-                  const created = store.addConnectorFacility(store.selectedConnector.value!.id, type)
-                  if (created) showNotice(`已向连接段添加设施「${created.name}」`, { canUndo: true })
-                }"
                 @select-facility="facId => store.select({ kind: 'connector_facility', connectorId: store.selectedConnector.value!.id, id: facId })"
                 @remove-facility="facId => {
                   store.removeConnectorFacility(store.selectedConnector.value!.id, facId)
                   showNotice('已删除连接段设施', { canUndo: true })
-                }"
-                @add-device="kind => {
-                  const res = store.addConnectorDevice(store.selectedConnector.value!.id, kind)
-                  if (res) {
-                    viewportRef?.focusConnectorDevice(store.selectedConnector.value!.id, res.item.id)
-                    showNotice(`已向连接段布设设备「${res.item.name}」`, { canUndo: true })
-                  }
                 }"
                 @select-device="devId => {
                   store.select({ kind: 'connector_device', connectorId: store.selectedConnector.value!.id, id: devId })

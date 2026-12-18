@@ -31,6 +31,9 @@ import {
 /** 与渲染管线一致的单端洞门延伸距离（米） */
 export const GROUP_PORTAL_EXTENSION = 60
 
+/** 视为两座隧道紧邻无缝对接的最大洞门净距（米，两洞门端墙合计外伸约 3.4m） */
+export const ZERO_GAP_THRESHOLD_METERS = 3.5
+
 export interface ConnectorCurveSample {
   /** 沿连接段累计水平距离（米） */
   s: number
@@ -53,7 +56,7 @@ export interface ConnectorCurveSample {
 export interface ResolvedConnectorGeometry {
   /** 实际两洞门之间的曲线水平净距（米） */
   actualGapMeters: number
-  /** 是否属于 0m 紧邻分界（实际净距 <= 12m） */
+  /** 是否属于紧邻无缝衔接（实际净距 <= ZERO_GAP_THRESHOLD_METERS） */
   isZeroGap: boolean
   /** 起点洞门（前隧道出口）地理坐标 */
   startGeo: GeoPoint
@@ -235,7 +238,7 @@ export function resolveConnectorGeometry(
   const p1: EnuPoint = localTransform.ecefToEnu(entryEval.ecef)
 
   const chordHoriz = Math.hypot(p1.e - p0.e, p1.n - p0.n)
-  const isZeroGap = chordHoriz <= 12
+  const isZeroGap = chordHoriz <= ZERO_GAP_THRESHOLD_METERS
 
   const hasCustomCurve = Array.isArray(controlPoints) && controlPoints.length > 0 && !isZeroGap
   const alignment = buildCenterlineAlignment(

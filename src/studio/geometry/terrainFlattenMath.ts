@@ -10,6 +10,7 @@ import type { TunnelSceneDocument, TunnelUnitDocument } from '../schema/tunnelSc
 import { buildCenterlineAlignment, ecefToGeo } from './centerlineMath.ts'
 import {
   GROUP_PORTAL_EXTENSION,
+  ZERO_GAP_THRESHOLD_METERS,
   resolveConnectorGeometry,
 } from './tunnelGroupMath.ts'
 
@@ -272,7 +273,7 @@ export function extractTunnelGroupFlattenCorridors(
             devices: doc.devices ?? [],
           },
         ]
-  const connectors = doc.group?.connectors ?? []
+  const connectors = (doc.group?.connectors ?? []).filter(c => c.visible)
   const corridors: TerrainFlattenCorridor[] = []
 
   const hasIncomingConn = new Set(connectors.map(c => c.toTunnelId))
@@ -287,16 +288,18 @@ export function extractTunnelGroupFlattenCorridors(
       2,
       { verticalProfileMode: unit.tunnel.verticalProfileMode },
     )
-    const roadHalfWidth = computeTunnelRoadHalfWidth(unit.tunnel.bores) + 3.5
+    const roadHalfWidth = computeTunnelRoadHalfWidth(unit.tunnel.bores) + 4.5
 
-    // 起点侧自由引道（未接入上游连接段时）
+    // 起点侧自由引道（未接入上游可见连接段时）
     const startApproach = Math.max(GROUP_PORTAL_EXTENSION + 10, unit.tunnel.startApproachLength ?? 240)
-    if (!hasIncomingConn.has(unit.id) && startApproach > GROUP_PORTAL_EXTENSION + 14) {
-      const sOuter = -startApproach - 16
-      const sNearPortal = -GROUP_PORTAL_EXTENSION - 7
-      const step = 8
+    if (!hasIncomingConn.has(unit.id) && startApproach > GROUP_PORTAL_EXTENSION + 6) {
+      // 外端超路面尽头多延 32m 并留 22m 淡出，确保整条引道路面（含最末端）100% 位于全压平带内；
+      // 近洞门端距门面外 1.5m 起、5.5m 淡入至 100% 压平，既保护洞顶山峰，又与洞口开挖裁剪区无缝重叠
+      const sOuter = -startApproach - 32
+      const sNearPortal = -GROUP_PORTAL_EXTENSION - 1.5
+      const step = 6
       const geoPoints: Array<{ longitude: number; latitude: number; elevation: number }> = []
-      for (let s = sOuter; s <= sNearPortal; s += step) {
+      for (let s = sOuter; s < sNearPortal - 0.5; s += step) {
         geoPoints.push(ecefToGeo(align.pointEcefAt(s, 0, 0)))
       }
       geoPoints.push(ecefToGeo(align.pointEcefAt(sNearPortal, 0, 0)))
@@ -305,22 +308,22 @@ export function extractTunnelGroupFlattenCorridors(
         id: `${unit.id}:start-approach`,
         geoPoints,
         halfWidth: roadHalfWidth,
-        slopeWidth: 24,
-        clearanceBelowRoad: 1.8,
-        startFadeMeters: 16,
-        endFadeMeters: 14,
+        slopeWidth: 26,
+        clearanceBelowRoad: 2.2,
+        startFadeMeters: 22,
+        endFadeMeters: 5.5,
       })
       if (corridor) corridors.push(corridor)
     }
 
-    // 终点侧自由引道（未接出下游连接段时）
+    // 终点侧自由引道（未接出下游可见连接段时）
     const endApproach = Math.max(GROUP_PORTAL_EXTENSION + 10, unit.tunnel.endApproachLength ?? 240)
-    if (!hasOutgoingConn.has(unit.id) && endApproach > GROUP_PORTAL_EXTENSION + 14) {
-      const sNearPortal = align.horizontalLength + GROUP_PORTAL_EXTENSION + 7
-      const sOuter = align.horizontalLength + endApproach + 16
-      const step = 8
+    if (!hasOutgoingConn.has(unit.id) && endApproach > GROUP_PORTAL_EXTENSION + 6) {
+      const sNearPortal = align.horizontalLength + GROUP_PORTAL_EXTENSION + 1.5
+      const sOuter = align.horizontalLength + endApproach + 32
+      const step = 6
       const geoPoints: Array<{ longitude: number; latitude: number; elevation: number }> = []
-      for (let s = sNearPortal; s <= sOuter; s += step) {
+      for (let s = sNearPortal; s < sOuter - 0.5; s += step) {
         geoPoints.push(ecefToGeo(align.pointEcefAt(s, 0, 0)))
       }
       geoPoints.push(ecefToGeo(align.pointEcefAt(sOuter, 0, 0)))
@@ -329,19 +332,18 @@ export function extractTunnelGroupFlattenCorridors(
         id: `${unit.id}:end-approach`,
         geoPoints,
         halfWidth: roadHalfWidth,
-        slopeWidth: 24,
-        clearanceBelowRoad: 1.8,
-        startFadeMeters: 14,
-        endFadeMeters: 16,
+        slopeWidth: 26,
+        clearanceBelowRoad: 2.2,
+        startFadeMeters: 5.5,
+        endFadeMeters: 22,
       })
       if (corridor) corridors.push(corridor)
     }
   }
 
-  // 2. 提取所有露天连接段（跨谷桥、明线公路等，自动消除斜坡桥头插穿路面）
+  // 2. 提取所有露天连接段（跨谷桥、明线公路、非 0m 棚洞，自动消除斜坡桥头与山嘴插穿路面）
   const unitMap = new Map(ordered.map(u => [u.id, u]))
   for (const conn of connectors) {
-    if (!conn.visible) continue
     const fromUnit = unitMap.get(conn.fromTunnelId)
     const toUnit = unitMap.get(conn.toTunnelId)
     if (!fromUnit || !toUnit) continue
@@ -352,30 +354,36 @@ export function extractTunnelGroupFlattenCorridors(
       conn.structureType,
       conn.controlPoints,
     )
-    if (geom.isZeroGap || geom.actualGapMeters < 22) continue
+    if (geom.isZeroGap || geom.actualGapMeters <= ZERO_GAP_THRESHOLD_METERS) continue
 
     const roadHalfWidth =
       Math.max(
         computeTunnelRoadHalfWidth(fromUnit.tunnel.bores),
         computeTunnelRoadHalfWidth(toUnit.tunnel.bores),
-      ) + 4.0
+      ) + 4.5
 
-    // 两端各留 6m 洞门保护区，中间全程逐点压平突出山嘴
-    const trimEnd = Math.min(6, geom.actualGapMeters * 0.12)
-    const geoPoints: Array<{ longitude: number; latitude: number; elevation: number }> = []
+    // 两端各留 1.5m 洞门端墙保护区并做 5.5m 淡入，与洞口裁剪多边形（-11.5m）重叠 >= 4.5m，彻底消除衔接盲区
+    const trimEnd = Math.min(1.5, geom.actualGapMeters * 0.05)
+    const startS = trimEnd
+    const endS = geom.actualGapMeters - trimEnd
+    if (endS - startS < 2) continue
+
+    const geoPoints: Array<{ longitude: number; latitude: number; elevation: number }> = [
+      ecefToGeo(geom.evaluateAtDistance(startS, 0, 0).ecef),
+    ]
     for (const sample of geom.samples) {
-      if (sample.s < trimEnd || sample.s > geom.actualGapMeters - trimEnd) continue
+      if (sample.s <= startS + 0.5 || sample.s >= endS - 0.5) continue
       geoPoints.push(ecefToGeo(sample.ecef))
     }
-    if (geoPoints.length < 2) continue
+    geoPoints.push(ecefToGeo(geom.evaluateAtDistance(endS, 0, 0).ecef))
 
-    const fade = Math.min(12, Math.max(6, (geom.actualGapMeters - trimEnd * 2) * 0.15))
+    const fade = Math.min(5.5, Math.max(2.0, (endS - startS) * 0.15))
     const corridor = buildTerrainFlattenCorridor({
       id: `conn:${conn.id}`,
       geoPoints,
       halfWidth: roadHalfWidth,
-      slopeWidth: 26,
-      clearanceBelowRoad: 2.0,
+      slopeWidth: 28,
+      clearanceBelowRoad: 2.2,
       startFadeMeters: fade,
       endFadeMeters: fade,
     })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { TunnelSceneDocument } from '../schema/tunnelSchema'
 import type { SelectionTarget } from '../store/useTunnelStudioStore'
 import { FACILITY_REGISTRY } from '../registry/facilityRegistry'
@@ -40,11 +40,56 @@ const multiSelectMode = ref(false)
 
 const searchQuery = ref('')
 const treeExpanded = ref(true)
+const treeScrollRef = ref<HTMLDivElement | null>(null)
 const openBranches = ref({
   bores: true,
   facilities: true,
   devices: true,
 })
+
+/** 当 3D 视口或外部选中设备/设施/洞筒时，自动展开对应分组并将目标节点平滑滚动到可视区域 */
+async function scrollSelectedNodeIntoView(selection: SelectionTarget): Promise<void> {
+  let nodeKey: string | null = null
+  if (selection.kind === 'device') {
+    treeExpanded.value = true
+    openBranches.value.devices = true
+    nodeKey = `device:${selection.id}`
+  } else if (selection.kind === 'devices' && selection.ids.length > 0) {
+    treeExpanded.value = true
+    openBranches.value.devices = true
+    nodeKey = `device:${selection.ids[0]}`
+  } else if (selection.kind === 'facility') {
+    treeExpanded.value = true
+    openBranches.value.facilities = true
+    nodeKey = `facility:${selection.id}`
+  } else if (selection.kind === 'bore') {
+    treeExpanded.value = true
+    openBranches.value.bores = true
+    nodeKey = `bore:${selection.id}`
+  }
+  if (!nodeKey) return
+  await nextTick()
+  const container = treeScrollRef.value
+  if (!container) return
+  const target = Array.from(container.querySelectorAll<HTMLElement>('[data-node-key]')).find(
+    el => el.dataset.nodeKey === nodeKey,
+  )
+  if (!target) return
+  const cRect = container.getBoundingClientRect()
+  const tRect = target.getBoundingClientRect()
+  const isVisible = tRect.top >= cRect.top + 4 && tRect.bottom <= cRect.bottom - 4
+  if (!isVisible) {
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+}
+
+watch(
+  () => props.selection,
+  next => {
+    void scrollSelectedNodeIntoView(next)
+  },
+  { flush: 'post' },
+)
 
 const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase())
 const devices = computed(() => props.doc.devices ?? [])
@@ -347,7 +392,7 @@ function selectSameKindInBore(): void {
       </div>
 
       <!-- 树形层级列表 -->
-      <div class="flex-1 overflow-y-auto studio-scroll px-1.5 py-1.5 space-y-0.5 min-h-0">
+      <div ref="treeScrollRef" class="flex-1 overflow-y-auto studio-scroll px-1.5 py-1.5 space-y-0.5 min-h-0">
         <div
           v-if="!hasAnyMatch"
           class="px-3 py-4 text-center space-y-1.5"
@@ -403,7 +448,7 @@ function selectSameKindInBore(): void {
             </button>
 
             <ul v-if="openBranches.bores" class="m-0 p-0 pl-3 list-none space-y-0.5 mt-0.5">
-              <li v-for="bore in filteredBores" :key="bore.id">
+              <li v-for="bore in filteredBores" :key="bore.id" :data-node-key="`bore:${bore.id}`">
                 <button
                   type="button"
                   class="studio-tree-root studio-tree-root--slim"
@@ -441,6 +486,7 @@ function selectSameKindInBore(): void {
               <li
                 v-for="item in filteredFacilities"
                 :key="item.id"
+                :data-node-key="`facility:${item.id}`"
                 class="studio-tree-item"
                 :class="{ 'is-selected': isSelected('facility', item.id) }"
               >
@@ -586,6 +632,7 @@ function selectSameKindInBore(): void {
               <li
                 v-for="item in filteredDevices"
                 :key="item.id"
+                :data-node-key="`device:${item.id}`"
                 class="studio-tree-item"
                 :class="{ 'is-selected': isSelected('device', item.id) }"
               >
