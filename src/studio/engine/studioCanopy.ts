@@ -15,6 +15,13 @@ const BASE_CANOPY_RADIUS = 5.53
 const BASE_SPRING_HEIGHT = 2.5
 const ARCH_SEGMENTS = 40
 
+export interface StudioCanopyRenderOptions {
+  /** 连接段模式：以连接段起终点（0 / length）向内延展，避免跑出到相邻隧道内 */
+  inConnectorMode?: boolean
+  /** 自定义拾取 ID 前缀（默认 `studio-facility:`） */
+  idPrefix?: string
+}
+
 /**
  * 在 Cesium 视口中构建单个防雨棚（弧形半透明遮雨顶棚 + 多道钢结构拱肋）
  */
@@ -23,6 +30,7 @@ function createSingleCanopyEntities(
   survey: TunnelSurvey,
   facility: RainCanopyFacility,
   tubeIndex: number,
+  options: StudioCanopyRenderOptions = {},
 ): Entity[] {
   const created: Entity[] = []
   const bore = survey.project?.bores[tubeIndex]
@@ -30,8 +38,15 @@ function createSingleCanopyEntities(
   const radius = BASE_CANOPY_RADIUS + (carriagewayHalfWidth - PROFILE_HALF)
 
   const isStart = facility.portalEnd === 'start'
-  const portalEdge = isStart ? -PORTAL_EXTENSION : survey.length + PORTAL_EXTENSION
-  const outward = isStart ? -1 : 1
+  const portalEdge = options.inConnectorMode
+    ? isStart
+      ? 0
+      : survey.length
+    : isStart
+      ? -PORTAL_EXTENSION
+      : survey.length + PORTAL_EXTENSION
+  const outward = options.inConnectorMode ? (isStart ? 1 : -1) : isStart ? -1 : 1
+  const idPrefix = options.idPrefix ?? 'studio-facility:'
 
   const startStation = portalEdge + outward * facility.offsetFromPortal
   const endStation = startStation + outward * facility.length
@@ -70,7 +85,7 @@ function createSingleCanopyEntities(
 
   created.push(
     viewer.entities.add({
-      id: `studio-facility:${facility.id}:roof`,
+      id: `${idPrefix}${facility.id}:roof`,
       name: facility.name,
       polylineVolume: {
         positions: roofStations.map(s =>
@@ -121,7 +136,7 @@ function createSingleCanopyEntities(
     const station = startStation + outward * safeDist
     created.push(
       viewer.entities.add({
-        id: `studio-facility:${facility.id}:rib:${idx}`,
+        id: `${idPrefix}${facility.id}:rib:${idx}`,
         name: facility.name,
         polylineVolume: {
           positions: [station - outward * 0.06, station + outward * 0.06].map(s =>
@@ -145,6 +160,7 @@ export function addStudioCanopies(
   viewer: Viewer,
   survey: TunnelSurvey,
   doc: TunnelSceneDocument,
+  options: StudioCanopyRenderOptions = {},
 ): { entities: Entity[]; dispose: () => void } {
   const entities: Entity[] = []
   const canopyFacilities = doc.facilities.filter(
@@ -155,7 +171,7 @@ export function addStudioCanopies(
     const matchedIndex = survey.project?.bores.findIndex(b => b.id === canopy.boreId) ?? -1
     const tubeIndex = matchedIndex >= 0 ? matchedIndex : 0
     if (!survey.tubes[tubeIndex]) continue
-    entities.push(...createSingleCanopyEntities(viewer, survey, canopy, tubeIndex))
+    entities.push(...createSingleCanopyEntities(viewer, survey, canopy, tubeIndex, options))
   }
 
   return {

@@ -507,6 +507,20 @@ function handleSelectConnector(connectorId: string): void {
   viewportRef.value?.focusConnector(connectorId)
 }
 
+function focusConnectorFacilityDeferred(connectorId: string, facilityId: string): void {
+  // 等待 StudioViewport 120ms 防抖同步场景后再飞镜对焦新设施
+  window.setTimeout(() => {
+    viewportRef.value?.focusConnectorFacility(connectorId, facilityId)
+  }, 180)
+}
+
+function focusConnectorDeviceDeferred(connectorId: string, deviceId: string): void {
+  // 等待 StudioViewport 120ms 防抖同步场景后再飞镜对焦新设备
+  window.setTimeout(() => {
+    viewportRef.value?.focusConnectorDevice(connectorId, deviceId)
+  }, 180)
+}
+
 function openAddTunnelDialog(): void {
   const count = store.groupTunnels.value.length
   const last = store.groupTunnels.value[count - 1]?.tunnel
@@ -592,8 +606,8 @@ async function handleCalibrateTerrain(): Promise<void> {
       `${summaryHeader}\n\n${lines.join('\n')}`,
       '实景地形埋深体检与防穿模标定',
       {
-        confirmButtonText: '一键标定埋深高程（支持撤销）',
-        cancelButtonText: '仅查看体检结果',
+        confirmButtonText: '一键标定埋深',
+        cancelButtonText: '仅查看结果',
         type: report.hasAnyExposure ? 'warning' : 'info',
       },
     )
@@ -623,8 +637,8 @@ async function handleSmoothGroupVertical(): Promise<void> {
       `将重新按沿线累计水平里程顺平全部 ${count} 座隧道及连接段的高程，并开启平纵分离（恒定纵坡），彻底消除“过山车”起伏与隧道间高程跳变。操作支持「撤销」恢复。`,
       '一键顺平隧道群纵坡',
       {
-        confirmButtonText: '按首尾连坡顺平（推荐，≤3%）',
-        cancelButtonText: '全群拉平为水平（0% 纵坡）',
+        confirmButtonText: '首尾连坡顺平（推荐）',
+        cancelButtonText: '全群水平拉平',
         distinguishCancelAndClose: true,
         type: 'info',
       },
@@ -672,7 +686,7 @@ async function handleAutoPopulate(): Promise<void> {
       '一键智能布设设施与设备',
       {
         confirmButtonText: '全套布设（设施 + 设备）',
-        cancelButtonText: '仅布设设备（保留当前设施）',
+        cancelButtonText: '仅布设设备',
         distinguishCancelAndClose: true,
         type: 'info',
       },
@@ -780,9 +794,12 @@ function handleOpenControl(): void {
           }"
           @add-facility="type => {
             if (editingConnectorId && store.selectedConnector.value) {
-              const created = store.addConnectorFacility(editingConnectorId, type)
+              const targetConnId = editingConnectorId
+              const targetConnName = store.selectedConnector.value.name
+              const created = store.addConnectorFacility(targetConnId, type)
               if (created) {
-                showNotice(`已向「${store.selectedConnector.value.name}」添加设施「${created.name}」`, { canUndo: true })
+                focusConnectorFacilityDeferred(targetConnId, created.id)
+                showNotice(`已向「${targetConnName}」添加设施「${created.name}」`, { canUndo: true })
               }
               if (isCompactViewport) leftDrawerOpen = false
               return
@@ -794,11 +811,13 @@ function handleOpenControl(): void {
           }"
           @add-device="kind => {
             if (editingConnectorId && store.selectedConnector.value) {
-              const res = store.addConnectorDevice(editingConnectorId, kind)
+              const targetConnId = editingConnectorId
+              const targetConnName = store.selectedConnector.value.name
+              const res = store.addConnectorDevice(targetConnId, kind)
               if (res) {
-                viewportRef?.focusConnectorDevice(editingConnectorId, res.item.id)
+                focusConnectorDeviceDeferred(targetConnId, res.item.id)
                 showNotice(
-                  `已向「${store.selectedConnector.value.name}」布设设备「${res.item.name}」`,
+                  `已向「${targetConnName}」布设设备「${res.item.name}」`,
                   { canUndo: true },
                 )
               }
@@ -820,6 +839,16 @@ function handleOpenControl(): void {
         :doc="store.doc.value"
         :selected-facility-id="store.selection.value.kind === 'facility' ? store.selection.value.id : null"
         :selected-device-id="store.selection.value.kind === 'device' ? store.selection.value.id : null"
+        :selected-connector-facility="
+          store.selection.value.kind === 'connector_facility'
+            ? { connectorId: store.selection.value.connectorId, id: store.selection.value.id }
+            : null
+        "
+        :selected-connector-device="
+          store.selection.value.kind === 'connector_device'
+            ? { connectorId: store.selection.value.connectorId, id: store.selection.value.id }
+            : null
+        "
         :centerline-edit-visible="centerlineEditVisible"
         :selected-control-point-key="selectedControlPointKey"
         :editing-connector-id="editingConnectorId"
@@ -844,10 +873,12 @@ function handleOpenControl(): void {
           selectedControlPointKey = null
           store.select({ kind: 'connector_device', connectorId: connId, id: devId })
         }"
+        @move-connector-device="(connId, devId, patch) => store.updateConnectorDevice(connId, devId, patch)"
         @select-connector-facility="(connId, facId) => {
           selectedControlPointKey = null
           store.select({ kind: 'connector_facility', connectorId: connId, id: facId })
         }"
+        @move-connector-facility="(connId, facId, patch) => store.updateConnectorFacility(connId, facId, patch)"
         @toggle-wall-visible="store.updateWall({ visible: !store.doc.value.wall.visible })"
       />
 
@@ -967,7 +998,11 @@ function handleOpenControl(): void {
                   showNotice('已删除连接段弯道点', { canUndo: true })
                 }"
                 @focus-control-point="handleFocusControlPoint"
-                @select-facility="facId => store.select({ kind: 'connector_facility', connectorId: store.selectedConnector.value!.id, id: facId })"
+                @select-facility="facId => {
+                  const connId = store.selectedConnector.value!.id
+                  store.select({ kind: 'connector_facility', connectorId: connId, id: facId })
+                  viewportRef?.focusConnectorFacility(connId, facId)
+                }"
                 @remove-facility="facId => {
                   store.removeConnectorFacility(store.selectedConnector.value!.id, facId)
                   showNotice('已删除连接段设施', { canUndo: true })
@@ -1004,10 +1039,14 @@ function handleOpenControl(): void {
                   :bores="store.doc.value.tunnel.bores"
                   :tunnel-length="editingConnectorLength"
                   @update="patch => store.updateConnectorFacility(store.selectedConnector.value!.id, store.selectedConnectorFacility.value!.id, patch)"
-                  @focus="viewportRef?.focusConnector(store.selectedConnector.value!.id)"
+                  @focus="viewportRef?.focusConnectorFacility(store.selectedConnector.value!.id, store.selectedConnectorFacility.value!.id)"
                   @duplicate="() => {
-                    const created = store.addConnectorFacility(store.selectedConnector.value!.id, store.selectedConnectorFacility.value!.type)
-                    if (created) showNotice(`已复制设施「${created.name}」`, { canUndo: true })
+                    const connId = store.selectedConnector.value!.id
+                    const created = store.addConnectorFacility(connId, store.selectedConnectorFacility.value!.type)
+                    if (created) {
+                      focusConnectorFacilityDeferred(connId, created.id)
+                      showNotice(`已复制设施「${created.name}」`, { canUndo: true })
+                    }
                   }"
                   @remove="() => {
                     store.removeConnectorFacility(store.selectedConnector.value!.id, store.selectedConnectorFacility.value!.id)
@@ -1041,8 +1080,12 @@ function handleOpenControl(): void {
                   @update="patch => store.updateConnectorDevice(store.selectedConnector.value!.id, store.selectedConnectorDevice.value!.id, patch)"
                   @focus="viewportRef?.focusConnectorDevice(store.selectedConnector.value!.id, store.selectedConnectorDevice.value!.id)"
                   @duplicate="() => {
-                    const res = store.addConnectorDevice(store.selectedConnector.value!.id, store.selectedConnectorDevice.value!.kind)
-                    if (res) showNotice(`已复制设备「${res.item.name}」`, { canUndo: true })
+                    const connId = store.selectedConnector.value!.id
+                    const res = store.addConnectorDevice(connId, store.selectedConnectorDevice.value!.kind)
+                    if (res) {
+                      focusConnectorDeviceDeferred(connId, res.item.id)
+                      showNotice(`已复制设备「${res.item.name}」`, { canUndo: true })
+                    }
                   }"
                   @remove="() => {
                     store.removeConnectorDevice(store.selectedConnector.value!.id, store.selectedConnectorDevice.value!.id)

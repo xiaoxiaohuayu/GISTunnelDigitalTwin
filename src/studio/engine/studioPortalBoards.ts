@@ -35,13 +35,22 @@ export interface StudioPortalBoardsHandle {
   dispose: () => void
 }
 
+export interface StudioPortalBoardsOptions {
+  /** 连接段模式：在连接段道路范围（0 ~ length）内定位标牌 */
+  inConnectorMode?: boolean
+  /** 自定义拾取 ID 前缀（默认 `studio-facility:`） */
+  idPrefix?: string
+}
+
 export function addStudioPortalBoards(
   viewer: Viewer,
   survey: TunnelSurvey,
   doc: TunnelSceneDocument,
+  options: StudioPortalBoardsOptions = {},
 ): StudioPortalBoardsHandle {
   const entities: Entity[] = []
   const primitives: Primitive[] = []
+  const idPrefix = options.idPrefix ?? 'studio-facility:'
 
   const signFacilities = doc.facilities.filter(
     (item): item is PortalSignFacility => item.visible && item.type === 'portal_sign',
@@ -55,9 +64,13 @@ export function addStudioPortalBoards(
     const isStart = facility.portalEnd === 'start'
     const direction = isStart ? 1 : -1
     const length = survey.project ? boreLength(survey.project.bores[tube]!) : survey.length
-    const station = isStart
-      ? -PORTAL_EXTENSION - facility.offsetFromPortal
-      : length + PORTAL_EXTENSION + facility.offsetFromPortal
+    const station = options.inConnectorMode
+      ? isStart
+        ? Math.max(4, Math.min(length - 4, facility.offsetFromPortal))
+        : Math.max(4, Math.min(length - 4, length - facility.offsetFromPortal))
+      : isStart
+        ? -PORTAL_EXTENSION - facility.offsetFromPortal
+        : length + PORTAL_EXTENSION + facility.offsetFromPortal
 
     const lateralOffset = facility.lateralOffset ?? 0
     const heightOffset = facility.heightOffset ?? 0
@@ -89,7 +102,7 @@ export function addStudioPortalBoards(
     // 主立柱（门架模式自动补齐对侧立柱）
     entities.push(
       viewer.entities.add({
-        id: `studio-facility:${facility.id}:post`,
+        id: `${idPrefix}${facility.id}:post`,
         name: facility.name,
         position: world(0.18 * direction, poleY, 4.65),
         cylinder: { length: 9.3, topRadius: 0.105, bottomRadius: 0.14, material: Color.SILVER },
@@ -98,7 +111,7 @@ export function addStudioPortalBoards(
     if (facility.mountType === 'gantry') {
       entities.push(
         viewer.entities.add({
-          id: `studio-facility:${facility.id}:post2`,
+          id: `${idPrefix}${facility.id}:post2`,
           name: facility.name,
           position: world(0.18 * direction, -poleY, 4.65),
           cylinder: { length: 9.3, topRadius: 0.105, bottomRadius: 0.14, material: Color.SILVER },
@@ -110,7 +123,7 @@ export function addStudioPortalBoards(
     for (const z of [6.65, 8.35]) {
       entities.push(
         viewer.entities.add({
-          id: `studio-facility:${facility.id}:arm:${z}`,
+          id: `${idPrefix}${facility.id}:arm:${z}`,
           name: facility.name,
           position: world(0.18 * direction, (poleY + armEnd) / 2, z),
           orientation: armOrientation,
@@ -128,7 +141,7 @@ export function addStudioPortalBoards(
     const boardOrientation = Quaternion.fromRotationMatrix(Matrix4.getMatrix3(frame, new Matrix3()))
     entities.push(
       viewer.entities.add({
-        id: `studio-facility:${facility.id}:back`,
+        id: `${idPrefix}${facility.id}:back`,
         name: facility.name,
         position: world(0, 0, 7.475),
         orientation: boardOrientation,
@@ -201,7 +214,7 @@ export function addStudioPortalBoards(
         asynchronous: false,
         compressVertices: false,
         geometryInstances: new GeometryInstance({
-          id: `studio-facility:${facility.id}:face`,
+          id: `${idPrefix}${facility.id}:face`,
           geometry,
         }),
         appearance: new MaterialAppearance({

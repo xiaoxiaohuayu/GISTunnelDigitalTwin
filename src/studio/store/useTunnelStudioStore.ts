@@ -615,9 +615,17 @@ export function useTunnelStudioStore() {
     const virtualDoc = buildConnectorVirtualDocument(conn, fromUnit, toUnit)
     const existing = conn.facilities ?? []
     const item = createFacilityByType(type, virtualDoc.tunnel, existing)
-    const span = Math.max(20, resolveConnectorGeometry(fromUnit.tunnel, toUnit.tunnel, conn.structureType, conn.controlPoints).actualGapMeters)
+    const span = Math.max(
+      24,
+      resolveConnectorGeometry(fromUnit.tunnel, toUnit.tunnel, conn.structureType, conn.controlPoints)
+        .actualGapMeters,
+    )
     if ('station' in item) {
-      item.station = Math.round(Math.min(span - 10, Math.max(12, span * 0.35 + existing.length * 30)))
+      item.station = Math.round(Math.min(span - 10, Math.max(12, span * 0.35 + existing.length * 28)))
+    } else if ('offsetFromPortal' in item) {
+      item.offsetFromPortal = Math.round(
+        Math.min(Math.max(16, span * 0.5), Math.max(12, 24 + existing.length * 20)),
+      )
     }
     if (item.type === 'connecting_passage') {
       item.placement = 'interior'

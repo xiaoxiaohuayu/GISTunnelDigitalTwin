@@ -270,11 +270,28 @@ input.el-select__input {
 .el-popper {
   z-index: 4000 !important;
   background: rgba(10, 20, 44, 0.94) !important;
+  color: #edf4ff !important;
   backdrop-filter: blur(18px) saturate(145%);
   -webkit-backdrop-filter: blur(18px) saturate(145%);
   border: 1px solid rgba(118, 182, 252, 0.28) !important;
   border-radius: 10px !important;
   box-shadow: 0 18px 42px rgba(3, 8, 22, 0.62) !important;
+}
+
+.el-popper.is-dark,
+.el-popper.is-light {
+  background: rgba(10, 20, 44, 0.96) !important;
+  color: #edf4ff !important;
+  border-color: rgba(118, 182, 252, 0.34) !important;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.el-popper.is-dark > .el-popper__arrow::before,
+.el-popper.is-light > .el-popper__arrow::before,
+.el-popper .el-popper__arrow::before {
+  background: rgba(10, 20, 44, 0.96) !important;
+  border-color: rgba(118, 182, 252, 0.34) !important;
 }
 
 .el-select-dropdown__item.is-hovering {
@@ -287,19 +304,150 @@ input.el-select__input {
 }
 
 .el-message-box {
-  background: linear-gradient(165deg, rgba(13, 25, 54, 0.94), rgba(8, 15, 34, 0.96)) !important;
+  --el-messagebox-width: 500px;
+  width: min(500px, calc(100vw - 32px)) !important;
+  max-width: 500px !important;
+  padding: 0 !important;
+  overflow: hidden;
+  background: linear-gradient(165deg, rgba(14, 26, 52, 0.96), rgba(9, 17, 36, 0.98)) !important;
   backdrop-filter: blur(22px) saturate(150%);
   -webkit-backdrop-filter: blur(22px) saturate(150%);
-  border: 1px solid rgba(124, 186, 255, 0.3) !important;
+  border: 1px solid rgba(124, 186, 255, 0.28) !important;
   border-radius: 14px !important;
   box-shadow: 0 24px 64px rgba(2, 6, 18, 0.72), inset 0 1px 0 rgba(210, 236, 255, 0.14) !important;
 }
 
+.el-message-box__header {
+  position: relative;
+  padding: 15px 46px 13px 20px !important;
+  background: rgba(255, 255, 255, 0.025) !important;
+  border-bottom: 1px solid rgba(124, 186, 255, 0.14) !important;
+}
+
 .el-message-box__title {
   color: #f0f6ff !important;
+  font-size: 15px !important;
   font-weight: 600;
+  line-height: 1.4;
+}
+
+.el-message-box__headerbtn {
+  top: 12px !important;
+  right: 12px !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent;
+  border-radius: 6px;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.el-message-box__headerbtn:hover {
+  background: rgba(255, 255, 255, 0.09) !important;
+}
+
+.el-message-box__headerbtn .el-message-box__close {
+  color: #93abc9 !important;
+  font-size: 16px !important;
+}
+
+.el-message-box__headerbtn:hover .el-message-box__close {
+  color: #f0f6ff !important;
+}
+
+.el-message-box__content {
+  padding: 18px 20px 20px !important;
+}
+
+.el-message-box__container {
+  display: flex !important;
+  align-items: flex-start !important;
+  gap: 12px !important;
+}
+
+.el-message-box__status {
+  position: static !important;
+  transform: none !important;
+  margin-top: 2px;
+  font-size: 20px !important;
+  flex-shrink: 0;
+}
+
+.el-message-box__status.el-message-box-icon--info {
+  color: #5fa9f0 !important;
+}
+
+.el-message-box__status.el-message-box-icon--warning {
+  color: #f0b15b !important;
 }
 
 .el-message-box__message {
-  color: #bfd3ee !important;
+  flex: 1;
+  min-width: 0;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  color: #c8d9f0 !important;
+  font-size: 13.5px !important;
+  line-height: 1.7 !important;
+  white-space: pre-line;
+}
+
+.el-message-box__message p {
+  margin: 0;
+  line-height: 1.7;
+}
+
+.el-message-box__btns {
+  display: flex !important;
+  flex-wrap: nowrap;
+  justify-content: flex-end !important;
+  align-items: center !important;
+  gap: 10px !important;
+  padding: 12px 20px 15px !important;
+  background: rgba(5, 11, 26, 0.38) !important;
+  border-top: 1px solid rgba(124, 186, 255, 0.12) !important;
+}
+
+@media (max-width: 480px) {
+  .el-message-box__btns {
+    flex-wrap: wrap;
+  }
+}
+
+.el-message-box__btns .el-button {
+  margin: 0 !important;
+  min-height: 34px;
+  padding: 7px 16px !important;
+  border-radius: 8px !important;
+  font-size: 13px !important;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.el-message-box__btns .el-button--default {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid rgba(130, 180, 240, 0.28) !important;
+  color: #d7e6fa !important;
+}
+
+.el-message-box__btns .el-button--default:hover {
+  background: rgba(108, 178, 255, 0.14) !important;
+  border-color: rgba(130, 190, 255, 0.5) !important;
+  color: #ffffff !important;
+}
+
+.el-message-box__btns .el-button--primary {
+  background: linear-gradient(135deg, #2d7ef7, #4a96ff) !important;
+  border: 1px solid rgba(138, 198, 255, 0.45) !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 14px rgba(45, 126, 247, 0.34);
+}
+
+.el-message-box__btns .el-button--primary:hover {
+  background: linear-gradient(135deg, #3c8bff, #5ca3ff) !important;
+  border-color: rgba(164, 212, 255, 0.7) !important;
 }

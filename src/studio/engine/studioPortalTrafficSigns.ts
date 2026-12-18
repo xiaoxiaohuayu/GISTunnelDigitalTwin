@@ -37,10 +37,18 @@ export interface StudioPortalTrafficSignsHandle {
   dispose: () => void
 }
 
+export interface StudioPortalTrafficSignsOptions {
+  /** 连接段模式：在连接段道路范围（0 ~ length）内定位交通标志门架 */
+  inConnectorMode?: boolean
+  /** 自定义拾取 ID 前缀（默认 `studio-facility:`） */
+  idPrefix?: string
+}
+
 /** 计算洞口交通标志门架的统一定位参数（供渲染与 3D 拖拽 Gizmo 共用） */
 export function resolvePortalTrafficSignPlacement(
   survey: TunnelSurvey,
   facility: PortalTrafficSignFacility,
+  inConnectorMode = false,
 ): {
   tube: number
   end: 0 | 1
@@ -54,9 +62,13 @@ export function resolvePortalTrafficSignPlacement(
   const isStart = facility.portalEnd === 'start'
   const end: 0 | 1 = isStart ? 0 : 1
   const length = survey.project?.bores[tube] ? boreLength(survey.project.bores[tube]!) : survey.length
-  const station = isStart
-    ? -PORTAL_EXTENSION - facility.offsetFromPortal
-    : length + PORTAL_EXTENSION + facility.offsetFromPortal
+  const station = inConnectorMode
+    ? isStart
+      ? Math.max(4, Math.min(length - 4, facility.offsetFromPortal))
+      : Math.max(4, Math.min(length - 4, length - facility.offsetFromPortal))
+    : isStart
+      ? -PORTAL_EXTENSION - facility.offsetFromPortal
+      : length + PORTAL_EXTENSION + facility.offsetFromPortal
 
   const lateralOffset = facility.lateralOffset ?? 0
   const heightOffset = facility.heightOffset ?? 0
@@ -71,9 +83,11 @@ export function addStudioPortalTrafficSigns(
   viewer: Viewer,
   survey: TunnelSurvey,
   doc: TunnelSceneDocument,
+  options: StudioPortalTrafficSignsOptions = {},
 ): StudioPortalTrafficSignsHandle {
   const entities: Entity[] = []
   const primitives: Primitive[] = []
+  const idPrefix = options.idPrefix ?? 'studio-facility:'
 
   const trafficFacilities = doc.facilities.filter(
     (item): item is PortalTrafficSignFacility => item.visible && item.type === 'portal_traffic_sign',
@@ -82,7 +96,11 @@ export function addStudioPortalTrafficSigns(
   for (const facility of trafficFacilities) {
     if (facility.signs.length === 0) continue
 
-    const { tube, end, station, pivotWorld, beamSpan } = resolvePortalTrafficSignPlacement(survey, facility)
+    const { tube, end, station, pivotWorld, beamSpan } = resolvePortalTrafficSignPlacement(
+      survey,
+      facility,
+      Boolean(options.inConnectorMode),
+    )
     if (!survey.tubes[tube]) continue
 
     const headingRad = ((facility.heading ?? 0) * Math.PI) / 180
@@ -117,7 +135,7 @@ export function addStudioPortalTrafficSigns(
     // 立柱（门架模式绘制双立柱，悬臂模式绘制外侧单立柱）
     entities.push(
       viewer.entities.add({
-        id: `studio-facility:${facility.id}:post`,
+        id: `${idPrefix}${facility.id}:post`,
         name: facility.name,
         position: world(0, leftPoleY, 3.8),
         orientation: orientation(Cartesian3.UNIT_Z, 0),
@@ -127,7 +145,7 @@ export function addStudioPortalTrafficSigns(
     if (facility.mountType === 'gantry') {
       entities.push(
         viewer.entities.add({
-          id: `studio-facility:${facility.id}:post2`,
+          id: `${idPrefix}${facility.id}:post2`,
           name: facility.name,
           position: world(0, rightPoleY, 3.8),
           orientation: orientation(Cartesian3.UNIT_Z, 0),
@@ -139,7 +157,7 @@ export function addStudioPortalTrafficSigns(
     // 横梁
     entities.push(
       viewer.entities.add({
-        id: `studio-facility:${facility.id}:beam`,
+        id: `${idPrefix}${facility.id}:beam`,
         name: facility.name,
         position: world(0, 0, 6.95),
         orientation: orientation(Cartesian3.UNIT_X, Math.PI / 2),
@@ -157,7 +175,7 @@ export function addStudioPortalTrafficSigns(
     const spacing = 1.65
     facility.signs.forEach((badge, idx) => {
       const y = (idx - (count - 1) / 2) * spacing
-      const badgeId = `studio-facility:${facility.id}:badge:${badge.id}`
+      const badgeId = `${idPrefix}${facility.id}:badge:${badge.id}`
 
       // 金属圆形背板
       entities.push(

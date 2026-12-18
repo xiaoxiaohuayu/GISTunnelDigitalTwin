@@ -22,6 +22,7 @@ import {
   Color,
   ColorGeometryInstanceAttribute,
   ComponentDatatype,
+  CornerType,
   Geometry,
   GeometryAttribute,
   GeometryAttributes,
@@ -1018,25 +1019,35 @@ export function addStudioTunnelGroupContext(
       }
 
       if (connFacilities.length > 0) {
-        const canopyHandle = addStudioCanopies(viewer, adaptedConn.survey, virtualDoc)
-        const boardHandle = addStudioPortalBoards(viewer, adaptedConn.survey, virtualDoc)
-        const signHandle = addStudioPortalTrafficSigns(viewer, adaptedConn.survey, virtualDoc)
+        const facIdPrefix = `${GROUP_CONNECTOR_FACILITY_PREFIX}${conn.id}:`
+        const canopyHandle = addStudioCanopies(viewer, adaptedConn.survey, virtualDoc, {
+          inConnectorMode: true,
+          idPrefix: facIdPrefix,
+        })
+        const boardHandle = addStudioPortalBoards(viewer, adaptedConn.survey, virtualDoc, {
+          inConnectorMode: true,
+          idPrefix: facIdPrefix,
+        })
+        const signHandle = addStudioPortalTrafficSigns(viewer, adaptedConn.survey, virtualDoc, {
+          inConnectorMode: true,
+          idPrefix: facIdPrefix,
+        })
         connectorAssetDisposers.push(() => {
           canopyHandle.dispose()
           boardHandle.dispose()
           signHandle.dispose()
         })
 
-        // 联络通道与紧急停车带按连接段实测弯曲中线绘制
+        // 联络通道、紧急停车带、人行/车行横洞按连接段实测弯曲中线绘制（均支持 3D 点击选中与拖拽）
         for (const fac of connFacilities) {
           if (!fac.visible) continue
-          const facPickId = `${GROUP_CONNECTOR_FACILITY_PREFIX}${conn.id}:${fac.id}`
+          const facPickId = `${facIdPrefix}${fac.id}`
           if (fac.type === 'connecting_passage' && adaptedConn.survey.tubes.length >= 2) {
             const st = Math.max(4, Math.min(adaptedConn.survey.length - 4, fac.station))
             const latOff = fac.lateralOffset ?? 0
             const hOff = fac.heightOffset ?? 0
-            const p0 = tunnelPoint(adaptedConn.survey, 0, st, latOff, 0.23 + hOff)
-            const p1 = tunnelPoint(adaptedConn.survey, 1, st, latOff, 0.23 + hOff)
+            const p0 = tunnelPoint(adaptedConn.survey, 0, st, latOff, 0.25 + hOff)
+            const p1 = tunnelPoint(adaptedConn.survey, 1, st, latOff, 0.25 + hOff)
             const span = Cartesian3.distance(p0, p1)
             const { frame: crossFrame } = makeSegmentFrame(p0, p1)
             const cpPrim = viewer.scene.primitives.add(
@@ -1045,7 +1056,7 @@ export function addStudioTunnelGroupContext(
                 geometryInstances: new GeometryInstance({
                   id: facPickId,
                   geometry: BoxGeometry.fromDimensions({
-                    dimensions: new Cartesian3(Math.max(4, span - 8), Math.max(4, fac.length), 0.08),
+                    dimensions: new Cartesian3(Math.max(4, span - 8), Math.max(4, fac.length), 0.1),
                     vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
                   }),
                   modelMatrix: crossFrame,
@@ -1057,16 +1068,37 @@ export function addStudioTunnelGroupContext(
               }),
             )
             connectorPrimitives.push(cpPrim)
+            if (fac.showMarkings) {
+              for (const side of [-1, 1] as const) {
+                const lineSt = st + side * (fac.length * 0.5 - 0.5)
+                const lp0 = tunnelPoint(adaptedConn.survey, 0, lineSt, latOff + 4.2, 0.34 + hOff)
+                const lp1 = tunnelPoint(adaptedConn.survey, 1, lineSt, latOff - 4.2, 0.34 + hOff)
+                connectorEntities.push(
+                  viewer.entities.add({
+                    id: `${facPickId}:line:${side}`,
+                    polyline: {
+                      positions: [lp0, lp1],
+                      width: 3,
+                      material: Color.fromCssColorString('#ffd147'),
+                    },
+                  }),
+                )
+              }
+            }
             connectorEntities.push(
               viewer.entities.add({
                 id: `${facPickId}:label`,
-                position: Cartesian3.midpoint(p0, p1, new Cartesian3()),
+                position: Cartesian3.midpoint(
+                  tunnelPoint(adaptedConn.survey, 0, st, latOff, 3.2 + hOff),
+                  tunnelPoint(adaptedConn.survey, 1, st, latOff, 3.2 + hOff),
+                  new Cartesian3(),
+                ),
                 label: {
                   text: fac.name,
                   font: '600 12px "PingFang SC", sans-serif',
                   fillColor: Color.WHITE,
                   showBackground: true,
-                  backgroundColor: Color.fromCssColorString('#1f5f9e').withAlpha(0.9),
+                  backgroundColor: Color.fromCssColorString('#1f5f9e').withAlpha(0.92),
                   backgroundPadding: new Cartesian2(7, 4),
                   verticalOrigin: VerticalOrigin.BOTTOM,
                   pixelOffset: new Cartesian2(0, -10),
@@ -1081,19 +1113,22 @@ export function addStudioTunnelGroupContext(
             )
             const st = Math.max(10, Math.min(adaptedConn.survey.length - 10, fac.station))
             const sideSign = fac.side === 'left' ? 1 : -1
+            const latOff = fac.lateralOffset ?? 0
+            const hOff = fac.heightOffset ?? 0
+            const bayLat = sideSign * (5.5 + fac.extraWidth * 0.5) + latOff
             const pStart = tunnelPoint(
               adaptedConn.survey,
               boreIdx,
               Math.max(0, st - fac.length * 0.5),
-              sideSign * (5.5 + fac.extraWidth * 0.5),
-              0.22,
+              bayLat,
+              0.24 + hOff,
             )
             const pEnd = tunnelPoint(
               adaptedConn.survey,
               boreIdx,
               Math.min(adaptedConn.survey.length, st + fac.length * 0.5),
-              sideSign * (5.5 + fac.extraWidth * 0.5),
-              0.22,
+              bayLat,
+              0.24 + hOff,
             )
             const { frame: bayFrame, mid: bayMid, length: bayLen } = makeSegmentFrame(pStart, pEnd)
             const bayPrim = viewer.scene.primitives.add(
@@ -1102,7 +1137,7 @@ export function addStudioTunnelGroupContext(
                 geometryInstances: new GeometryInstance({
                   id: facPickId,
                   geometry: BoxGeometry.fromDimensions({
-                    dimensions: new Cartesian3(Math.max(6, bayLen), Math.max(2.5, fac.extraWidth), 0.1),
+                    dimensions: new Cartesian3(Math.max(6, bayLen), Math.max(2.5, fac.extraWidth), 0.12),
                     vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
                   }),
                   modelMatrix: bayFrame,
@@ -1114,16 +1149,96 @@ export function addStudioTunnelGroupContext(
               }),
             )
             connectorPrimitives.push(bayPrim)
+            if (fac.showSignage) {
+              const outerEdgeLat = sideSign * (5.5 + fac.extraWidth - 0.15) + latOff
+              const e0 = tunnelPoint(adaptedConn.survey, boreIdx, Math.max(0, st - fac.length * 0.5), outerEdgeLat, 0.34 + hOff)
+              const e1 = tunnelPoint(adaptedConn.survey, boreIdx, Math.min(adaptedConn.survey.length, st + fac.length * 0.5), outerEdgeLat, 0.34 + hOff)
+              connectorEntities.push(
+                viewer.entities.add({
+                  id: `${facPickId}:edge`,
+                  polyline: {
+                    positions: [e0, e1],
+                    width: 2.5,
+                    material: Color.WHITE,
+                  },
+                }),
+              )
+            }
             connectorEntities.push(
               viewer.entities.add({
                 id: `${facPickId}:label`,
-                position: bayMid,
+                position: tunnelPoint(adaptedConn.survey, boreIdx, st, bayLat, 3.2 + hOff),
                 label: {
                   text: `P ${fac.name}`,
                   font: '600 12px "PingFang SC", sans-serif',
                   fillColor: Color.WHITE,
                   showBackground: true,
                   backgroundColor: Color.fromCssColorString('#0d63c4').withAlpha(0.92),
+                  backgroundPadding: new Cartesian2(7, 4),
+                  verticalOrigin: VerticalOrigin.BOTTOM,
+                  pixelOffset: new Cartesian2(0, -10),
+                  disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                },
+              }),
+            )
+            void bayMid
+          } else if (
+            (fac.type === 'pedestrian_passage' || fac.type === 'vehicle_passage') &&
+            adaptedConn.survey.tubes.length >= 2
+          ) {
+            const st = Math.max(6, Math.min(adaptedConn.survey.length - 6, fac.station))
+            const latOff = fac.lateralOffset ?? 0
+            const hOff = fac.heightOffset ?? 0
+            const isVehicle = fac.type === 'vehicle_passage'
+            const w = Math.max(0.9, fac.width * 0.5)
+            const archRise = isVehicle ? Math.min(1.6, w * 0.65) : Math.min(0.8, w * 0.55)
+            const straightH = Math.max(1.8, fac.height - archRise)
+            const c0 = tunnelPoint(adaptedConn.survey, 0, st, latOff, 0.22 + hOff)
+            const c1 = tunnelPoint(adaptedConn.survey, 1, st, latOff, 0.22 + hOff)
+            const boreDist = Cartesian3.distance(c0, c1)
+            const actualLen = Math.max(2, fac.length ?? Math.max(2, boreDist - 11.2))
+            const mid = Cartesian3.midpoint(c0, c1, new Cartesian3())
+            const axis = Cartesian3.normalize(Cartesian3.subtract(c1, c0, new Cartesian3()), new Cartesian3())
+            const halfVec = Cartesian3.multiplyByScalar(axis, actualLen * 0.5, new Cartesian3())
+            const a = Cartesian3.subtract(mid, halfVec, new Cartesian3())
+            const b = Cartesian3.add(mid, halfVec, new Cartesian3())
+
+            const shape = [new Cartesian2(-w - 0.3, 0.2), new Cartesian2(-w - 0.3, straightH)]
+            for (let i = 0; i <= 24; i++) {
+              const angle = Math.PI - (i * Math.PI) / 24
+              shape.push(new Cartesian2((w + 0.3) * Math.cos(angle), straightH + (archRise + 0.3) * Math.sin(angle)))
+            }
+            shape.push(new Cartesian2(w + 0.3, 0.2), new Cartesian2(w, 0.2), new Cartesian2(w, straightH))
+            for (let i = 0; i <= 24; i++) {
+              const angle = (i * Math.PI) / 24
+              shape.push(new Cartesian2(w * Math.cos(angle), straightH + archRise * Math.sin(angle)))
+            }
+            shape.push(new Cartesian2(-w, 0.2))
+
+            connectorEntities.push(
+              viewer.entities.add({
+                id: `${facPickId}:body`,
+                name: fac.name,
+                polylineVolume: {
+                  positions: [a, b],
+                  cornerType: CornerType.MITERED,
+                  shape,
+                  material: Color.fromCssColorString(fac.wallColor || '#6c7a89'),
+                },
+              }),
+              viewer.entities.add({
+                id: `${facPickId}:label`,
+                position: Cartesian3.midpoint(
+                  tunnelPoint(adaptedConn.survey, 0, st, latOff, fac.height + 1.2 + hOff),
+                  tunnelPoint(adaptedConn.survey, 1, st, latOff, fac.height + 1.2 + hOff),
+                  new Cartesian3(),
+                ),
+                label: {
+                  text: `${fac.name} · ${isVehicle ? '车行' : '人行'}`,
+                  font: '600 12px "PingFang SC", sans-serif',
+                  fillColor: Color.WHITE,
+                  showBackground: true,
+                  backgroundColor: Color.fromCssColorString(isVehicle ? '#b86d10' : '#08764f').withAlpha(0.92),
                   backgroundPadding: new Cartesian2(7, 4),
                   verticalOrigin: VerticalOrigin.BOTTOM,
                   pixelOffset: new Cartesian2(0, -10),

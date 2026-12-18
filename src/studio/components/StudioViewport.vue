@@ -11,6 +11,8 @@ const props = defineProps<{
   doc: TunnelSceneDocument
   selectedFacilityId: string | null
   selectedDeviceId: string | null
+  selectedConnectorFacility?: { connectorId: string; id: string } | null
+  selectedConnectorDevice?: { connectorId: string; id: string } | null
   centerlineEditVisible?: boolean
   selectedControlPointKey?: CenterlinePointKey | null
   editingConnectorId?: string | null
@@ -28,7 +30,13 @@ const emit = defineEmits<{
   selectGroupTunnel: [tunnelId: string]
   selectConnector: [connectorId: string]
   selectConnectorDevice: [connectorId: string, deviceId: string]
+  moveConnectorDevice: [connectorId: string, deviceId: string, patch: Partial<TunnelDeviceItem>]
   selectConnectorFacility: [connectorId: string, facilityId: string]
+  moveConnectorFacility: [
+    connectorId: string,
+    facilityId: string,
+    patch: Partial<TunnelFacilityItem>,
+  ]
 }>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
@@ -72,7 +80,7 @@ function setChainageSpacing(spacing: number): void {
 }
 
 function handleShortcutKey(event: KeyboardEvent): void {
-  if (!props.selectedDeviceId) return
+  if (!props.selectedDeviceId && !props.selectedConnectorDevice) return
   const target = event.target as HTMLElement | null
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
     return
@@ -96,6 +104,8 @@ onMounted(async () => {
       engine?.setChainageMarkersVisible(chainageMarkersVisible.value)
       engine?.setSelectedFacility(props.selectedFacilityId)
       engine?.setSelectedDevice(props.selectedDeviceId)
+      engine?.setSelectedConnectorFacility(props.selectedConnectorFacility ?? null)
+      engine?.setSelectedConnectorDevice(props.selectedConnectorDevice ?? null)
       engine?.setCenterlineEditVisible(Boolean(props.centerlineEditVisible))
       engine?.setEditingConnectorId(props.editingConnectorId ?? null)
       engine?.setSelectedControlPoint(props.selectedControlPointKey ?? null)
@@ -139,8 +149,14 @@ onMounted(async () => {
     onSelectConnectorDevice: (connectorId, deviceId) => {
       emit('selectConnectorDevice', connectorId, deviceId)
     },
+    onMoveConnectorDevice: (connectorId, deviceId, patch) => {
+      emit('moveConnectorDevice', connectorId, deviceId, patch)
+    },
     onSelectConnectorFacility: (connectorId, facilityId) => {
       emit('selectConnectorFacility', connectorId, facilityId)
+    },
+    onMoveConnectorFacility: (connectorId, facilityId, patch) => {
+      emit('moveConnectorFacility', connectorId, facilityId, patch)
     },
   })
 })
@@ -170,6 +186,22 @@ watch(
   nextId => {
     engine?.setSelectedDevice(nextId)
   },
+)
+
+watch(
+  () => props.selectedConnectorFacility,
+  nextTarget => {
+    engine?.setSelectedConnectorFacility(nextTarget ?? null)
+  },
+  { deep: true },
+)
+
+watch(
+  () => props.selectedConnectorDevice,
+  nextTarget => {
+    engine?.setSelectedConnectorDevice(nextTarget ?? null)
+  },
+  { deep: true },
 )
 
 watch(
@@ -228,6 +260,10 @@ function focusConnectorDevice(connectorId: string, deviceId: string): void {
   engine?.focusConnectorDevice(connectorId, deviceId)
 }
 
+function focusConnectorFacility(connectorId: string, facilityId: string): void {
+  engine?.focusConnectorFacility(connectorId, facilityId)
+}
+
 function inspectTerrainProfile() {
   return engine?.inspectTerrainProfile() ?? Promise.resolve(null)
 }
@@ -243,6 +279,7 @@ defineExpose({
   focusControlPoint,
   focusConnector,
   focusConnectorDevice,
+  focusConnectorFacility,
   getCameraPlacementHint,
   inspectTerrainProfile,
   calibrateTerrainElevations,
@@ -253,15 +290,15 @@ defineExpose({
   <section class="relative flex-1 min-w-0 min-h-0 rounded-[10px] overflow-hidden border border-solid border-[var(--twin-border)] bg-atlas-shell">
     <div ref="containerRef" class="w-full h-full" />
 
-    <!-- 选中机电设备或设施时的浮动变换模式工具条 -->
+    <!-- 选中机电设备或设施（含隧道群连接段上的设备/设施）时的浮动变换模式工具条 -->
     <div
-      v-if="(selectedDeviceId || selectedFacilityId) && !isLoading"
+      v-if="(selectedDeviceId || selectedFacilityId || selectedConnectorDevice || selectedConnectorFacility) && !isLoading"
       class="absolute top-3 left-3 z-20 flex items-center gap-1 p-1 rounded-[10px] bg-atlas-shell/86 backdrop-blur-md border border-solid border-atlas-accent/30 shadow-twin"
     >
       <button
         v-for="opt in gizmoModeOptions"
         :key="opt.value"
-        v-show="selectedDeviceId || opt.value !== 'scale'"
+        v-show="selectedDeviceId || selectedConnectorDevice || opt.value !== 'scale'"
         type="button"
         class="px-2.5 py-1 text-[12px] rounded-[6px] border-0 cursor-pointer transition-colors flex items-center gap-1"
         :class="
